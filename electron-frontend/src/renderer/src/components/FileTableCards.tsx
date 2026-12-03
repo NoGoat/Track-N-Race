@@ -25,10 +25,14 @@ const MISSING = '—'
  * with its label, file A's value and, a size smaller under it, file B's. The
  * size tells the files apart, so there are no date row headers.
  */
-export default function FileTableCards({ cards }: { dateA?: string; dateB?: string; cards: FileTableCard[] }) {
+export default function FileTableCards({ cards, noBorderBottom = false }: {
+  dateA?: string; dateB?: string; cards: FileTableCard[]
+  /** One column of the strip standing beside a taller table (the tyre cards' table view), not a strip of its own. */
+  noBorderBottom?: boolean
+}) {
   if (cards.length === 0) return null
   return (
-    <div className="shrink-0 grid border-b border-[var(--border)] font-mono select-none"
+    <div className={`shrink-0 grid font-mono select-none ${noBorderBottom ? '' : 'border-b border-[var(--border)]'}`}
       style={{ gridTemplateColumns: `repeat(${cards.length}, minmax(0, 1fr))` }}>
       {cards.map((card, index) => (
         <Column key={card.key} bordered={index > 0}>

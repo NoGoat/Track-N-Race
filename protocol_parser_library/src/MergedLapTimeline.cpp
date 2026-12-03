@@ -75,12 +75,15 @@ MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const Timelin
     return out;
 }
 
-namespace {
+// External linkage: glaze's reflection declares a variable template per type
+// it reads, which MSVC rejects for a type in an anonymous namespace (C7631).
+namespace detail {
 struct MergedLapTimelineInput {
     TimelineFile a;
     TimelineFile b;
 };
-} // namespace
+} // namespace detail
+using detail::MergedLapTimelineInput;
 
 std::optional<MergedLapTimelineRow> mergedLapTimelineFromInput(const std::string& inputJson) {
     MergedLapTimelineInput input;
@@ -122,18 +125,35 @@ MergedPosition mergedPositionAt(const MergedLapTimelineRow& timeline, double tim
     return out;
 }
 
-std::optional<double> mergedTimeForA(const MergedLapTimelineRow& timeline, float aTime) {
+namespace {
+// The merged time while one file plays (does not hold) at its session time.
+std::optional<double> mergedTimeFor(const MergedLapTimelineRow& timeline,
+                                    std::optional<MergedSpan> MergedSegment::*pick, float time) {
     const auto& segments = timeline.segments;
     std::optional<size_t> found;
-    for (size_t i = 0; i < segments.size() && !found; ++i)
-        if (segments[i].a && aTime >= segments[i].a->start && aTime < segments[i].a->end) found = i;
-    // Exactly on (or past) the final line: the last segment A plays in.
-    for (size_t i = segments.size(); i-- > 0 && !found;)
-        if (segments[i].a && aTime >= segments[i].a->end) found = i;
+    for (size_t i = 0; i < segments.size() && !found; ++i) {
+        const auto& span = segments[i].*pick;
+        if (span && time >= span->start && time < span->end) found = i;
+    }
+    // Exactly on (or past) the final line: the last segment the file plays in.
+    for (size_t i = segments.size(); i-- > 0 && !found;) {
+        const auto& span = segments[i].*pick;
+        if (span && time >= span->end) found = i;
+    }
     if (!found) return std::nullopt;
     const auto& segment = segments[*found];
-    const double length = segment.a->end - segment.a->start;
-    return segment.start + std::clamp(static_cast<double>(aTime - segment.a->start), 0.0, length);
+    const auto& span = *(segment.*pick);
+    const double length = span.end - span.start;
+    return segment.start + std::clamp(static_cast<double>(time - span.start), 0.0, length);
+}
+} // namespace
+
+std::optional<double> mergedTimeForA(const MergedLapTimelineRow& timeline, float aTime) {
+    return mergedTimeFor(timeline, &MergedSegment::a, aTime);
+}
+
+std::optional<double> mergedTimeForB(const MergedLapTimelineRow& timeline, float bTime) {
+    return mergedTimeFor(timeline, &MergedSegment::b, bTime);
 }
 
 std::string mergedLapTimelineJson(const std::string& inputJson) {

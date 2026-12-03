@@ -83,6 +83,9 @@ MergedPosition mergedPositionAt(const MergedLapTimelineRow& timeline, double tim
 // `aTime`; absent when no segment of A covers it.
 std::optional<double> mergedTimeForA(const MergedLapTimelineRow& timeline, float aTime);
 
+// The same for file B at its session time `bTime`.
+std::optional<double> mergedTimeForB(const MergedLapTimelineRow& timeline, float bTime);
+
 // The timeline for an input in mergedLapTimelineJson's form; absent on
 // malformed input or when the two files share no timeline.
 std::optional<MergedLapTimelineRow> mergedLapTimelineFromInput(const std::string& inputJson);

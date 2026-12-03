@@ -649,6 +649,7 @@ export default function AppShell() {
   // still in the two-file layout.
   const secondaryShown = fileSplitActive || (analyzeSecondaryFile !== null && tab === 'tyres')
   const secondaryStreamLap = secondaryStream.lap
+  const lapSyncTimeline = lapSync?.timeline ?? null
   const secondaryLap = useMemo<SecondaryLapState | null>(() => {
     if (!followedSecondaryFile || !secondaryShown) return null
     const missing = syncedLapNum !== null && !followedSecondaryFile.blocks.some(block => block.lapNum === syncedLapNum)
@@ -661,8 +662,9 @@ export default function AppShell() {
       lapData: missing || !secondaryStreamLap ? null
         : block ? { ...secondaryStreamLap, endSessionTime: block.endSessionTime } : secondaryStreamLap,
       missing,
+      timeline: lapSyncTimeline,
     }
-  }, [followedSecondaryFile, secondaryShown, syncedLapNum, secondaryStreamLap, recordingFilename])
+  }, [followedSecondaryFile, secondaryShown, syncedLapNum, secondaryStreamLap, recordingFilename, lapSyncTimeline])
   const secondaryLapData = secondaryLap?.lapData ?? null
   // B's live values: its newest rows, at its moment on the playhead.
   const secondaryIndices = secondaryLapData ? secondaryRowIndices(secondaryLapData) : null

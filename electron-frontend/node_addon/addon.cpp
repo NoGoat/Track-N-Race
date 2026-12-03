@@ -9,6 +9,7 @@
 #include <tnrp/LapDelta.h>
 #include <tnrp/MergedLapTimeline.h>
 #include <tnrp/NetworkSetup.h>
+#include <tnrp/RowPairing.h>
 #include <tnrp/Updates.h>
 #include <tnrp/TnrdReader.h>
 #include <tnrp/TeamColors.h>
@@ -2940,6 +2941,35 @@ Napi::Value AnalysisMapPaletteJson(const Napi::CallbackInfo& info) {
     return Napi::String::New(info.Env(), tnrp::analysisMapPaletteJson());
 }
 
+// Module-level: two files' table rows side by side (tnrp/RowPairing.h).
+// (keys: Float64Array, targets: Float64Array, lag: number) → Int32Array: for
+// each target, the nearest ascending key's index, -1 outside the keys.
+Napi::Value NearestRowIndices(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() < 3 || !info[0].IsTypedArray() || !info[1].IsTypedArray() || !info[2].IsNumber())
+        return env.Null();
+    const auto keys = info[0].As<Napi::Float64Array>();
+    const auto targets = info[1].As<Napi::Float64Array>();
+    const auto out = tnrp::nearestRowIndices(keys.Data(), keys.ElementLength(), targets.Data(),
+                                             targets.ElementLength(), info[2].As<Napi::Number>().DoubleValue());
+    auto result = Napi::Int32Array::New(env, out.size());
+    std::copy(out.begin(), out.end(), result.Data());
+    return result;
+}
+
+// (aKeys: Float64Array, bKeys: Float64Array) → Int32Array: both files' rows in
+// key order, i for A's row i, -(j + 1) for B's row j.
+Napi::Value InterleaveRows(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() < 2 || !info[0].IsTypedArray() || !info[1].IsTypedArray()) return env.Null();
+    const auto a = info[0].As<Napi::Float64Array>();
+    const auto b = info[1].As<Napi::Float64Array>();
+    const auto out = tnrp::interleaveRows(a.Data(), a.ElementLength(), b.Data(), b.ElementLength());
+    auto result = Napi::Int32Array::New(env, out.size());
+    std::copy(out.begin(), out.end(), result.Data());
+    return result;
+}
+
 // Module-level: reclaim stale "tracknrace_*.tmp" decompression temps left by
 // crashed runs (either app). Call once at startup, after the single-instance
 // lock is held, so a second instance can't unlink an active session's temp.
@@ -3060,6 +3090,8 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
     exports.Set("labelsJson", Napi::Function::New(env, LabelsJson));
     exports.Set("cardColorsJson", Napi::Function::New(env, CardColorsJson));
     exports.Set("analysisMapPaletteJson", Napi::Function::New(env, AnalysisMapPaletteJson));
+    exports.Set("nearestRowIndices", Napi::Function::New(env, NearestRowIndices));
+    exports.Set("interleaveRows", Napi::Function::New(env, InterleaveRows));
     exports.Set("sweepTempFiles", Napi::Function::New(env, SweepTempFiles));
     exports.Set("networkInterfacesJson", Napi::Function::New(env, NetworkInterfacesJson));
     exports.Set("firewallStatusJson", Napi::Function::New(env, FirewallStatusJson));

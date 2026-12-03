@@ -592,32 +592,44 @@ const TyreRack = memo(function TyreRack({ rows, sessionType, isDark }: { rows: R
   // One file: no header cells or section labels; the rings grow to fill the page.
   const single = rows.length === 1
   const { ref: bodyRef, width: bodyWidth, height: bodyHeight } = useSize()
-  // Each file's sets in allocation order; slicks then wets, numbered on from the slicks.
+  // Each file's valid sets (a known compound) in allocation order; slicks then wets, numbered on from the slicks.
   const split = (sets: TyreSetEntry[] | null) => {
-    const ordered = [...(sets ?? [])].filter(set => set.actual_compound !== 0).sort((a, b) => a.idx - b.idx)
-    return { dry: ordered.filter(set => !WET_COMPOUNDS.has(set.actual_compound)), wet: ordered.filter(set => WET_COMPOUNDS.has(set.actual_compound)) }
+    const ordered = [...(sets ?? [])]
+      .filter(set => set.actual_compound !== 0 && tyreCompoundColor(set.actual_compound, set.visual_compound) !== undefined)
+      .sort((a, b) => a.idx - b.idx)
+    const dry = ordered.filter(set => !WET_COMPOUNDS.has(set.actual_compound))
+    const wet = ordered.filter(set => WET_COMPOUNDS.has(set.actual_compound))
+    return { dry, wet, all: [...dry, ...wet] }
   }
   const files = rows.map(row => ({ row, ...split(row.sets) }))
   const dryColumns = Math.max(0, ...files.map(file => file.dry.length))
   const wetColumns = Math.max(0, ...files.map(file => file.wet.length))
+  // Two files: each file's sets split evenly over two rows, the same columns for every file.
+  const dualColumns = Math.ceil(Math.max(0, ...files.map(file => file.all.length)) / 2)
   // One file: each section wraps its sets onto as many rows as gives the
   // largest ring that still fits the page, the same ring size in both sections.
   const solo = single && bodyWidth > 0 && bodyHeight > 0
     ? soloRackLayout(dryColumns, wetColumns, bodyWidth, bodyHeight)
     : { dryRows: 1, wetRows: 1, ringSize: 60 }
+  // Two files: the largest ring that fits every file's rows on the page.
+  const dualRingSize = !single && bodyWidth > 0 && bodyHeight > 0
+    ? dualRackRingSize(files.length, dualColumns, bodyWidth, bodyHeight)
+    : MIN_DUAL_RING_SIZE
   return (
-    <div className={`flex-1 min-w-0 h-full flex flex-col ${single ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+    <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
       {/* The heading alone, with one file or two. */}
-      <div className="shrink-0 h-10 px-4 flex items-center border-b border-[var(--border)]">
+      <div className="shrink-0 h-8 px-4 flex items-center border-b border-[var(--border)]">
         <span className="text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)]">Allocation</span>
       </div>
-      <div ref={bodyRef} className={single ? 'flex-1 min-h-0 flex flex-col' : ''}>
+      <div ref={bodyRef} className={single ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 min-h-0 overflow-y-auto'}>
         {single ? <>
           {dryColumns > 0 && <SoloRackSection title="Slicks" sets={files[0].dry} rows={solo.dryRows} ringSize={solo.ringSize} numberFrom={1} sessionType={sessionType} isDark={isDark} />}
           {wetColumns > 0 && <SoloRackSection title="Wet / Inter" sets={files[0].wet} rows={solo.wetRows} ringSize={solo.ringSize} numberFrom={dryColumns + 1} sessionType={sessionType} isDark={isDark} />}
         </> : <>
-          {dryColumns > 0 && <RackSection title="Slicks" files={files.map(file => ({ row: file.row, sets: file.dry }))} columns={dryColumns} numberFrom={1} sessionType={sessionType} isDark={isDark} />}
-          {wetColumns > 0 && <RackSection title="Wet / Inter" files={files.map(file => ({ row: file.row, sets: file.wet }))} columns={wetColumns} numberFrom={dryColumns + 1} sessionType={sessionType} isDark={isDark} />}
+          {dualColumns > 0 && files.map(file => (
+            <FileRackSection key={file.row.colorVar} row={file.row} sets={file.all}
+              columns={dualColumns} ringSize={dualRingSize} sessionType={sessionType} isDark={isDark} />
+          ))}
         </>}
         {dryColumns === 0 && wetColumns === 0 && (
           <div className="px-4 py-6 text-[11px] text-[var(--text-secondary)]">No tyre allocation recorded yet.</div>
@@ -627,26 +639,39 @@ const TyreRack = memo(function TyreRack({ rows, sessionType, isDark }: { rows: R
   )
 })
 
-const RackSection = memo(function RackSection({ title, files, columns, numberFrom, sessionType, isDark }: {
-  title: string; files: { row: RackRow; sets: TyreSetEntry[] }[]; columns: number; numberFrom: number; sessionType: number | null; isDark: boolean
+/** Two files: one file's shelf, its date beside its sets split evenly over two rows. */
+const FileRackSection = memo(function FileRackSection({ row, sets, columns, ringSize, sessionType, isDark }: {
+  row: RackRow; sets: TyreSetEntry[]; columns: number; ringSize: number; sessionType: number | null; isDark: boolean
 }) {
-  const single = false
-  const ringSize = 60
-  const { tn } = useLabels()
-  // The stripes follow the first file that has sets here.
-  const reference = files.find(file => file.sets.length > 0)?.sets ?? []
-  const grid = { gridTemplateColumns: single ? `repeat(${columns}, minmax(0, 1fr))` : `100px repeat(${columns}, minmax(0, 1fr))` }
-  // With no header column, grid columns start at 1.
-  const firstColumn = single ? 1 : 2
+  const second = sets.slice(columns)
   return (
-    <div className={single ? 'flex-1 min-h-0 px-4 pt-4 pb-2 flex flex-col' : 'px-4 pt-4 pb-2'}>
-      <div className="text-[10.5px] text-[var(--text-secondary)] uppercase tracking-[.1em] mb-1">{title}</div>
+    <section aria-label={row.date} className="px-4 grid gap-x-3 border-b border-[var(--border)]" style={{ gridTemplateColumns: `${DUAL_DATE_WIDTH}px minmax(0, 1fr)` }}>
+      {/* The date alone, written sideways (reads bottom to top), set off from the rack by a vertical rule. */}
+      <div className="flex items-center justify-center min-w-0 border-r border-[var(--border)]">
+        <span className="text-[14px] font-bold leading-4 whitespace-nowrap rotate-180" style={{ color: `var(${row.colorVar})`, writingMode: 'vertical-rl' }}>{row.date}</span>
+      </div>
+      {/* The vertical padding sits on the rack, not the section, so the date's rule runs edge to edge. */}
+      <div className="flex flex-col gap-2 min-w-0 py-3">
+        <RackStrip sets={sets.slice(0, columns)} columns={columns} numberFrom={1} ringSize={ringSize} sessionType={sessionType} isDark={isDark} />
+        {second.length > 0 && <RackStrip sets={second} columns={columns} numberFrom={columns + 1} ringSize={ringSize} sessionType={sessionType} isDark={isDark} />}
+      </div>
+    </section>
+  )
+})
+
+/** One row of a file's sets: compound stripes, set numbers, rings. Columns are shared across files so the sets line up. */
+const RackStrip = memo(function RackStrip({ sets, columns, numberFrom, ringSize, sessionType, isDark }: {
+  sets: TyreSetEntry[]; columns: number; numberFrom: number; ringSize: number; sessionType: number | null; isDark: boolean
+}) {
+  const { tn } = useLabels()
+  const grid = { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }
+  return (
+    <div>
       <div className="grid items-end" style={grid}>
-        {!single && <span />}
-        {compoundRuns(reference).map(run => {
+        {compoundRuns(sets).map(run => {
           const color = tyreCompoundColor(run.compound, run.visual) ?? 'var(--text-secondary)'
           return (
-            <div key={run.start} className="flex flex-col items-center px-1" style={{ gridColumn: `${run.start + firstColumn} / span ${run.length}` }}>
+            <div key={run.start} className="flex flex-col items-center px-1" style={{ gridColumn: `${run.start + 1} / span ${run.length}` }}>
               <span className="text-[12px] font-bold leading-4" style={{ color }}>{tn('tyre.actual', run.compound)}</span>
               <span className="block w-full h-0.5 mt-0.5" style={{ background: color }} />
             </div>
@@ -654,23 +679,15 @@ const RackSection = memo(function RackSection({ title, files, columns, numberFro
         })}
       </div>
       <div className="grid mt-1" style={grid}>
-        {!single && <span />}
         {Array.from({ length: columns }, (_, i) => (
           <span key={i} className="text-center text-[10px] text-[var(--text-secondary)] tabular-nums">#{numberFrom + i}</span>
         ))}
       </div>
-      {files.map(({ row, sets }) => (
-        <div key={row.colorVar} className={`grid items-center mt-2 ${single ? 'flex-1 min-h-0' : ''}`} style={grid}>
-          {!single && <div className="flex flex-col gap-[3px] min-w-0 pr-2">
-            <span className="text-[14px] font-bold leading-4 truncate" style={{ color: `var(${row.colorVar})` }}>{row.date}</span>
-            {row.header.driver && <span className="text-[10.5px] font-bold uppercase truncate text-[var(--text-primary)]">{row.header.driver}</span>}
-            <span className="text-[9.5px] truncate text-[var(--text-secondary)]">{row.header.detail}</span>
-          </div>}
-          {Array.from({ length: columns }, (_, i) => sets[i]
-            ? <TyreRing key={sets[i].idx} set={sets[i]} sessionType={sessionType} isDark={isDark} size={single ? ringSize : 60} />
-            : <span key={`empty-${i}`} />)}
-        </div>
-      ))}
+      <div className="grid items-center mt-2" style={grid}>
+        {Array.from({ length: columns }, (_, i) => sets[i]
+          ? <TyreRing key={sets[i].idx} set={sets[i]} sessionType={sessionType} isDark={isDark} size={ringSize} />
+          : <span key={`empty-${i}`} />)}
+      </div>
     </div>
   )
 })
@@ -741,6 +758,8 @@ const SOLO_SECTION_CHROME = 12
 const SOLO_ROW_CHROME = 50
 // Ring height plus the status and wear labels under it, which grow with it.
 const SOLO_RING_STACK = 1.45
+// The largest a tyre ring grows to (px, square).
+const MAX_RING_SIZE = 132
 
 /**
  * One file's rack layout: how many rows each section wraps onto and the ring
@@ -758,11 +777,29 @@ function soloRackLayout(dryCount: number, wetCount: number, width: number, heigh
       const totalRows = sections.reduce((sum, section) => sum + section.rows, 0)
       const chrome = sections.reduce((sum, section) => sum + SOLO_SECTION_CHROME + section.rows * SOLO_ROW_CHROME, 0)
       const heightLimit = (height - chrome) / (totalRows * SOLO_RING_STACK)
-      const ringSize = Math.floor(Math.min(widthLimit, heightLimit, 220))
+      const ringSize = Math.floor(Math.min(widthLimit, heightLimit, MAX_RING_SIZE))
       if (ringSize > best.ringSize) best = { dryRows, wetRows, ringSize }
     }
   }
   return best
+}
+
+// The two-file rack's fixed sizes (px): the sideways date column, it plus its
+// gap and the side padding across, and per file its padding and the gap between its rows.
+const DUAL_DATE_WIDTH = 28
+// The smallest the two-file rings shrink to before the rack scrolls (px, square).
+const MIN_DUAL_RING_SIZE = 56
+const DUAL_HEADER_WIDTH = DUAL_DATE_WIDTH + 12 + 32
+const DUAL_FILE_CHROME = 24 + 8
+
+/** Two files' ring size: as large as the page allows, from the minimum up to the cap, every file's sets on two rows. */
+function dualRackRingSize(fileCount: number, columns: number, width: number, height: number) {
+  const strips = 2
+  if (columns === 0) return MIN_DUAL_RING_SIZE
+  const widthLimit = (width - DUAL_HEADER_WIDTH) / columns * 0.8
+  const chrome = fileCount * (DUAL_FILE_CHROME + strips * SOLO_ROW_CHROME)
+  const heightLimit = (height - chrome) / (fileCount * strips * SOLO_RING_STACK)
+  return Math.floor(Math.max(MIN_DUAL_RING_SIZE, Math.min(widthLimit, heightLimit, MAX_RING_SIZE)))
 }
 
 /** One file's section: its sets wrapped onto `rows` rows, each with its own compound stripes and set numbers. */

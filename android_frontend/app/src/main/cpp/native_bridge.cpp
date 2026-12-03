@@ -17,6 +17,7 @@
 #include "tnrp/Engine.h"
 #include "tnrp/ParquetExport.h"
 #include "tnrp/PairServer.h"
+#include "tnrp/RowPairing.h"
 #include "tnrp/Sink.h"
 #include "tnrp/TnrdReader.h"
 #include "tnrp/Updates.h"
@@ -733,6 +734,41 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeTrackMapsSetOptions(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nogoat_tracknrace_NativeTelemetry_nativeAnalysisMapPaletteJson(JNIEnv* env, jclass) {
     return javaString(env, tnrp::analysisMapPaletteJson());
+}
+
+// Two files' table rows side by side (tnrp/RowPairing.h). Not called yet:
+// Android has no second-file mode.
+namespace {
+std::vector<double> javaDoubles(JNIEnv* env, jdoubleArray array) {
+    std::vector<double> out;
+    if (!array) return out;
+    out.resize(static_cast<size_t>(env->GetArrayLength(array)));
+    if (!out.empty()) env->GetDoubleArrayRegion(array, 0, static_cast<jsize>(out.size()), out.data());
+    return out;
+}
+
+jintArray javaInts(JNIEnv* env, const std::vector<int32_t>& values) {
+    jintArray out = env->NewIntArray(static_cast<jsize>(values.size()));
+    if (out && !values.empty())
+        env->SetIntArrayRegion(out, 0, static_cast<jsize>(values.size()), reinterpret_cast<const jint*>(values.data()));
+    return out;
+}
+} // namespace
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeNearestRowIndices(
+    JNIEnv* env, jclass, jdoubleArray keys, jdoubleArray targets, jdouble lag) {
+    const auto k = javaDoubles(env, keys);
+    const auto t = javaDoubles(env, targets);
+    return javaInts(env, tnrp::nearestRowIndices(k.data(), k.size(), t.data(), t.size(), lag));
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeInterleaveRows(
+    JNIEnv* env, jclass, jdoubleArray aKeys, jdoubleArray bKeys) {
+    const auto a = javaDoubles(env, aKeys);
+    const auto b = javaDoubles(env, bKeys);
+    return javaInts(env, tnrp::interleaveRows(a.data(), a.size(), b.data(), b.size()));
 }
 
 // Self-update (tnrp/Updates.h), used by AppUpdater.kt.

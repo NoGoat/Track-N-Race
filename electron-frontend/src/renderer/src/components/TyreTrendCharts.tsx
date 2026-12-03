@@ -267,7 +267,7 @@ function TyreLineChartImpl<T extends { session_time: number }>(props: ChartProps
         {!hasData ? (
           <div className="absolute inset-0 flex items-center justify-center text-[var(--text-secondary)] text-sm">No data</div>
         ) : view === 'table' ? (
-          <GraphTable columns={tableCols} data={tableData} liveRows={rows} getLiveValues={getTableValues} allLapsDataMask={source === 'damage' ? HISTORY_ROW.damage : HISTORY_ROW.telemetry} edgePadRem={0.75} />
+          <GraphTable columns={tableCols} data={tableData} liveRows={rows} getLiveValues={getTableValues} allLapsDataMask={source === 'damage' ? HISTORY_ROW.damage : HISTORY_ROW.telemetry} edgePadRem={0.75} compactPairing="stacked" />
         ) : (
           <TimeChartView<T>
             key={coordinates.mode ?? (coordinates.allLapsMode ? 'AL' : 'time')}
@@ -408,12 +408,14 @@ export default function TyreTrendCharts({ telemetry, damageHistory, tyreWearMode
     )
   }
 
+  // Each chart gets a real box for divide-x to border: on a split page the chart's
+  // own root is ChartSplit's display:contents wrapper, which cannot draw one.
   return (
     <div className="flex h-full divide-x divide-[var(--border)]">
-      {visibleGraphs.surfaceTemp && surfaceEl}
-      {visibleGraphs.innerTemp   && innerEl}
-      {visibleGraphs.brakeTemp   && brakeEl}
-      {visibleGraphs.tyreLife    && wearEl}
+      {visibleGraphs.surfaceTemp && <div className="flex-1 min-w-0 flex">{surfaceEl}</div>}
+      {visibleGraphs.innerTemp   && <div className="flex-1 min-w-0 flex">{innerEl}</div>}
+      {visibleGraphs.brakeTemp   && <div className="flex-1 min-w-0 flex">{brakeEl}</div>}
+      {visibleGraphs.tyreLife    && <div className="flex-1 min-w-0 flex">{wearEl}</div>}
     </div>
   )
 }

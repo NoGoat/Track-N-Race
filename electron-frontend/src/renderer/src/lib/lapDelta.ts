@@ -331,6 +331,17 @@ function interpolateLapDistanceAtElapsed(progress: LapProgressMap, elapsed: numb
   return distance[lo - 1] + (distance[lo] - distance[lo - 1]) * ratio
 }
 
+/** Session time at a lap distance; NaN off the map. */
+export function interpolateTimeAtDistance(progress: LapProgressMap, distanceM: number): number {
+  const { time, distance, length } = progress
+  if (distanceM < distance[0] || distanceM > progress.maxDistance) return NaN
+  const lo = lowerBoundFrom1(distance, length, distanceM)
+  if (lo >= length) return time[length - 1]
+  const span = distance[lo] - distance[lo - 1]
+  const ratio = span > 0 ? (distanceM - distance[lo - 1]) / span : 1
+  return time[lo - 1] + (time[lo] - time[lo - 1]) * ratio
+}
+
 interface FoundSplit { afterSector: 1 | 2; elapsedMs: number }
 interface SplitScanState { index: number; entered: boolean; found: FoundSplit[] }
 

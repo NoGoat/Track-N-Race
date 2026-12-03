@@ -6,8 +6,14 @@ import GraphTable, { type GraphTableColumn } from './GraphTable'
 import { useColorFn } from '../lib/cards'
 import type { TyreYAxisGroupState } from '../lib/graphSections'
 import { useChartCoordinates } from '../lib/chartCoordinates'
-import FileTableCards from './FileTableCards'
+import FileTableCards, { type FileTableCard } from './FileTableCards'
 import { useSecondaryCards } from '../lib/secondaryLive'
+import { useSecondaryLapState } from '../lib/chartSplit'
+import { buildLapProgressMap, interpolateTimeAtDistance } from '../lib/lapDelta'
+import { mergedTimeForA, positionAt } from '../lib/mergedTimeline'
+import { useSecondaryHistoryNeed, useSecondaryState } from '../lib/secondaryStream'
+import { DATA_ROW } from '../lib/historyDependencies'
+import { nearestRowIndex } from '../lib/rowPairing'
 
 type Corner = 'fl' | 'fr' | 'rl' | 'rr'
 
@@ -89,11 +95,15 @@ export const WearBar = memo(function WearBar({ pct, blisters, noData, compact, s
 })
 
 export const WheelCard = memo(function WheelCard({
-  pos, corner, surface, inner, brake, wear, blisters, noData, compact, level, isDark = true, view, history, telemetry,
+  pos, corner, surface, inner, brake, wear, blisters, noData, compact, level, isDark = true, view, history, telemetry, secondaryValues, secondaryLatest,
 }: {
   pos: string; corner: Corner; surface: number; inner: number; brake: number
   wear: number | null; blisters: number | null; noData?: boolean; compact?: boolean; level?: number; isDark?: boolean
   view?: 'chart' | 'table'; history?: AlignedTable; telemetry?: ColumnView<TelemetryRow>
+  /** Table view with a second file: B's surface, inner and brake for a row (Tyre tables 1). */
+  secondaryValues?: (sessionTime: number, x: number) => readonly number[] | null
+  /** B's newest surface, inner and brake temperatures, which colour B's figures as A's colour A's. */
+  secondaryLatest?: { surface: number; inner: number; brake: number } | null
 }) {
   const ramp = useColorFn(null, null, isDark)
   const getTableValues = useCallback((rows: ColumnView<TelemetryRow>, i: number) => [
@@ -102,11 +112,18 @@ export const WheelCard = memo(function WheelCard({
     rows.num(`brake_temp_${corner}`, i),
   ], [corner])
 
-  const tableCols = useMemo((): GraphTableColumn[] => [
-    { header: 'Surface', color: ramp('temp.tyre', surface) ?? '#888',  format: v => `${Math.round(v)}°C` },
-    { header: 'Inner',   color: ramp('temp.tyre', inner) ?? '#888',    format: v => `${Math.round(v)}°C` },
-    { header: 'Brake',   color: ramp('temp.brake', brake) ?? '#888',   format: v => `${Math.round(v)}°C` },
-  ], [ramp, surface, inner, brake])
+  const bSurface = secondaryLatest?.surface
+  const bInner = secondaryLatest?.inner
+  const bBrake = secondaryLatest?.brake
+  const tableCols = useMemo((): GraphTableColumn[] => {
+    const bColor = (scale: string, value: number | undefined) =>
+      value !== undefined && Number.isFinite(value) ? ramp(scale, value) ?? '#888' : undefined
+    return [
+      { header: 'Surface', color: ramp('temp.tyre', surface) ?? '#888', secondaryColor: bColor('temp.tyre', bSurface),  format: v => `${Math.round(v)}°C` },
+      { header: 'Inner',   color: ramp('temp.tyre', inner) ?? '#888',   secondaryColor: bColor('temp.tyre', bInner),    format: v => `${Math.round(v)}°C` },
+      { header: 'Brake',   color: ramp('temp.brake', brake) ?? '#888',  secondaryColor: bColor('temp.brake', bBrake),   format: v => `${Math.round(v)}°C` },
+    ]
+  }, [ramp, surface, inner, brake, bSurface, bInner, bBrake])
 
   if (view === 'table' && history) {
     // Tyre cards are otherwise content-height (sized to their live-value rows), but a
@@ -114,7 +131,7 @@ export const WheelCard = memo(function WheelCard({
     // relying on flex-1 against an ancestor that may not itself have a definite height.
     return (
       <div className="flex-1 min-w-0 overflow-hidden relative h-64">
-        <GraphTable columns={tableCols} data={history} liveRows={telemetry} getLiveValues={getTableValues} edgePadRem={0} noBorderTop />
+        <GraphTable columns={tableCols} data={history} liveRows={telemetry} getLiveValues={getTableValues} edgePadRem={0} noBorderTop secondaryValues={secondaryValues} />
       </div>
     )
   }
@@ -235,10 +252,83 @@ function useCornerHistories(telemetry: ColumnView<TelemetryRow>, enabled: Record
 
 const CORNER_LABELS = { fl: 'Front Left', fr: 'Front Right', rl: 'Rear Left', rr: 'Rear Right' } as const
 
+// B's stream lands up to a frame behind the playhead; a row at A's newest
+// moment still pairs with B's newest sample within this.
+const STREAM_LAG_S = 0.25
+
+/** `rows`' sample nearest session time `t`; -1 outside them (past the newest by more than `lag`). */
+function nearestRow(rows: ColumnView<TelemetryRow> | undefined, t: number, lag: number): number {
+  return rows ? nearestRowIndex(rows.length, i => rows.time(i), t, lag) : -1
+}
+
+type SecondaryPairing = (sessionTime: number, x: number) => { rows: ColumnView<TelemetryRow>; index: number } | null
+const NO_PAIRING: SecondaryPairing = () => null
+
+/**
+ * File B's telemetry sample paired with file A's table row (null: B has none
+ * there, shown as "—"):
+ *  - lap windows: B's sample at the same lap distance on B's copy of the lap
+ *    (laps stay in step by number), none while B's stream is still on the lap
+ *    before;
+ *  - time windows and All Laps: B's sample at the same moment of the
+ *    lap-synced timeline (tnrp/MergedLapTimeline.h), holding B's last frame
+ *    where B holds, read from the history B's stream keeps for the window
+ *    (as B's chart halves read it) or from B's current lap.
+ * Null when not `enabled` (one file, or no corner in the table view).
+ */
+function useSecondaryPairing(enabled: boolean, windowSeconds: number): SecondaryPairing | null {
+  const coordinates = useChartCoordinates()
+  const secondaryLap = useSecondaryLapState()
+  const distanceMode = coordinates.distanceMode
+  const allLapsMode = coordinates.allLapsMode
+  useSecondaryHistoryNeed(enabled && !distanceMode
+    ? { mask: DATA_ROW.telemetry, seconds: allLapsMode ? -1 : windowSeconds }
+    : null)
+  const history = useSecondaryState().history
+  const lap = secondaryLap?.lapData ?? null
+  const lapNum = secondaryLap?.lapNum ?? null
+  const timeline = secondaryLap?.timeline ?? null
+  const hasSecondary = secondaryLap !== null
+  return useMemo<SecondaryPairing | null>(() => {
+    if (!enabled) return null
+    if (!hasSecondary) return NO_PAIRING
+    if (distanceMode) {
+      const rows = lap && lap.lapNum === lapNum ? lap.telemetry : undefined
+      const progress = rows ? buildLapProgressMap(lap) : null
+      if (!rows || !progress) return NO_PAIRING
+      return (_sessionTime, x) => {
+        const index = nearestRow(rows, interpolateTimeAtDistance(progress, x), 0)
+        return index < 0 ? null : { rows, index }
+      }
+    }
+    if (!timeline) return NO_PAIRING
+    const sources = [history?.telemetry, lap?.telemetry]
+    return sessionTime => {
+      const merged = mergedTimeForA(timeline, sessionTime)
+      const bTime = merged === null ? null : positionAt(timeline, merged).b.time
+      if (bTime === null) return null
+      for (const rows of sources) {
+        const index = nearestRow(rows, bTime, STREAM_LAG_S)
+        if (rows && index >= 0) return { rows, index }
+      }
+      return null
+    }
+  }, [enabled, hasSecondary, distanceMode, lap, lapNum, timeline, history])
+}
+
 const ThermalPanel = memo(function ThermalPanel({ latest, damage, telemetry, damageHistory, view, tyreWearMode, thermalGraphs, thermalCards, isDark, tyresLevel = 0, graphViews, cardViews, windowSeconds = 30, yAxis }: Props) {
   const fullLapMode = useChartCoordinates().allLapsMode
-  // Side-by-side with a second file: the tyre cards become one table (Overview 6).
+  // Side-by-side with a second file: the tyre cards become one table (Overview 6),
+  // except corners set to the table view, which pair B's values under A's (Tyre tables 1).
   const secondary = useSecondaryCards()
+  const pairedTable = secondary !== null && view === 'cards' && CORNERS.some(corner => thermalCards[corner] && cardViews?.[corner] === 'table')
+  const pairing = useSecondaryPairing(pairedTable, windowSeconds)
+  const secondaryValues = useMemo(() => Object.fromEntries(CORNERS.map(corner => [corner, pairing ? (sessionTime: number, x: number) => {
+    const hit = pairing(sessionTime, x)
+    if (!hit) return null
+    const { rows, index } = hit
+    return [rows.num(`tyre_temp_surface_${corner}`, index), rows.num(`tyre_temp_inner_${corner}`, index), rows.num(`brake_temp_${corner}`, index)]
+  } : undefined])) as Record<Corner, ((sessionTime: number, x: number) => readonly number[] | null) | undefined>, [pairing])
   const ramp = useColorFn(null, null, isDark)
   const sf = { fl: latest?.tyre_temp_surface_fl ?? 0, fr: latest?.tyre_temp_surface_fr ?? 0, rl: latest?.tyre_temp_surface_rl ?? 0, rr: latest?.tyre_temp_surface_rr ?? 0 }
   const inn = { fl: latest?.tyre_temp_inner_fl   ?? 0, fr: latest?.tyre_temp_inner_fr   ?? 0, rl: latest?.tyre_temp_inner_rl   ?? 0, rr: latest?.tyre_temp_inner_rr   ?? 0 }
@@ -256,38 +346,59 @@ const ThermalPanel = memo(function ThermalPanel({ latest, damage, telemetry, dam
   // stretching them to fill the flex region just spreads the rows apart with gaps.
   const compactCards = view === 'cards'
 
+  // One corner's column of the two-file summary strip: surface, inner and
+  // brake temperature, then wear, each figure in its own colour, as the
+  // one-file cards show them (the tyre and brake temperature ramps and the wear ramp).
+  const summaryCard = (corner: Corner): FileTableCard => {
+    const temps = (row: TelemetryRow | null, wear: number | null | undefined) => {
+      if (!row) return { value: '—' }
+      const part = (value: number | null | undefined, scale: string, suffix: string) =>
+        value != null && Number.isFinite(value)
+          ? { text: `${Math.round(value)}${suffix}`, color: ramp(scale, value) ?? undefined }
+          : { text: '—' }
+      const field = (name: string) => (row as unknown as Record<string, number | undefined>)[name]
+      const parts = [
+        part(field(`tyre_temp_surface_${corner}`), 'temp.tyre', '°'),
+        part(field(`tyre_temp_inner_${corner}`), 'temp.tyre', '°'),
+        part(field(`brake_temp_${corner}`), 'temp.brake', '°'),
+        part(wear, 'wear', '%'),
+      ]
+      return { value: parts.map(p => p.text).join(' '), parts }
+    }
+    return {
+      key: corner, label: CORNER_LABELS[corner],
+      a: temps(latest, damage?.[`tyre_wear_${corner}`]),
+      b: temps(secondary?.latest ?? null, secondary?.damage?.[`tyre_wear_${corner}`]),
+    }
+  }
+
   return (
     <div className={compactCards ? '' : 'h-full'}>
       {view === 'graphs' ? (
         <div className="h-full">
           <TyreTrendCharts telemetry={telemetry} damageHistory={damageHistory} tyreWearMode={tyreWearMode} visibleGraphs={thermalGraphs} isDark={isDark} graphViews={graphViews} windowSeconds={windowSeconds} fastScroll yAxis={yAxis} sectionGroup="overview" />
         </div>
+      ) : secondary && pairedTable ? (
+        // A corner in the table view pairs B's values under A's in each cell;
+        // the other corners keep their summary-strip column.
+        <div className="flex divide-x divide-[var(--border)]">
+          {CORNERS.filter(corner => thermalCards[corner]).map(corner => cardViews?.[corner] === 'table' ? (
+            <WheelCard key={corner} pos={CORNER_LABELS[corner]} corner={corner} surface={sf[corner]} inner={inn[corner]} brake={brk[corner]}
+              wear={damage?.[`tyre_wear_${corner}`] ?? null} blisters={damage?.[`blisters_${corner}`] ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
+              view="table" history={cornerHistory[corner]} telemetry={telemetry} secondaryValues={secondaryValues[corner]}
+              secondaryLatest={secondary.latest ? {
+                surface: secondary.latest[`tyre_temp_surface_${corner}`],
+                inner: secondary.latest[`tyre_temp_inner_${corner}`],
+                brake: secondary.latest[`brake_temp_${corner}`],
+              } : null} />
+          ) : (
+            <div key={corner} className="flex-1 min-w-0">
+              <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={[summaryCard(corner)]} noBorderBottom />
+            </div>
+          ))}
+        </div>
       ) : secondary ? (
-        // Surface, inner and brake temperature, then wear, for each corner shown.
-        <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={CORNERS.filter(corner => thermalCards[corner]).map(corner => {
-          // Each figure in its own colour, as the one-file cards show them:
-          // the tyre and brake temperature ramps and the wear ramp.
-          const temps = (row: TelemetryRow | null, wear: number | null | undefined) => {
-            if (!row) return { value: '—' }
-            const part = (value: number | null | undefined, scale: string, suffix: string) =>
-              value != null && Number.isFinite(value)
-                ? { text: `${Math.round(value)}${suffix}`, color: ramp(scale, value) ?? undefined }
-                : { text: '—' }
-            const field = (name: string) => (row as unknown as Record<string, number | undefined>)[name]
-            const parts = [
-              part(field(`tyre_temp_surface_${corner}`), 'temp.tyre', '°'),
-              part(field(`tyre_temp_inner_${corner}`), 'temp.tyre', '°'),
-              part(field(`brake_temp_${corner}`), 'temp.brake', '°'),
-              part(wear, 'wear', '%'),
-            ]
-            return { value: parts.map(p => p.text).join(' '), parts }
-          }
-          return {
-            key: corner, label: CORNER_LABELS[corner],
-            a: temps(latest, damage?.[`tyre_wear_${corner}`]),
-            b: temps(secondary.latest, secondary.damage?.[`tyre_wear_${corner}`]),
-          }
-        })} />
+        <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={CORNERS.filter(corner => thermalCards[corner]).map(summaryCard)} />
       ) : (
         <div className={`flex divide-x divide-[var(--border)] ${compactCards ? '' : 'h-full'}`}>
           {thermalCards.fl && <WheelCard pos="Front Left" corner="fl" surface={sf.fl}  inner={inn.fl}  brake={brk.fl}

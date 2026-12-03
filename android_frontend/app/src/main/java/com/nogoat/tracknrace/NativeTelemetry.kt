@@ -27,6 +27,18 @@ internal class NativeTelemetry(
         @JvmStatic
         external fun nativeAnalysisMapPaletteJson(): String
 
+        /**
+         * Two files' table rows (tnrp/RowPairing.h): for each target, the index
+         * of the nearest ascending key, -1 outside the keys (past the last by
+         * more than [lag]).
+         */
+        @JvmStatic
+        external fun nativeNearestRowIndices(keys: DoubleArray, targets: DoubleArray, lag: Double): IntArray
+
+        /** Both files' rows in key order (tnrp/RowPairing.h): i for A's row i, -(j + 1) for B's row j. */
+        @JvmStatic
+        external fun nativeInterleaveRows(aKeys: DoubleArray, bKeys: DoubleArray): IntArray
+
         /** Self-update service base URL (tnrp/Updates.h); TNR_UPDATE_ENDPOINT overrides it. */
         @JvmStatic
         external fun nativeUpdateServiceUrl(): String

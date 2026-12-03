@@ -1,5 +1,6 @@
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import type { AnalyzeLapData } from '../../types'
+import type { MergedTimeline } from '../../lib/mergedTimeline'
 
 /**
  * File B's copy of the lap file A is on, as the side-by-side charts and the
@@ -15,4 +16,6 @@ export interface SecondaryLapState {
   lapData: AnalyzeLapData | null
   /** B has no lap with this number (red flag, shorter race, retirement). */
   missing: boolean
+  /** The lap-synced timeline both files play on; null until the engine has built it. */
+  timeline: MergedTimeline | null
 }

@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useMemo, useRef, useState,
+  createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -52,6 +52,51 @@ interface SplitChartValue {
 
 const SplitChartContext = createContext<SplitChartValue | null>(null)
 
+/** One half's table rows, as a split chart's table view reads them. */
+export interface SplitTableSource {
+  n: number
+  time: (i: number) => number
+  /** The row's value per column. */
+  values: (i: number) => readonly number[]
+  /** Chart X for a session time on this half's axis (lap distance in distance modes). */
+  getX: (sessionTime: number) => number
+  distanceMode: boolean
+}
+
+/**
+ * Table view of a split chart (Chart tables 3): A's half draws one table for
+ * both files, so B's half hands its rows over here and hides.
+ */
+export interface SplitTableStore {
+  subscribe: (listener: () => void) => () => void
+  /** A's half is showing its table. */
+  getA: () => boolean
+  setA: (on: boolean) => void
+  getB: () => SplitTableSource | null
+  setB: (source: SplitTableSource | null) => void
+}
+
+function createSplitTableStore(): SplitTableStore {
+  let a = false
+  let b: SplitTableSource | null = null
+  const listeners = new Set<() => void>()
+  const emit = () => { for (const listener of listeners) listener() }
+  return {
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    getA: () => a,
+    setA: on => { if (on !== a) { a = on; emit() } },
+    getB: () => b,
+    setB: source => { if (source !== b) { b = source; emit() } },
+  }
+}
+
+const SplitTableContext = createContext<SplitTableStore | null>(null)
+
+/** The split chart's table bridge; null when the chart is not split. */
+export function useSplitTable(): SplitTableStore | null {
+  return useContext(SplitTableContext)
+}
+
 const SIDE_A: LapDataSide = { side: 'A' }
 
 /** True inside a page region whose charts split while a second file is open. */
@@ -80,8 +125,14 @@ export function ChartSplit({ secondary, children }: { secondary: SecondaryLapSta
   const lapData = secondary?.lapData ?? null
   // B plays back beside A: its half draws up to B's place on the lap-synced playhead.
   const sideB = useMemo<LapDataSide>(() => ({ side: 'B', lapNum, lapData }), [lapData, lapNum])
+  const [tableStore] = useState(createSplitTableStore)
+  // A's table spans both halves once B's half has handed its rows over, so
+  // B's half (still mounted, feeding its rows) hides. A B half with no table
+  // (its "No lap N" or no-data notice) stays in view.
+  const tableView = useSyncExternalStore(tableStore.subscribe, () => tableStore.getA() && tableStore.getB() !== null)
   return (
     <SplitChartContext.Provider value={shared}>
+    <SplitTableContext.Provider value={split ? tableStore : null}>
       <div className={split ? 'file-split-chart flex-1 min-w-0 min-h-0 h-full flex flex-col bg-[var(--bg-panel)]' : 'contents'}>
         {/* One header across both halves (A's title and legend), with B's own
             window selector at the start of B's half. */}
@@ -94,7 +145,7 @@ export function ChartSplit({ secondary, children }: { secondary: SecondaryLapSta
             <LapDataSideProvider value={split ? SIDE_A : null}>{children}</LapDataSideProvider>
           </div>
           {secondary && (
-            <div className="file-split-half flex-1 min-w-0 min-h-0 flex flex-col relative">
+            <div className={`file-split-half flex-1 min-w-0 min-h-0 flex flex-col relative ${tableView ? 'hidden' : ''}`}>
               {/* B's half syncs with A's by lap distance, never by session time. */}
               {/* B's window scope draws "No lap N" itself, in the lap windows only. */}
               <ChartCursorSyncFileProvider>
@@ -104,6 +155,7 @@ export function ChartSplit({ secondary, children }: { secondary: SecondaryLapSta
           )}
         </div>
       </div>
+    </SplitTableContext.Provider>
     </SplitChartContext.Provider>
   )
 }

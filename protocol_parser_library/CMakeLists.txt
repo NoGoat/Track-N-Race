@@ -105,6 +105,7 @@ add_library(tnrp STATIC
     src/DriverLapHistory.cpp
     src/LapMeasures.cpp
     src/MergedLapTimeline.cpp
+    src/RowPairing.cpp
     src/LiveV6Store.cpp
     src/Strategy.cpp
     src/Parser.cpp
@@ -245,6 +246,9 @@ if(TNRP_BUILD_TESTS)
     add_executable(udp_restart tests/UdpRestart.cpp)
     target_link_libraries(udp_restart PRIVATE tnrp)
     add_test(NAME udp_restart COMMAND udp_restart)
+    add_executable(row_pairing tests/RowPairing.cpp)
+    target_link_libraries(row_pairing PRIVATE tnrp)
+    add_test(NAME row_pairing COMMAND row_pairing)
 endif()
 
 # Offline length-prefixed UDP capture converter. Kept out of the default build;

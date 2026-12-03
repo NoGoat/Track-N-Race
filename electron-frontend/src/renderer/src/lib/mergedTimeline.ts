@@ -97,28 +97,57 @@ export function positionAt(timeline: MergedTimeline, time: number): MergedPositi
   }
 }
 
-/** The segment whose file-A span holds A's session time, or -1. */
-function segmentIndexForA(timeline: MergedTimeline, aTime: number): number {
-  const segments = timeline.segments
-  for (let i = 0; i < segments.length; i++) {
-    const span = segments[i].a
-    if (span && aTime >= span.start && aTime < span.end) return i
+// Each file's segments that have a span for it, in order (its session time
+// only grows through the timeline), per timeline: tables look up a merged
+// time for every row key, so the lookup is a binary search, not a scan.
+const spanIndex = new WeakMap<MergedTimeline, { a: number[]; b: number[] }>()
+
+function segmentsWithSpan(timeline: MergedTimeline, pick: 'a' | 'b'): number[] {
+  let index = spanIndex.get(timeline)
+  if (!index) {
+    index = { a: [], b: [] }
+    timeline.segments.forEach((segment, i) => {
+      if (segment.a) index!.a.push(i)
+      if (segment.b) index!.b.push(i)
+    })
+    spanIndex.set(timeline, index)
   }
-  // Exactly on (or past) the final line: the last segment A plays in.
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const span = segments[i].a
-    if (span && aTime >= span.end) return i
+  return index[pick]
+}
+
+/**
+ * The segment whose span for `pick` holds that file's session time, or -1;
+ * exactly on (or past) a span's end, the last segment the file plays in up to
+ * there (as tnrp::mergedTimeForA scans for it).
+ */
+function segmentIndexFor(timeline: MergedTimeline, pick: 'a' | 'b', time: number): number {
+  const withSpan = segmentsWithSpan(timeline, pick)
+  // The last span starting at or before `time`.
+  let lo = 0, hi = withSpan.length - 1, found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (timeline.segments[withSpan[mid]][pick]!.start <= time) { found = mid; lo = mid + 1 }
+    else hi = mid - 1
   }
-  return -1
+  return found < 0 ? -1 : withSpan[found]
+}
+
+function mergedTimeFor(timeline: MergedTimeline, pick: 'a' | 'b', time: number): number | null {
+  const index = segmentIndexFor(timeline, pick, time)
+  if (index < 0) return null
+  const segment = timeline.segments[index]
+  const span = segment[pick]!
+  return segment.start + Math.min(Math.max(0, time - span.start), span.end - span.start)
 }
 
 /** Merged time while file A is playing (not holding) at `aTime`. */
 export function mergedTimeForA(timeline: MergedTimeline, aTime: number): number | null {
-  const index = segmentIndexForA(timeline, aTime)
-  if (index < 0) return null
-  const segment = timeline.segments[index]
-  const span = segment.a!
-  return segment.start + Math.min(Math.max(0, aTime - span.start), span.end - span.start)
+  return mergedTimeFor(timeline, 'a', aTime)
+}
+
+/** Merged time while file B is playing (not holding) at `bTime`. */
+export function mergedTimeForB(timeline: MergedTimeline, bTime: number): number | null {
+  return mergedTimeFor(timeline, 'b', bTime)
 }
 
 /** "1:15.8": minutes and tenths, for the lap readout. */
