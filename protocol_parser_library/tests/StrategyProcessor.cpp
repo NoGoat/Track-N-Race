@@ -495,11 +495,13 @@ double currentAttackTarget(const StrategySnapshotRow& s) {
 }
 
 // An undercut has the gap to make up at the fresh tyres' gain per lap: 1.5 s
-// at 0.8 s a lap is two laps. Four seconds would take five, too long.
+// at 0.8 s a lap is two laps. Four seconds would take five, too long. It
+// brings a near stop forward, so the planned stop is six laps away.
 void undercutCall() {
     const auto call = [](int gapMs) {
         CoverRace race(15, 15, 6000);
-        race.sets.sets[0].life_span = 25;
+        race.session.total_laps = 40;
+        race.sets.sets[0].life_span = 6;
         race.sets.sets[1].lap_delta_ms = -800;
         race.timing.cars[0].gap_ms = gapMs;
         StrategyProcessor p(2025); race.feed(p);
@@ -579,7 +581,8 @@ void lapTargets() {
         LapRow lap = race.lap; lap.lap_num = 16; lap.session_time = t.session_time; p.ingest(lap);
         const auto s = p.snapshot();
         for (const auto& rival : s.rivals) if (rival.idx == 2) assert(rival.pace_ms == 0);
-        assert(currentTarget(s) <= 90000);
+        // 90 s laps carried one lap on along the stint trend; nothing of the 118 s pit lap.
+        assert(currentTarget(s) < 90500);
     }
 }
 

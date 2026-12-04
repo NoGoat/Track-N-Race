@@ -20,6 +20,41 @@
   font-display: swap;
 }
 
+/* Geist and Geist Mono for the Refresh theme (SIL OFL 1.1, assets/licenses/geist.txt), the
+   website's Latin subsets. Only loaded when a rule that uses them applies. */
+@font-face {
+  font-family: 'Geist';
+  src: url('./assets/fonts/geist-latin-ext.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('./assets/fonts/geist-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/geist-mono-latin-ext.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/geist-mono-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
@@ -99,6 +134,50 @@
   --shadow-overlay: 0 10px 30px rgba(0,0,0,0.7), 0 2px 8px rgba(0,0,0,0.5);
 }
 
+/* Refresh: the website's zinc neutrals, hairline borders, Geist type, and the
+   website's trace colours for data. A separate theme; Dark, Midnight and Light are
+   unchanged. Semantic card colours and chart series follow it through
+   lib/themeColors.ts (refreshColor), which keys off this data-theme. */
+[data-theme='refresh'] {
+  color-scheme: dark;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --font-ui: 'Geist', -apple-system, 'Segoe UI', sans-serif;
+  --compound-soft:   #f2223b;
+  --compound-medium: #f9d923;
+  --compound-hard:   #d4d4d8;
+  --compound-inter:  #4cbb4c;
+  --compound-wet:    #4a8cf2;
+  --bg-base: #09090b;
+  --bg-panel: #09090b;
+  --bg-card: #0f0f12;
+  --bg-input: #0f0f12;
+  --bg-menu: #0f0f12;
+  --bg-hover: #16161a;
+  --bg-accent: #16161a;
+  --bg-modal: rgba(0, 0, 0, 0.72);
+  --bg-selected: #111827;
+  --bg-widget-active: #1d1d22;
+  --border: #1c1c20;
+  --border-subtle: #141417;
+  --border-muted: #18181b;
+  --border-focus: #2e2e35;
+  --border-focus-hover: #3f3f46;
+  --text-primary: #ededef;
+  --text-secondary: #8e8e98;
+  --text-muted: #52525b;
+  --text-dim: #71717a;
+  --text-inactive: #27272a;
+  --color-info: #4a8cf2;
+  --color-fastest: #c084fc;
+  --file-a: #4a8cf2;
+  --file-b: #fb923c;
+  --chart-grid: rgba(255,255,255,0.04);
+  --chart-ref: rgba(255,255,255,0.07);
+  --chart-axis: #7a7a83;
+  --chart-zero: rgba(255,255,255,0.16);
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.3);
+}
+
 [data-theme='light'] {
   color-scheme: light;
   --compound-soft:   #c8001a;
@@ -159,6 +238,17 @@ body {
   font-family: 'Cascadia Code', ui-monospace, 'Fira Code', Consolas, monospace;
   background-color: var(--bg-base);
   color: var(--text-primary);
+}
+
+/* Refresh: Geist for words, Geist Mono for every number (tabular figures) and
+   anything that asked for the mono font. */
+[data-theme='refresh'] body {
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+[data-theme='refresh'] .tabular-nums,
+[data-theme='refresh'] .font-mono {
+  font-family: var(--font-mono);
 }
 
 /* Chart tooltips render outside chart overflow/stacking contexts. Normal app
@@ -878,6 +968,306 @@ body {
   color: white;
 }
 
+/* Refresh: icon-only toggles, no fill or border. Enabled = accent, not enabled = white,
+   unavailable (disabled) = grey. */
+[data-theme='refresh'] .analyze-toggle-button {
+  color: var(--text-primary);
+  transition: color 150ms ease;
+}
+[data-theme='refresh'] .analyze-toggle-button:hover:not(:disabled) {
+  background: transparent;
+  color: #ffffff;
+}
+[data-theme='refresh'] .analyze-toggle-button--active,
+[data-theme='refresh'] .analyze-toggle-button--active:hover:not(:disabled) {
+  background: transparent;
+  color: var(--color-info);
+}
+[data-theme='refresh'] .analyze-toggle-button:disabled {
+  color: #3f3f46;
+  opacity: 1;
+}
+
+/* Stat cards (Stat cards 2): one mono type system at every density; values keep
+   their colour rules; subs muted, top-right in the stacked densities. */
+[data-theme='refresh'] .stat-card {
+  border-color: rgb(255 255 255 / 5%);
+}
+
+[data-theme='refresh'] .stat-card__label {
+  margin-bottom: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: #7a7a83;
+}
+
+[data-theme='refresh'] .stat-card__value {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+[data-theme='refresh'] .stat-card__unit {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: #52525b;
+}
+
+[data-theme='refresh'] .stat-card__sub {
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+[data-theme='refresh'] .stat-card__sub:not([style*='color']) {
+  color: #52525b;
+}
+
+[data-theme='refresh'] .stat-card--compact .stat-card__value { font-size: 13px; }
+[data-theme='refresh'] .stat-card--compact .stat-card__unit,
+[data-theme='refresh'] .stat-card--compact .stat-card__sub { font-size: 9.5px; }
+
+[data-theme='refresh'] .stat-card--normal,
+[data-theme='refresh'] .stat-card--spacious {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: start;
+  column-gap: 8px;
+}
+
+[data-theme='refresh'] .stat-card--normal .stat-card__label,
+[data-theme='refresh'] .stat-card--spacious .stat-card__label {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-theme='refresh'] .stat-card--normal .stat-card__sub,
+[data-theme='refresh'] .stat-card--spacious .stat-card__sub {
+  grid-area: 1 / 2;
+  margin-top: 0;
+  text-align: right;
+}
+
+[data-theme='refresh'] .stat-card--normal .stat-card__value-row,
+[data-theme='refresh'] .stat-card--spacious .stat-card__value-row {
+  grid-area: 2 / 1 / 3 / 3;
+}
+
+[data-theme='refresh'] .stat-card--normal { padding: 10px 12px; }
+[data-theme='refresh'] .stat-card--normal .stat-card__value-row { margin-top: 10px; }
+[data-theme='refresh'] .stat-card--normal .stat-card__value { font-size: 22px; letter-spacing: -0.02em; }
+[data-theme='refresh'] .stat-card--normal .stat-card__unit { font-size: 10px; }
+[data-theme='refresh'] .stat-card--normal .stat-card__sub { font-size: 9.5px; }
+
+[data-theme='refresh'] .stat-card--spacious { padding: 14px 16px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__label { font-size: 10.5px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__value-row { margin-top: 14px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__value { font-size: 32px; letter-spacing: -0.03em; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__unit { font-size: 12px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__sub { font-size: 10.5px; }
+
+/* Session page stat cards: the same type system at their own sizes. Normal puts
+   the unit beside the value; spacious moves the sub to the top-right. */
+[data-theme='refresh'] .session-stat--spacious .stat-card__label { font-size: 10.5px; }
+
+[data-theme='refresh'] .session-stat--normal .stat-card__value,
+[data-theme='refresh'] .session-stat--spacious .stat-card__value {
+  letter-spacing: -0.03em;
+}
+
+[data-theme='refresh'] .session-stat--normal .stat-card__value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+[data-theme='refresh'] .session-stat--normal .stat-card__unit { margin-top: 0; flex-shrink: 0; }
+
+[data-theme='refresh'] .session-stat--spacious {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr;
+  column-gap: 8px;
+}
+
+[data-theme='refresh'] .session-stat--spacious .stat-card__label { grid-area: 1 / 1; }
+[data-theme='refresh'] .session-stat--spacious .session-stat__bottom { display: contents; }
+[data-theme='refresh'] .session-stat--spacious .stat-card__value-row { grid-area: 2 / 1 / 3 / 3; align-self: end; }
+[data-theme='refresh'] .session-stat--spacious .stat-card__sub { grid-area: 1 / 2; margin-top: 0; font-size: 10.5px; text-align: right; }
+
+/* Chart headers: mono title / window as a breadcrumb, window in the accent.
+   The window's menu keeps the shared dropdown style. */
+[data-theme='refresh'] .chart-panel-title {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: #7a7a83;
+}
+
+[data-theme='refresh'] .chart-panel-title + .chart-window-select::before {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: #3f3f46;
+  content: '/';
+}
+
+[data-theme='refresh'] .chart-window__control,
+[data-theme='refresh'] .chart-window__control:hover {
+  background: transparent;
+}
+
+[data-theme='refresh'] .chart-window__value-container {
+  padding: 0 0 0 8px;
+}
+
+[data-theme='refresh'] .chart-window__single-value,
+[data-theme='refresh'] .chart-window__placeholder {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-info);
+}
+
+[data-theme='refresh'] .chart-window__control .chart-window__dropdown-indicator,
+[data-theme='refresh'] .chart-window__control .chart-window__dropdown-indicator:hover {
+  color: var(--color-info);
+}
+
+/* Analysis Driver / Lap / Name fields: underlined, text flush with the underline's
+   left edge, mono uppercase labels. */
+[data-theme='refresh'] .analyze-field__control,
+[data-theme='refresh'] .analyze-field__control:hover {
+  border-bottom: 1px solid #27272a;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme='refresh'] .analyze-field__control--menu-is-open {
+  border-bottom-color: var(--color-info);
+}
+
+[data-theme='refresh'] .analyze-field__value-container {
+  padding-left: 0;
+}
+
+[data-theme='refresh'] .analyze-label-input__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+[data-theme='refresh'] .analyze-label-input {
+  padding-left: 0;
+  border: 0;
+  border-bottom: 1px solid #27272a;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme='refresh'] .analyze-label-input::placeholder {
+  color: #52525b;
+  opacity: 1;
+}
+
+[data-theme='refresh'] .analyze-label-input:focus {
+  border-bottom-color: var(--color-info);
+}
+
+/* Title bar tools, as the Analysis toggles: accent when on, white when off,
+   grey when unavailable; no fills. */
+[data-theme='refresh'] .titlebar-tool {
+  color: var(--text-primary);
+  transition: color 150ms ease;
+}
+
+[data-theme='refresh'] .titlebar-tool:hover:not(:disabled) {
+  background: transparent;
+  color: #ffffff;
+}
+
+[data-theme='refresh'] .titlebar-tool--active,
+[data-theme='refresh'] .titlebar-tool--active:hover:not(:disabled) {
+  background: transparent;
+  color: var(--color-info);
+}
+
+[data-theme='refresh'] .titlebar-tool--disabled,
+[data-theme='refresh'] .titlebar-tool.titlebar-tool--disabled:hover {
+  background: transparent;
+  color: #3f3f46;
+}
+
+/* Data comparison: hairline lanes on faint rails, row rules running edge to edge,
+   no rule under the last row, steering centre drawn inside each rail above the fill. */
+[data-theme='refresh'] .analyze-input-comparison__content {
+  gap: 0;
+  padding: 4px 0 6px;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__row {
+  min-height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgb(255 255 255 / 6%);
+}
+
+[data-theme='refresh'] .analyze-input-comparison__row:last-child {
+  border-bottom: 0;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__row > span:first-child {
+  color: #a1a1aa;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__bars {
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__bars--signed::after {
+  content: none;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__lane {
+  height: 2px;
+  background: rgb(255 255 255 / 6%);
+}
+
+[data-theme='refresh'] .analyze-input-comparison__bars--signed .analyze-input-comparison__lane::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  z-index: 1;
+  width: 1px;
+  background: rgb(255 255 255 / 35%);
+  content: '';
+}
+
+[data-theme='refresh'] .analyze-input-comparison__fill {
+  border-radius: 0;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__missing {
+  line-height: 2px;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__values {
+  font-weight: 500;
+}
+
 .analysis-view-surface {
   opacity: 0;
   pointer-events: none;
@@ -982,6 +1372,7 @@ html[data-analysis-view-transition-phase='preparing']::view-transition-new(analy
   transition: box-shadow 200ms ease;
 }
 .setup-sk[data-theme='light'] { --sk-green: #1e7a2e; --sk-red: #c8001a; --sk-yellow: #a07800; --sk-blue: #1a55bb; }
+.setup-sk[data-theme='refresh'] { --sk-green: #4cbb4c; --sk-red: #f2223b; --sk-yellow: #f9d923; --sk-blue: #4a8cf2; }
 .setup-theme-option:hover .setup-sk { box-shadow: 0 0 0 1px var(--border-focus-hover); }
 .setup-theme-option[data-selected='true'] .setup-sk { box-shadow: 0 0 0 2px var(--color-info); }
 .setup-sk i { display: block; flex-shrink: 0; border-radius: 1px; }

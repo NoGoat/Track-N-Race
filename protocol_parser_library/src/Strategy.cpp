@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <set>
 
@@ -13,13 +14,17 @@ namespace tnrp {
 
 PitLoss pitLossForTrack(int id) {
     // Canonical strategy catalog, migrated from the duplicated UI map assets.
+    // Bahrain, Spain, Belgium, Singapore, Austin, Interlagos, Austria and
+    // Baku are measured from recorded races: the median green-flag dry stop
+    // of the field, in-lap priced at the pace before it and out-lap at the
+    // pace after. The game's losses differ from real-world ones by up to 5 s.
     static const std::map<int, PitLoss> values = {
-        {0,{8550,10450,21500}}, {2,{7750,9480,19730}}, {3,{8500,10390,21400}},
-        {4,{8820,10780,22100}}, {5,{7380,9020,18900}}, {6,{8550,10450,21500}},
-        {7,{9450,11550,23500}}, {9,{9000,11000,22500}}, {10,{7960,9740,20200}},
-        {11,{8550,10450,21500}}, {12,{9420,11520,23440}}, {13,{7940,9710,20150}},
-        {14,{9900,12100,24500}}, {15,{8370,10230,21100}}, {16,{8370,10230,21100}},
-        {17,{9450,11550,23500}}, {19,{7200,8800,18500}}, {20,{7420,9080,19000}},
+        {0,{8550,10450,21500}}, {2,{7750,9480,19730}}, {3,{9330,11410,23500}},
+        {4,{9540,11660,23900}}, {5,{7380,9020,18900}}, {6,{8550,10450,21500}},
+        {7,{9450,11550,23500}}, {9,{9000,11000,22500}}, {10,{6740,8250,17100}},
+        {11,{8550,10450,21500}}, {12,{11530,14110,28700}}, {13,{7940,9710,20150}},
+        {14,{9900,12100,24500}}, {15,{7220,8820,18200}}, {16,{7700,9410,19400}},
+        {17,{7160,8750,17800}}, {19,{7200,8800,18500}}, {20,{6830,8360,17500}},
         {26,{9000,11000,22500}}, {27,{11250,13750,27500}}, {29,{10350,12650,25500}},
         {30,{9000,11000,22500}}, {31,{7650,9350,19500}}, {32,{10800,13200,26500}},
         {39,{9450,11550,23500}}, {40,{9450,11550,23500}}, {41,{9000,11000,22500}},
@@ -126,14 +131,20 @@ void appendStints(uint16_t format, RawPlan& out, int pit, int total,
 
 RawPlan buildPlan(uint16_t format, int lap, int total, int firstPit,
                   int curActual, int curVisual, const std::vector<TyreSet>& pool,
-                  int wearLimitLap) {
+                  int wearLimitLap, int tolerance = 3, bool stopOwed = false) {
     RawPlan out;
     int clamped = std::min(firstPit, total);
     // Tyres that reach their cliff with a few laps left are run to the flag:
     // a stop for those laps costs a whole pit loss. Required stops are added
     // afterwards by enforceMinimumStops. Laps past the game's life are cheap;
     // laps past the wear limit are not, so the flag must come before it.
-    if (total - clamped <= 3 && total <= wearLimitLap) clamped = total;
+    // The fitted set gets the same allowance past its life as a planned one.
+    // While a stop is still owed (required stops, the compound rule) the
+    // wear limit does not decide it: that stop is placed afterwards and
+    // relieves the tyres either way. Letting the limit decide made the plan
+    // jump between a stop for the last laps and one mid-stint as the wear
+    // estimate moved by a lap.
+    if (total - clamped <= std::max(3, tolerance) && (stopOwed || total <= wearLimitLap)) clamped = total;
     out.stints.push_back({tyreName(format,curActual),curActual,curVisual,
                           std::max(0,clamped-lap),lap,clamped>=total?-1:clamped,-1,clamped>=total});
     if (clamped >= total) return out;
@@ -146,7 +157,8 @@ RawPlan buildPlan(uint16_t format, int lap, int total, int firstPit,
 // more, as a stop that leaves two or three laps on a set gains nothing.
 RawPlan forceExtra(uint16_t format, RawPlan in, const std::vector<TyreSet>& pool,
                    std::optional<int> requiredDifferentVisual = std::nullopt,
-                   bool includeCurrentStint = false, int minLaps = 2) {
+                   bool includeCurrentStint = false, int minLaps = 2,
+                   int currentOrigin = -1) {
     if (in.stints.empty()) return in;
     size_t longest = includeCurrentStint ? 0 : (in.stints.size() > 1 ? 1 : 0);
     for (size_t i=longest+1;i<in.stints.size();++i) if (in.stints[i].lapCount>in.stints[longest].lapCount) longest=i;
@@ -167,8 +179,13 @@ RawPlan forceExtra(uint16_t format, RawPlan in, const std::vector<TyreSet>& pool
         in.legalityReason=requiredDifferentVisual?"no_second_dry_compound":"no_unused_physical_set";
         return in;
     }
-    const int split=std::max(target.startLap+minLaps,
-        std::max(target.startLap+target.lapCount/2,end-tyreLife(*next)));
+    // Halfway through the stint, for two stints of equal length. The stint
+    // on the car is halved from when its tyres went on, not from now: from
+    // now, the stop slid half a lap later with every lap driven.
+    int middle=target.startLap+target.lapCount/2;
+    if(longest==0&&includeCurrentStint&&currentOrigin>=0&&currentOrigin<target.startLap)
+        middle=currentOrigin+(end-currentOrigin)/2;
+    const int split=std::max(target.startLap+minLaps,std::max(middle,end-tyreLife(*next)));
     if(split>end-minLaps){
         // Only a required stop that cannot fit makes the plan illegal.
         if(minLaps<=2){in.legal=false;in.legalityReason="insufficient_extra_set_life";}
@@ -221,10 +238,11 @@ void enforceDryCompoundRule(uint16_t format, RawPlan& plan,
 }
 
 void enforceMinimumStops(uint16_t format, RawPlan& plan,
-                         const std::vector<TyreSet>& pool, int minimumStops) {
+                         const std::vector<TyreSet>& pool, int minimumStops,
+                         int currentOrigin = -1) {
     while (plan.stops < minimumStops) {
         const int previousStops = plan.stops;
-        plan = forceExtra(format, std::move(plan), pool, std::nullopt, true);
+        plan = forceExtra(format, std::move(plan), pool, std::nullopt, true, 2, currentOrigin);
         if (plan.stops == previousStops) break;
     }
 }
@@ -282,16 +300,43 @@ double robustWeightedPace(std::vector<std::pair<int,int>> laps, int currentLap) 
     values.reserve(laps.size());
     for (const auto& lap : laps) values.push_back(lap.second);
     const double median = medianLapMs(values);
+    // Very fast/slow laps are normally invalid laps, traffic or pit transitions.
+    const auto inBand = [&](int ms) {
+        return validRaceLapMs(ms) && (laps.size() < 3 || (ms >= median * .94 && ms <= median * 1.04));
+    };
+    // Older laps are carried to the current lap along the stint's own trend:
+    // fuel burn makes laps faster, tyre wear slower, and which wins depends
+    // on the track and compound. The trend is the median slope between pairs
+    // of clean laps, pulled toward a prior while there are few of them, and
+    // bounded so one odd lap cannot swing it. Across recorded races wear wins:
+    // clean laps in a stint get slower by 0.13 s a lap on average, so the
+    // prior is a little under that rather than a fuel-only gain.
+    constexpr double kTrendPriorMsPerLap = 80.0;
+    double slope = kTrendPriorMsPerLap;
+    {
+        std::vector<std::pair<int,int>> clean;
+        for (const auto& lap : laps) if (inBand(lap.second)) clean.push_back(lap);
+        if (clean.size() >= 4 && clean.back().first - clean.front().first >= 3) {
+            std::vector<double> slopes;
+            for (size_t i = 0; i < clean.size(); ++i)
+                for (size_t j = i + 1; j < clean.size(); ++j)
+                    if (clean[j].first != clean[i].first)
+                        slopes.push_back(double(clean[j].second - clean[i].second) /
+                                         (clean[j].first - clean[i].first));
+            if (!slopes.empty()) {
+                std::nth_element(slopes.begin(), slopes.begin() + slopes.size() / 2, slopes.end());
+                const double observed = slopes[slopes.size() / 2];
+                const double n = (double)clean.size();
+                slope = std::clamp((observed * n + kTrendPriorMsPerLap * 8.0) / (n + 8.0), -150.0, 400.0);
+            }
+        }
+    }
     double weighted = 0.0, weights = 0.0;
     int accepted = 0;
     for (auto it = laps.rbegin(); it != laps.rend(); ++it) {
-        if (!validRaceLapMs(it->second)) continue;
-        // Very fast/slow laps are normally invalid laps, traffic or pit transitions.
-        if (laps.size() >= 3 && (it->second < median * .94 || it->second > median * 1.04)) continue;
+        if (!inBand(it->second)) continue;
         const double weight = std::pow(.62, accepted++);
-        // Normalize older, fuel-heavier laps to the current lap with a deliberately
-        // modest correction. This is an estimate, not a car-performance model.
-        const double normalized = it->second - std::max(0, currentLap - it->first) * 30.0;
+        const double normalized = it->second + std::max(0, currentLap - it->first) * slope;
         weighted += normalized * weight;
         weights += weight;
         if (accepted == 5) break;
@@ -324,7 +369,7 @@ void StrategyProcessor::reset(){
     preStopPaceMs_=0;preStopDeltas_.clear();
     forecastCardAnchor_={};forecastPlanAnchor_={};
     pitLossSamples_.clear();neutralisedLap_=-1;
-    redFlag_=redFlagSawPits_=false;redFlagLap_=0;heldFirstStop_={};
+    redFlag_=redFlagSawPits_=false;redFlagLap_=0;heldFirstStop_={};heldAttackExtraStop_=false;
     stints_.clear();
 }
 
@@ -423,7 +468,7 @@ void StrategyProcessor::ingest(const StatusRow&r){
         // Freeze the outgoing stint's expected interval before replacing tyres.
         commitDecisions();
         wearHistory_.clear();lastWearLap_=-1;
-        heldFirstStop_={};
+        heldFirstStop_={};heldAttackExtraStop_=false;
         // V6 delivers a tyre change as several partial rows; only the first
         // still sees the outgoing stint's laps and set deltas.
         if(lap_->lap_num>paceStintStartLap_||preStopPaceMs_<=0){
@@ -467,6 +512,12 @@ void StrategyProcessor::ingest(const TyreSetsRow&r){
     const TyreSet* fitted=nullptr;
     for(const auto&s:r.sets)if(s.fitted){fitted=&s;break;}
     if(!lap_||lap_->lap_num<=0||!status_||!fitted||fitted->actual_compound!=status_->tyre_compound)return;
+    // Behind a Safety Car, VSC or red flag the deltas move with the speed of
+    // the field, not the track: in dry races the inter delta fell fast enough
+    // there to schedule a switch to inters. Those laps give no trend sample
+    // (the forecast, the field's stops and the current deltas still count).
+    if(redFlag_||neutralisedLap_==lap_->lap_num||
+       (session_&&(session_->safety_car_status==1||session_->safety_car_status==2)))return;
     ConditionSample sample{lap_->lap_num,tyreCategory(fitted->actual_compound),{}};
     for(const auto&s:r.sets){
         if(!s.available||s.fitted||tyreLife(s)<=0)continue;
@@ -626,7 +677,7 @@ bool StrategyProcessor::isRivalThreatCandidate(int idx,bool ahead) const{
 
     const double gap=ahead?(double)player->gap_ms-car->gap_ms:
                              (double)car->gap_ms-player->gap_ms;
-    const double pitWindow=session_?pitLossForTrack(session_->track_id).total_ms:25000.0;
+    const double pitWindow=calibratedPitLoss().total_ms;
     return gap>=0.0&&gap<=pitWindow*1.25;
 }
 
@@ -687,7 +738,7 @@ double StrategyProcessor::rivalThreatScore(int idx,bool ahead) const{
     const auto*car=findCar(*timing_,idx);
     const double gap=ahead?(double)player->gap_ms-car->gap_ms:
                              (double)car->gap_ms-player->gap_ms;
-    const double pitWindow=session_?pitLossForTrack(session_->track_id).total_ms:25000.0;
+    const double pitWindow=calibratedPitLoss().total_ms;
     double score=45.0*std::max(0.0,1.0-gap/std::max(1000.0,pitWindow));
     const double playerPace=playerPaceMs(),rivalPace=rivalPaceMs(idx);
     if(playerPace>0&&rivalPace>0){
@@ -730,6 +781,7 @@ void StrategyProcessor::ingest(const TimingRow&r){
         if(enteredPits){
             // The car's clean pace going into the stop, to measure its loss.
             experience.stop_ref_ms=0;
+            experience.stop_entry_category=experience.tyre_compound>0?tyreCategory(experience.tyre_compound):-1;
             if(!experience.penalty_visit&&!neutralised&&experience.recent_laps.size()>=2){
                 std::vector<int> times;
                 for(const auto&sample:experience.recent_laps)times.push_back(sample.lap_ms);
@@ -758,16 +810,41 @@ void StrategyProcessor::ingest(const TimingRow&r){
                    neutralised||car.result_status!=2)experience.stop_clean=false;
                 experience.stop_sum_ms+=car.last_lap_ms;++experience.stop_laps;
             }else if(experience.stop_laps>0){
-                if(experience.stop_clean&&experience.stop_laps<=2&&session_){
+                // Only slick-to-slick stops in the dry: on a wet or drying
+                // track lap times move with the conditions, so the pace before
+                // the stop no longer prices its laps.
+                const bool dryStop=(experience.stop_entry_category<0||experience.stop_entry_category==kSlick)&&
+                    (experience.tyre_compound<=0||tyreCategory(experience.tyre_compound)==kSlick)&&
+                    session_&&session_->weather<3;
+                experience.pending_stop_lap=-1;
+                if(experience.stop_clean&&experience.stop_laps<=2&&dryStop){
+                    experience.pending_stop_sum_ms=experience.stop_sum_ms;
+                    experience.pending_stop_laps=experience.stop_laps;
+                    experience.pending_stop_ref_ms=experience.stop_ref_ms;
+                    experience.pending_stop_lap=completedLap;
+                }
+                experience.stop_sum_ms=0;experience.stop_laps=0;experience.stop_clean=false;
+            }
+            // The first clean lap after the stop prices its out-lap; until
+            // then the stop waits, and a stop with no clean lap soon after
+            // (a Safety Car, another visit) gives no sample.
+            if(experience.pending_stop_lap>=0){
+                const bool postClean=completedLap>=experience.pending_stop_lap&&!neutralised&&
+                    experience.observed_lap==completedLap&&experience.tainted_lap!=completedLap&&
+                    car.result_status==2&&car.pit_status==0&&validRaceLapMs(car.last_lap_ms);
+                if(postClean&&session_){
                     const double catalogue=pitLossForTrack(session_->track_id).total_ms;
-                    const double loss=experience.stop_sum_ms-experience.stop_laps*experience.stop_ref_ms;
+                    const double reference=(experience.pending_stop_ref_ms+car.last_lap_ms)/2.0;
+                    const double loss=experience.pending_stop_sum_ms-experience.pending_stop_laps*reference;
                     // Long repairs, queues and missed laps are not the track's pit loss.
                     if(loss>=catalogue*.6&&loss<=catalogue*1.6){
                         pitLossSamples_.push_back(loss);
                         if(pitLossSamples_.size()>15)pitLossSamples_.erase(pitLossSamples_.begin());
                     }
+                    experience.pending_stop_lap=-1;
+                }else if(neutralised||completedLap>experience.pending_stop_lap+2){
+                    experience.pending_stop_lap=-1;
                 }
-                experience.stop_sum_ms=0;experience.stop_laps=0;experience.stop_clean=false;
             }
             const bool settledTyres=experience.tyre_age_laps<0||experience.tyre_age_laps>1;
             // lap_invalid in this row already belongs to the new lap; use the
@@ -877,6 +954,7 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
     std::vector<StrategyDecisionRecord> decisions=decisionHistory_;
     std::array<int,2> currentExpected=stints_.empty()?std::array<int,2>{}:stints_.back().expected_laps;
     std::array<int,2> heldStops=heldFirstStop_;
+    bool heldExtraStop=heldAttackExtraStop_;
     out.session_time=std::max({lap_?lap_->session_time:0.0f,status_?status_->session_time:0.0f,
         damage_?damage_->session_time:0.0f,timing_?timing_->session_time:0.0f,
         tyreSets_?tyreSets_->session_time:0.0f,allStatus_?allStatus_->session_time:0.0f});
@@ -959,7 +1037,16 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
     out.pit_loss_ms=pit.total_ms;out.pit_loss_samples=(int)pitLossSamples_.size();
     out.red_flag=redFlag_;
     if(pit.estimated)out.confidence=std::clamp(out.confidence-.08,.20,.98);
-    const double effectivePitLoss=neutralised?std::max(0.0,pit.total_ms-10000.0):pit.total_ms;
+    // A stop under a Safety Car costs a share of the green-flag loss: the
+    // pit lane is no slower, the field on track is. Measured from the field's
+    // stops in a recorded race: 12.1 s against 19.3 s green at Interlagos, so
+    // 60%; a fixed 10 s saving overstated it on short pit lanes. A VSC keeps
+    // the 10 s rule until stops under one are measured, but never saves more
+    // than a Safety Car: it slows the field less and does not bunch it.
+    constexpr double kSafetyCarShare=0.6;
+    const double effectivePitLoss=!neutralised?pit.total_ms:
+        session_->safety_car_status==1?pit.total_ms*kSafetyCarShare:
+        std::max(pit.total_ms-10000.0,pit.total_ms*kSafetyCarShare);
 
     // Condition changes follow pace, not the weather label: the game's per-set
     // lap delta (vs the fitted set) already reflects how wet the track is. Each
@@ -1037,16 +1124,27 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
            weatherCategory(sample.weather)==fittedCategory)forecastHolds=false;
     // Laps until a type's delta passes the switch threshold at its latest
     // fall per lap. Drying accelerates, so the last step leads, not the mean.
+    // The fall is measured against the best spare of the fitted type where
+    // there is one. Deltas are relative to the fitted set, so as it wears
+    // every spare's delta falls, the other type's too: worn slicks on a dry
+    // track read as a track getting wetter (a dry Singapore race scheduled
+    // inters from lap 4). Against a spare that wear cancels and only the
+    // track is left. When it crosses is still judged on the tyres fitted.
     auto trendLaps=[&](int category)->std::optional<int>{
-        std::vector<std::pair<int,int>> points;
-        for(const auto&sample:conditionHistory_)
-            if(sample.fitted_category==fittedCategory&&sample.best_delta_ms[category]&&sample.lap>=out.lap_num-3)
-                points.push_back({sample.lap,*sample.best_delta_ms[category]});
+        std::vector<std::pair<int,int>> points,relative;
+        for(const auto&sample:conditionHistory_){
+            if(sample.fitted_category!=fittedCategory||!sample.best_delta_ms[category]||sample.lap<out.lap_num-3)continue;
+            points.push_back({sample.lap,*sample.best_delta_ms[category]});
+            if(const auto&spare=sample.best_delta_ms[fittedCategory])
+                relative.push_back({sample.lap,*sample.best_delta_ms[category]-*spare});
+        }
         if(points.size()<2)return std::nullopt;
         const auto&prev=points[points.size()-2];const auto&last=points.back();
         // Already past the threshold: the pace check above owns that call.
         if(last.second<=-kMinConditionGainMs||last.first<=prev.first)return std::nullopt;
-        const double slope=double(last.second-prev.second)/(last.first-prev.first);
+        double slope=double(last.second-prev.second)/(last.first-prev.first);
+        if(relative.size()>=2&&relative.back().first==last.first&&relative[relative.size()-2].first==prev.first)
+            slope=double(relative.back().second-relative[relative.size()-2].second)/(last.first-prev.first);
         if(slope>-100.0)return std::nullopt;
         const double toGo=(last.second+kMinConditionGainMs)/(-slope);
         if(toGo>8.0)return std::nullopt;
@@ -1115,14 +1213,23 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         if(s.available&&!s.fitted&&tyreLife(s)>0&&tyreCategory(s.actual_compound)==planCategory)
             base.push_back(s);
     auto cons=base,agg=base;
-    std::sort(cons.begin(),cons.end(),[](auto&a,auto&b){return tyreLife(a)>tyreLife(b);});
-    std::sort(agg.begin(),agg.end(),[](auto&a,auto&b){return a.lap_delta_ms<b.lap_delta_ms;});
+    // Ties are broken the same way every time (the other key, then the set
+    // index), so two sets of equal life or pace never swap places between
+    // packets and swing the gain the plans are priced on.
+    std::sort(cons.begin(),cons.end(),[](auto&a,auto&b){
+        if(tyreLife(a)!=tyreLife(b))return tyreLife(a)>tyreLife(b);
+        if(a.lap_delta_ms!=b.lap_delta_ms)return a.lap_delta_ms<b.lap_delta_ms;
+        return a.idx<b.idx;});
+    std::sort(agg.begin(),agg.end(),[](auto&a,auto&b){
+        if(a.lap_delta_ms!=b.lap_delta_ms)return a.lap_delta_ms<b.lap_delta_ms;
+        if(tyreLife(a)!=tyreLife(b))return tyreLife(a)>tyreLife(b);
+        return a.idx<b.idx;});
     const TyreSet* fitted=nullptr;
     if(tyreSets_)for(const auto&s:tyreSets_->sets)if(s.fitted){fitted=&s;break;}
     // The fitted set may be refitted later, but only with the life left after
     // the current stint has run on it.
     auto futureWith=[&](std::vector<TyreSet> pool,int currentStintLaps){
-        if(fitted&&fitted->available&&tyreCategory(fitted->actual_compound)==planCategory){
+        if(setDeltasCurrent&&fitted&&fitted->available&&tyreCategory(fitted->actual_compound)==planCategory){
             const int remaining=tyreLife(*fitted)-std::max(0,currentStintLaps);
             if(remaining>2){
                 TyreSet later=*fitted;
@@ -1133,9 +1240,20 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         return pool;
     };
 
-    const double fittedDelta=fitted?fitted->lap_delta_ms:0.0;
-    const double conservativeFresh=!cons.empty()?std::max(0.0,fittedDelta-cons.front().lap_delta_ms):0.0;
-    const double fresh=!agg.empty()?std::max(0.0,fittedDelta-agg.front().lap_delta_ms):0.0;
+    // Right after a stop the sets packet can still mark the tyres that came
+    // off as fitted: its deltas are then against those, and the set now on
+    // the car looks like a spare. No fresh-tyre gain is read from it until it
+    // catches up, or a stop just made is planned again for the next lap.
+    const double fittedDelta=setDeltasCurrent&&fitted?fitted->lap_delta_ms:0.0;
+    // Defend's gain is that of the set its plan fits next: the first that
+    // lasts from the cliff to the flag, as appendStints picks it, else the
+    // longest-lived. Not simply the longest-lived set, whose pace can be far
+    // from the one actually planned.
+    const TyreSet* consNext=cons.empty()?nullptr:&cons.front();
+    for(const auto&set:cons)
+        if(tyreLife(set)+lifeTolerance(set)>=out.total_laps-out.cliff_lap){consNext=&set;break;}
+    const double conservativeFresh=setDeltasCurrent&&consNext?std::max(0.0,fittedDelta-consNext->lap_delta_ms):0.0;
+    const double fresh=setDeltasCurrent&&!agg.empty()?std::max(0.0,fittedDelta-agg.front().lap_delta_ms):0.0;
     const TimingCar* player=timing_?findCar(*timing_,timing_->player_idx):nullptr;
     auto experienceFor=[&](int idx)->const RivalExperience*{
         auto it=rivalExperience_.find(idx);
@@ -1322,7 +1440,20 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         const bool stopOwed=minimumStops_-completedStops_>0||dryCompoundRequired||!tyresReachFlag;
         // The position frozen at deployment: the live one moves with the stop.
         const bool freeStop=boxPosition<=playerPosition&&remainingLaps>=3;
-        const bool canBox=!agg.empty()&&remainingLaps>0;
+        // A change of tyre type the plans already schedule a few laps on is
+        // cheaper taken now: the new tyres' deficit until the planned lap
+        // (their game delta on today's track, each lap early) against what
+        // the neutralisation takes off the stop.
+        // A tyre type that is faster already is boxed for by both plans.
+        bool switchDue=switchSet!=nullptr;
+        if(!switchDue&&scheduledCategory>=0&&!scheduledCons.empty()&&scheduledLap>out.lap_num){
+            if(const TyreSet* next=representativeSet(scheduledCategory)){
+                const int early=std::max(0,scheduledLap-(out.lap_num+1));
+                const double earlyCost=std::max(0.0,(double)next->lap_delta_ms)*early;
+                switchDue=earlyCost<pit.total_ms-effectivePitLoss;
+            }
+        }
+        const bool canBox=(!agg.empty()||switchDue)&&remainingLaps>0;
         const double netGain=recoverable-effectivePitLoss-queueLoss;
         // The stop this period called for has been made once the stop count
         // passes its value at deployment, or new tyres went on since.
@@ -1340,7 +1471,8 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         std::string reason;
         if(stoppedThisPeriod)reason="stop_completed";
         else if(!canBox)reason="no_usable_set";
-        else if(boxAddsStop&&!freeStop&&netGain<=750.0)reason="box_now_adds_a_stop";
+        else if(boxAddsStop&&!switchDue&&!freeStop&&netGain<=750.0)reason="box_now_adds_a_stop";
+        else if(switchDue){proposedBox=true;reason="conditions_change_due";}
         else if(stopOwed){
             proposedBox=true;
             reason=stopDue?"tyres_at_cliff":!tyresReachFlag?"tyres_cannot_finish":
@@ -1352,8 +1484,8 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         const std::string proposed=proposedBox?"box":"stay_out";
         if(heldRecommendation.empty())heldRecommendation=proposed;
         else if(proposed!=heldRecommendation){
-            const bool strongSwitch=stoppedThisPeriod||!canBox||boxAddsStop||
-                (proposed=="box"&&(stopOwed||freeStop||netGain>1500.0))||
+            const bool strongSwitch=stoppedThisPeriod||!canBox||(boxAddsStop&&!switchDue)||
+                (proposed=="box"&&(stopOwed||switchDue||freeStop||netGain>1500.0))||
                 (proposed=="stay_out"&&netGain<-1500.0);
             if(strongSwitch)heldRecommendation=proposed;
             else reason="decision_held_by_hysteresis";
@@ -1377,7 +1509,12 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         decision.data_age_s=out.data_age_s;decision.position_basis="deployment_gaps";
         decision.confidence=std::clamp(out.confidence-(frozenNeutralCars_.empty() ? .12 : 0.0),.20,.98);
         decision.laps_to_recover=lapsToRecover;
-        decision.factors.push_back({"pit_loss_discount","SC/VSC pit loss reduced by 10.0 seconds",-10000.0});
+        {
+            char text[64];
+            std::snprintf(text,sizeof text,"%s pit loss reduced by %.1f seconds",
+                session_->safety_car_status==1?"SC":"VSC",(pit.total_ms-effectivePitLoss)/1000.0);
+            decision.factors.push_back({"pit_loss_discount",text,effectivePitLoss-pit.total_ms});
+        }
         decision.factors.push_back({"pit_queue","Estimated pit-lane and team stacking delay",queueLoss});
         decision.factors.push_back({"fresh_tyre_gain","Estimated remaining fresh-tyre gain",-recoverable});
         decision.factors.push_back({"delay_cost","Cost of waiting for the planned stop",boxLaterCost-boxNowCost});
@@ -1396,6 +1533,11 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         return value;
     };
     first=steady(0,first);
+    // A stop placed by tyre life may let the fitted set run to the flag a
+    // few laps past it; a stop forced below (red flag, cover, SC/VSC box,
+    // a faster tyre type) is taken where it is.
+    const int lifeRunOn=std::max(3,fittedLife*15/100);
+    const int naturalFirst=first;
     // Under a red flag the tyre change is free: a stop still to come is taken now.
     const auto freeChange=[&](int planned){
         return redFlag_&&out.total_laps-planned>3?out.lap_num+1:planned;
@@ -1406,9 +1548,15 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
     if(out.neutralisation&&out.neutralisation->recommendation=="box")first=out.lap_num+1;
     if(switchSet)first=out.lap_num+1;
     const int completedStops=completedStops_;
-    RawPlan cp=buildPlan(format_,out.lap_num,out.total_laps,first,status_->tyre_compound,status_->visual_compound,cons,wearLimitLap);
+    // A stop the rules still demand: required stops not yet made, or only
+    // one dry compound used so far when the compound rule applies.
+    const bool stopStillOwed=minimumStops_-completedStops>0||
+        (!wet&&minimumStops_>0&&usedDryVisualCompounds_.size()<2);
+    const bool consByLife=first==naturalFirst&&first>=out.cliff_lap-1;
+    RawPlan cp=buildPlan(format_,out.lap_num,out.total_laps,first,status_->tyre_compound,status_->visual_compound,cons,wearLimitLap,
+                         consByLife?lifeRunOn:3,consByLife&&stopStillOwed);
     auto futureCons=futureWith(cons,cp.stints.front().lapCount);
-    enforceMinimumStops(format_,cp,futureCons,std::max(0,minimumStops_-completedStops));
+    enforceMinimumStops(format_,cp,futureCons,std::max(0,minimumStops_-completedStops),currentStintStart_);
     const int aggLeft=std::max(0,(int)std::floor((cliff-out.limiting_wear)/(out.limiting_wear_per_lap*1.2)));
     // Attack pushes, wearing the tyres about a fifth faster: its life too.
     int aggCliff=std::min(out.cliff_lap,out.lap_num+aggLeft);
@@ -1437,17 +1585,23 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
     };
     const double fittedLossPerLap=lossPerLap(status_->tyre_compound,fittedLife);
     auto gainToFlag=[&](const TyreSet&set,int laps){
+        if(!setDeltasCurrent)return 0.0;
         const double fade=lossPerLap(set.actual_compound,std::max(set.usable_life,set.life_span))-fittedLossPerLap;
         return (fittedDelta-set.lap_delta_ms)*laps-fade*laps*(laps-1)/2.0;
     };
-    if(agg.empty()||gainToFlag(agg.front(),out.total_laps-econ)<effectivePitLoss)econ=aggCliff;
-    int aggressiveFirst=freeChange(steady(1,std::min(aggCliff,econ)));
+    if(agg.empty()||gainToFlag(agg.front(),out.total_laps-econ)<pit.total_ms)econ=aggCliff;
+    const int aggNatural=steady(1,std::min(aggCliff,econ));
+    int aggressiveFirst=freeChange(aggNatural);
     if(rivalStartedUnmatchedStop(rivalAhead_)&&out.laps_until_cliff>2)
         aggressiveFirst=std::max(aggressiveFirst,out.lap_num+2);
     if(out.neutralisation&&out.neutralisation->recommendation=="box")aggressiveFirst=out.lap_num+1;
     if(switchSet)aggressiveFirst=out.lap_num+1;
+    // Attack's economic stop is chosen for the set it puts on, so only its
+    // life-limited stop runs on to the flag.
+    const bool aggByLife=aggressiveFirst==aggNatural&&aggNatural==aggCliff&&econ>=aggCliff;
     RawPlan ap=buildPlan(format_,out.lap_num,out.total_laps,aggressiveFirst,status_->tyre_compound,status_->visual_compound,agg,
-                         out.lap_num+aggLeft+1);
+                         out.lap_num+aggLeft+1,aggByLife?std::max(3,(int)std::floor(lifeRunOn/1.2)):3,
+                         aggByLife&&stopStillOwed);
     auto futureAgg=futureWith(agg,ap.stints.front().lapCount);
     if(ap.stops<=cp.stops&&!ap.stints.empty()){
         // An extra stop attacks only if fresh tyres win it back. Their gain
@@ -1463,12 +1617,15 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
             stintLife=std::max(set.usable_life,set.life_span);
         const double rate=lossPerLap(ap.stints[longest].actual,stintLife);
         const double half=ap.stints[longest].lapCount/2.0;
-        if(rate*half*half>=effectivePitLoss)ap=forceExtra(format_,ap,futureAgg,std::nullopt,false,4);
-    }
+        const double margin=heldExtraStop?0.85:1.15;
+        const int before=ap.stops;
+        if(rate*half*half>=pit.total_ms*margin)ap=forceExtra(format_,ap,futureAgg,std::nullopt,false,4);
+        heldExtraStop=ap.stops>before;
+    }else heldExtraStop=false;
     // The required stops bind Attack as they bind Defend. Its extra stop is
     // the optional one above, kept only when fresh tyres repay it: demanding
     // one regardless re-planned a stop two laps ahead on every lap.
-    if(minimumStops_>0)enforceMinimumStops(format_,ap,futureAgg,std::max(0,minimumStops_-completedStops));
+    if(minimumStops_>0)enforceMinimumStops(format_,ap,futureAgg,std::max(0,minimumStops_-completedStops),currentStintStart_);
     if(!wet&&minimumStops_>0){enforceDryCompoundRule(format_,cp,futureCons,usedDryVisualCompounds_);enforceDryCompoundRule(format_,ap,futureAgg,usedDryVisualCompounds_);}
 
     // A scheduled switch replaces both plans: the fitted type runs to the
@@ -1497,8 +1654,8 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         // Before a change of conditions Attack has nothing to push for on the
         // fitted tyres, so both plans run them to the same limit.
         ap=scheduledPlan(attackLap,out.cliff_lap,agg,scheduledAgg);
-        enforceMinimumStops(format_,cp,scheduledCons,std::max(0,minimumStops_-completedStops));
-        enforceMinimumStops(format_,ap,scheduledAgg,std::max(0,minimumStops_-completedStops));
+        enforceMinimumStops(format_,cp,scheduledCons,std::max(0,minimumStops_-completedStops),currentStintStart_);
+        enforceMinimumStops(format_,ap,scheduledAgg,std::max(0,minimumStops_-completedStops),currentStintStart_);
         futureCons.insert(futureCons.end(),scheduledCons.begin(),scheduledCons.end());
         futureAgg.insert(futureAgg.end(),scheduledAgg.begin(),scheduledAgg.end());
     }
@@ -1522,7 +1679,7 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
         // defensive plan, spread across the laps left to do it in.
         const int extraStops=std::max(0,ap.stops-cp.stops);
         const double offset=aggressive&&extraStops>0?
-            extraStops*effectivePitLoss/std::max(1,out.total_laps-out.lap_num):0;
+            extraStops*pit.total_ms/std::max(1,out.total_laps-out.lap_num):0;
         const double rivalTarget=aggressive?attackingPace:defensivePace;
         const auto& availableSets=aggressive?futureAgg:futureCons;
         auto targetFor=[&](const RawStint&s,size_t i){
@@ -1694,7 +1851,21 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
                 // rival on used tyres who has not just stopped.
                 int cross=fresh>0?(int)std::ceil(gap/fresh):999;
                 const int rivalAge=age(a->idx);
-                if(gap>0&&gap<5000&&fresh>200&&cross<=3&&(cp.stops>0||ap.stops>0)&&
+                // An undercut brings the next planned stop forward a few laps;
+                // it is not a stop twenty laps early that the plan cannot
+                // carry. The stop must be near, and the fresh set must last
+                // the stint after it from here.
+                constexpr int kUndercutWindowLaps=8;
+                bool stopNear=false;
+                for(const RawPlan* plan:{&cp,&ap}){
+                    if(plan->stints.size()<2||plan->stints.front().last)continue;
+                    const int stop=plan->stints.front().pitLap;
+                    const auto&after=plan->stints[1];
+                    const int afterEnd=after.last?out.total_laps:after.pitLap;
+                    if(stop-out.lap_num<=kUndercutWindowLaps&&!agg.empty()&&
+                       afterEnd-out.lap_num<=tyreLife(agg.front())+lifeTolerance(agg.front()))stopNear=true;
+                }
+                if(gap>0&&gap<5000&&fresh>200&&cross<=3&&stopNear&&
                    rivalAge>=5&&rivalAge>=status_->tyre_age_laps-2)
                     out.call=StrategyCall{"undercut",a->idx,driverName(participants_,a->idx),gap,cross,
                         "fresh_tyre_crossover_before_rival",out.lap_num};
@@ -1757,7 +1928,7 @@ StrategySnapshotRow StrategyProcessor::makeSnapshot(bool includeHistory,bool com
     if(commit){
         neutralisationRecommendation_=heldRecommendation;
         decisionHistory_=decisions;
-        if(!capturingLap_)heldFirstStop_=heldStops;
+        if(!capturingLap_){heldFirstStop_=heldStops;heldAttackExtraStop_=heldExtraStop;}
         if(!stints_.empty())stints_.back().expected_laps=currentExpected;
     }
     out.decision_history=std::move(decisions);

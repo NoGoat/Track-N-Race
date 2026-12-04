@@ -149,11 +149,11 @@ const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compa
   if (isCompact) {
     // Single-line: label · value+unit — the row collapses to one line.
     return (
-      <div className="flex-1 min-w-0 overflow-hidden flex items-center justify-between gap-2 px-4 py-2 border-r border-[var(--border)] last:border-r-0">
-        <span className="min-w-0 text-[10px] font-medium tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
+      <div className="stat-card session-stat--compact flex-1 min-w-0 overflow-hidden flex items-center justify-between gap-2 px-4 py-2 border-r border-[var(--border)] last:border-r-0">
+        <span className="stat-card__label min-w-0 text-[10px] font-medium tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
         <span className="flex items-baseline gap-1 shrink-0">
-          <span className="text-lg font-black tabular-nums leading-none" style={{ color: accent ?? 'var(--text-primary)' }}>{value}</span>
-          {unit && <span className="text-[10px] text-[var(--text-secondary)]">{unit}</span>}
+          <span className="stat-card__value text-lg font-black tabular-nums leading-none" style={{ color: accent ?? 'var(--text-primary)' }}>{value}</span>
+          {unit && <span className="stat-card__unit text-[10px] text-[var(--text-secondary)]">{unit}</span>}
         </span>
       </div>
     )
@@ -161,29 +161,29 @@ const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compa
 
   if (isSpacious) {
     return (
-      <div className="flex-1 min-w-0 overflow-hidden flex flex-col justify-between px-6 py-5 border-r border-[var(--border)] last:border-r-0">
-        <span className="text-xs font-black tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
-        <div>
-          <div className="flex items-baseline gap-1.5 overflow-hidden">
-            <span className="text-4xl font-black tabular-nums leading-none truncate" style={{ color: accent ?? 'var(--text-primary)' }}>
+      <div className="stat-card session-stat--spacious flex-1 min-w-0 overflow-hidden flex flex-col justify-between px-6 py-5 border-r border-[var(--border)] last:border-r-0">
+        <span className="stat-card__label text-xs font-black tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
+        <div className="session-stat__bottom">
+          <div className="stat-card__value-row flex items-baseline gap-1.5 overflow-hidden">
+            <span className="stat-card__value text-4xl font-black tabular-nums leading-none truncate" style={{ color: accent ?? 'var(--text-primary)' }}>
               {value}
             </span>
-            {unit && <span className="text-sm font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
+            {unit && <span className="stat-card__unit text-sm font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
           </div>
-          {sub && <div className="text-[11px] font-medium text-[var(--text-secondary)] mt-1.5 truncate">{sub}</div>}
+          {sub && <div className="stat-card__sub text-[11px] font-medium text-[var(--text-secondary)] mt-1.5 truncate">{sub}</div>}
         </div>
       </div>
     )
   }
 
   return (
-    <div className="flex-1 min-w-0 overflow-hidden flex flex-col justify-between px-5 py-4 border-r border-[var(--border)] last:border-r-0">
-      <span className="text-[10px] font-medium tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
-      <div>
-        <div className="text-3xl font-black tabular-nums leading-none mt-2 truncate" style={{ color: accent ?? 'var(--text-primary)' }}>
+    <div className="stat-card session-stat--normal flex-1 min-w-0 overflow-hidden flex flex-col justify-between px-5 py-4 border-r border-[var(--border)] last:border-r-0">
+      <span className="stat-card__label text-[10px] font-medium tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
+      <div className="stat-card__value-row">
+        <div className="stat-card__value text-3xl font-black tabular-nums leading-none mt-2 truncate" style={{ color: accent ?? 'var(--text-primary)' }}>
           {value}
         </div>
-        {unit && <div className="text-xs text-[var(--text-secondary)] mt-1">{unit}</div>}
+        {unit && <div className="stat-card__unit text-xs text-[var(--text-secondary)] mt-1">{unit}</div>}
       </div>
     </div>
   )

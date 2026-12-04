@@ -737,15 +737,17 @@ stop.
 
 ### 12.3 SC/VSC loss
 
-The current product rule remains:
+Safety Car stops are now measured (see 17.8): the field's stops under a
+Safety Car at Interlagos cost 12.1 s against 19.3 s green, so
 
 ```text
-effective pit loss = max(0, normal pit loss - 10 seconds)
+SC:  effective pit loss = 60% of normal pit loss
+VSC: effective pit loss = max(normal pit loss - 10 seconds, 60% of normal)
 ```
 
-This is an explicit temporary approximation. It should live in the pit-loss
-model, not be duplicated across call logic. Later calibration may replace it
-with track- and neutralisation-specific factors, but only after evidence exists.
+The VSC keeps the earlier 10-second approximation until VSC stops are
+measured, but never discounts more than a Safety Car does. Both apply only to
+a stop taken now; later stops in a plan are priced at the green-flag loss.
 
 ### 12.4 Queue and double-stack cost
 
@@ -1029,7 +1031,7 @@ At minimum compare:
 
 Use:
 
-- normal pit loss minus ten seconds;
+- the SC/VSC pit loss of 12.3;
 - deployment-time gaps;
 - projected rejoin position;
 - tyre gain over remaining laps;
@@ -1146,7 +1148,57 @@ of wear to 40+ laps on softs.
   repay it (`rate * (L/2)^2 >= pit loss`, with the rate the fitted set's loss
   to a fresh one per lap of age). Its economic stop, putting the fastest set
   on to the flag, likewise needs that set's gain over the remaining laps to
-  repay the stop.
+  repay the stop. The optional extra stop is added at 115% of the pit loss
+  and kept down to 85%, so a marginal stop does not come and go lap to lap.
+- The stint on the car runs on to the flag past its life by the same
+  allowance as a planned set. While a stop is still owed (required stops, the
+  compound rule) the wear limit does not decide that run-on, and the owed stop
+  halves the stint from when its tyres went on, not from the current lap:
+  from the current lap the stop slid later with every lap driven.
+
+### 17.8 Implemented: calibration from recorded races
+
+Checked by replaying the strategy rows of 22 recorded races (F1 25/26, 18–71
+laps) through `strategySnapshotAt` and scoring each lap's model against what
+followed in the file.
+
+- **Pit loss.** The field's dry, slick-to-slick, green-flag stops were
+  measured per track, the in-lap priced at the pace before the stop and the
+  out-lap at the pace after. Eight catalogue entries now hold those medians
+  (Bahrain 23.5 s, Spain 23.9, Belgium 17.1, Singapore 28.7, Austin 18.2,
+  Interlagos 19.4, Austria 17.8, Baku 17.5); the game differs from real-world
+  losses by up to 5 s either way. Session calibration prices stops the same
+  way, waiting for the first clean lap after the stop, and ignores stops onto
+  or off wet-weather tyres or in rain: those had pulled Interlagos to the
+  floor of the clamp (15.8 s against a measured 19.4 s).
+- **Pace.** Clean laps in a stint got slower by 0.13 s a lap on average, so the
+  fixed fuel gain of 30 ms a lap pointed the wrong way. Older laps are carried
+  to the current lap along the stint's own trend (median pairwise slope,
+  pulled toward +80 ms/lap with few laps, bounded to −150…+400). Over 340
+  clean laps the next-lap error fell from 598 to 553 ms and the optimistic
+  bias from −301 to −73 ms.
+- **Undercut.** The call also needs the plan's next stop within eight laps and
+  the fresh set to last the stint after it. Calls on two-lap-old tyres with the
+  stop forty laps off went from 21 laps of calls to 2.
+- **SC/VSC with a tyre-type switch due.** Boxing for a faster tyre type, or for
+  a scheduled switch whose early laps cost less than the neutralisation saves,
+  is `conditions_change_due`; the card no longer says stay out while both
+  plans box.
+- **Conditions trend.** The fall of the other tyre type's delta is measured
+  against the best spare of the fitted type, not the fitted set: as worn
+  slicks lose pace every spare's delta falls with it, and in a dry Singapore
+  race with 7% wear a lap the trend scheduled inters from lap 4. The crossing
+  is still judged against the fitted tyres. Laps under a Safety Car, VSC or
+  red flag give no trend sample: the deltas move with the field's speed
+  there, and dry races scheduled inters behind the Safety Car. In the São
+  Paulo sample of 17.6 the trend no longer gives its lap-52 heads-up; the
+  forecast (lap 55) and the pace call at lap 53 still do.
+- **Right after a stop**, while the sets packet still marks the old tyres as
+  fitted, no fresh-tyre gain is read from its deltas: Attack had planned a
+  second stop for the next lap.
+- **Stability.** With the extra-stop margin and the owed-stop changes of 17.7,
+  changes of the next planned stop within a stint fell from 152 to 136
+  (Defend) and 172 to 158 (Attack) over 720 lap pairs.
 
 ## 18. Special cases
 

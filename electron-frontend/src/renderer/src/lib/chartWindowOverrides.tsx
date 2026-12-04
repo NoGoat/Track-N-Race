@@ -301,13 +301,14 @@ const ChartWindowOverrideSelectInner = memo(function ChartWindowOverrideSelectIn
     if (option) setReferenceLap(option.value)
   }, [setReferenceLap])
   return (
-    <div className="flex shrink-0 items-center gap-1 normal-case tracking-normal">
+    <div className="chart-window-select flex shrink-0 items-center gap-1 normal-case tracking-normal">
       <AnimatedAutoWidth measureKey={String(binding.window)}>
       <Select<ChartWindowOption, false, GroupBase<ChartWindowOption>>
         value={value}
         options={groups}
         onChange={handleChange}
         styles={selectStyles}
+        classNamePrefix="chart-window"
         components={selectComponents}
         isSearchable={false}
         menuPortalTarget={document.body}
@@ -327,6 +328,7 @@ const ChartWindowOverrideSelectInner = memo(function ChartWindowOverrideSelectIn
             onChange={handleLapChange}
             placeholder="1"
             styles={lapSelectStyles}
+            classNamePrefix="chart-window"
             components={selectComponents}
             isSearchable={false}
             menuPortalTarget={document.body}

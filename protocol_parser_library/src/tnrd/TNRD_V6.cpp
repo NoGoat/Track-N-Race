@@ -3012,6 +3012,20 @@ struct TnrdV6Archive::Impl {
         std::sort(compatibleLaps.begin(), compatibleLaps.end(), [](const auto& a, const auto& b) {
             return std::tie(a.startSessionTime, a.lapNumber) < std::tie(b.startSessionTime, b.lapNumber);
         });
+        // A race car's classification interval after it finishes or retires
+        // (terminate() records it as lap 0) belongs to its final lap.
+        if (session.session_type < 1 || session.session_type > 14) {
+            std::vector<V4LapInfo> merged;
+            merged.reserve(compatibleLaps.size());
+            for (const auto& lap : compatibleLaps) {
+                if (lap.lapNumber == 0 && !merged.empty() && merged.back().lapNumber != 0) {
+                    merged.back().endSessionTime = std::max(merged.back().endSessionTime, lap.endSessionTime);
+                    continue;
+                }
+                merged.push_back(lap);
+            }
+            compatibleLaps = std::move(merged);
+        }
         raceChunksByDriverType.clear();
         for (const auto& chunk : v6Chunks) {
             if (chunk.phase != exposed) continue;

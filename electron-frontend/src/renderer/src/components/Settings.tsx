@@ -659,11 +659,12 @@ const Settings = memo(function Settings({
 
   const renderAppearance = () => (
     <div className="flex flex-col gap-1">
-      <Row label="Theme" description="Switch between dark, midnight, and light interface">
+      <Row label="Theme" description="Interface colours and type">
         <SegmentedControl<Theme>
           options={[
             { value: 'dark', label: 'Dark' },
             { value: 'midnight', label: 'Midnight' },
+            { value: 'refresh', label: 'Refresh' },
             { value: 'light', label: 'Light' },
           ]}
           value={theme} onChange={onThemeChange}

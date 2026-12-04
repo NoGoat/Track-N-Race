@@ -19,6 +19,7 @@ import d3SelectionLicense from '../assets/licenses/d3-selection.txt?raw'
 import glMatrixLicense from '../assets/licenses/gl-matrix.txt?raw'
 import tslibLicense from '../assets/licenses/tslib.txt?raw'
 import cascadiaLicense from '../assets/licenses/cascadia-code.txt?raw'
+import geistLicense from '../assets/licenses/geist.txt?raw'
 import zlibLicense from '../assets/licenses/zlib.txt?raw'
 import zstandardLicense from '../assets/licenses/zstandard.txt?raw'
 import glazeLicense from '../assets/licenses/glaze.txt?raw'
@@ -169,6 +170,14 @@ export const ATTRIBUTIONS: Attribution[] = [
     license: 'OFL-1.1',
     homepage: 'https://github.com/microsoft/cascadia-code',
     licenseText: cascadiaLicense,
+    category: 'font',
+  },
+  {
+    name: 'Geist and Geist Mono',
+    version: '',
+    license: 'OFL-1.1',
+    homepage: 'https://github.com/vercel/geist-font',
+    licenseText: geistLicense,
     category: 'font',
   },
 

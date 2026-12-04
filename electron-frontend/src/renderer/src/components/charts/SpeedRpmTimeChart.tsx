@@ -12,6 +12,7 @@ import { useChartCoordinates } from '../../lib/chartCoordinates'
 import { getChartComparisonLabel } from '../../lib/chartComparisonTooltip'
 import { cursorSyncIdFor, useChartCursorSync, useChartCursorSyncFile } from '../../lib/chartCursorSync'
 import { playbackDebug } from '../../lib/playbackDebug'
+import { chartFont } from '../../lib/themeColors'
 import { scheduleCooperativeTask } from '../../lib/cooperativeTask'
 import { subscribeAllLapsData } from '../../stores/telemetryStore'
 import { HISTORY_ROW } from '../../lib/historyDependencies'
@@ -324,7 +325,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
       yAxisColor: colors.speed,
       gridColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.07)',
       borderColor: isDark ? '#1e2136' : '#afb1ae',
-      font: '11px "Cascadia Code", ui-monospace, monospace',
+      font: chartFont('11px'),
       xTickSpacePx: 80,
       xTickFormat: x => coordinates.distanceMode || coordinates.allLapsMode ? coordinates.formatX(x) : xFormatRef.current(x),
       xTickValues: coordinates.xTickValues,

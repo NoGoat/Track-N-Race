@@ -13,7 +13,7 @@ import { AlignedDataBuffer, type SeriesData } from '../../lib/timechart/engine/c
 import type { TimeChartSeriesOptions } from '../../lib/timechart/engine/options'
 import { buildLapProgressMap, findSectorSplits, interpolateDistanceAtTime, interpolateLapElapsed, type LapProgressMap, type SectorSplit } from '../../lib/lapDelta'
 import { formatChartDeltaTooltip } from '../../lib/chartDeltaTooltip'
-import { themeSeriesColor } from '../../lib/themeColors'
+import { chartFont, themeSeriesColor } from '../../lib/themeColors'
 import { getPlaybackCursorTime, subscribePlaybackCursor } from '../../lib/playbackCursor'
 import { getAnalyzeCursorElapsed } from '../../lib/analyzeCursor'
 import type { AnalyzeDeltaData, AnalyzeDeltaSample, AnalyzeLapData } from '../../types'
@@ -518,7 +518,7 @@ export default function AnalyzeTimeChart({
     buffersRef.current = buffers
     const axisCfg = { current: {
       axisColor: '#7c8098', gridColor: 'rgba(255,255,255,0.04)', borderColor: '#1e2136',
-      font: '10px "Cascadia Code", ui-monospace, monospace', xTickSpacePx: 80,
+      font: chartFont('10px'), xTickSpacePx: 80,
       xTickFormat: showXAxis ? fmtLapTime : () => '', yTickValues: () => [], yTickFormat: () => '',
       xGap: 2, yGap: 4, showYGrid: true, extraYAxes: [],
     } satisfies AxisConfig }
@@ -1258,7 +1258,7 @@ export default function AnalyzeTimeChart({
         axisColor: axis,
         gridColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.07)',
         borderColor: isDark ? '#1e2136' : '#afb1ae',
-        font: '10px "Cascadia Code", ui-monospace, monospace',
+        font: chartFont('10px'),
         xTickSpacePx: 80,
         xTickFormat,
         xTickValues,
@@ -1373,7 +1373,7 @@ export default function AnalyzeTimeChart({
       yAxisColor: first ? axisColorFor(first) : themeSeriesColor(axis, isDark),
       gridColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.07)',
       borderColor: isDark ? '#1e2136' : '#afb1ae',
-      font: '10px "Cascadia Code", ui-monospace, monospace',
+      font: chartFont('10px'),
       xTickSpacePx: 80, xTickFormat,
       xTickValues,
       yTickValues: () => first ? Y_TICKS : [],

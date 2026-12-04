@@ -14,6 +14,7 @@ import { MAP_ZOOM_MAX, type TrackMapView, type TrackPaint } from '../lib/analyze
 import type { CarPosition, ParticipantsMsg, PositionsMsg, TrackMapResolution } from '../types'
 import { useResolvedTrackMap, useTrackMapStore } from '../stores/trackMapStore'
 import EditMapModal from './EditMapModal'
+import { chartFont, themeSeriesColor } from '../lib/themeColors'
 
 type ZoomOption = { value: number; label: string }
 type MapOption = { value: number; label: string }
@@ -111,7 +112,7 @@ const LABEL_GAP  = 5
 const LABEL_R    = 3   // corner radius
 const ACCENT_W   = 3   // left livery-color bar width
 const LABEL_TEXT_PAD_X = 6
-const LABEL_FONT = 'bold 9px "Cascadia Code", ui-monospace, monospace'
+const labelFont = () => chartFont('bold 9px')
 const LABEL_SPRITE_PAD = 8
 const LABEL_SPRITE_CACHE_MAX = 256
 interface LabelSprite {
@@ -608,13 +609,13 @@ function drawLabel(
   isDark: boolean = true,
 ): void {
   const dpr = Math.max(1, ctx.getTransform().a)
-  const key = `${text}|${color}|${isDark ? 1 : 0}|${dpr}`
+  const key = `${text}|${color}|${isDark ? 1 : 0}|${dpr}|${labelFont()}`
   let sprite = labelSpriteCache.get(key)
   if (!sprite) {
     const canvas = document.createElement('canvas')
     const spriteCtx = canvas.getContext('2d')
     if (!spriteCtx) return
-    spriteCtx.font = LABEL_FONT
+    spriteCtx.font = labelFont()
     const labelWidth = Math.max(
       LABEL_MIN_W,
       Math.ceil(spriteCtx.measureText(text).width + ACCENT_W + LABEL_TEXT_PAD_X * 2),
@@ -647,7 +648,7 @@ function drawLabel(
     spriteCtx.roundRect(x, y, ACCENT_W, LABEL_H, [LABEL_R, 0, 0, LABEL_R])
     spriteCtx.fillStyle = color
     spriteCtx.fill()
-    spriteCtx.font = LABEL_FONT
+    spriteCtx.font = labelFont()
     spriteCtx.textAlign = 'center'
     spriteCtx.textBaseline = 'middle'
     spriteCtx.fillStyle = isDark ? '#ffffff' : '#111827'
@@ -993,9 +994,9 @@ function renderBackgroundFrame(
   const trackZoomFactor = Math.pow(effectiveZoom, 0.8)
 
   const trackColor = isDark ? '#ffffff' : '#000000'
-  const colors = isDark ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT
-  const drsColor = isDark ? DRS_COLOR_DARK : DRS_COLOR_LIGHT
-  const slmDryColor = isDark ? SLM_DRY_COLOR_DARK : SLM_DRY_COLOR_LIGHT
+  const colors = (isDark ? SECTOR_COLORS_DARK : SECTOR_COLORS_LIGHT).map(color => themeSeriesColor(color, isDark))
+  const drsColor = themeSeriesColor(isDark ? DRS_COLOR_DARK : DRS_COLOR_LIGHT, isDark)
+  const slmDryColor = themeSeriesColor(isDark ? SLM_DRY_COLOR_DARK : SLM_DRY_COLOR_LIGHT, isDark)
   const slmWetColor = isDark ? SLM_WET_COLOR_DARK : SLM_WET_COLOR_LIGHT
   const trapColor = isDark ? TRAP_COLOR_DARK : TRAP_COLOR_LIGHT
   const overtakeColor = isDark ? OVERTAKE_COLOR_DARK : OVERTAKE_COLOR_LIGHT

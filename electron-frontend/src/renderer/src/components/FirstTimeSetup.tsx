@@ -51,6 +51,7 @@ const DENSITIES: { value: DensityMode; label: string }[] = [
 const THEMES: { value: Theme; label: string; hint: string }[] = [
   { value: 'dark', label: 'Dark', hint: 'The default' },
   { value: 'midnight', label: 'Midnight', hint: 'Darker, near black' },
+  { value: 'refresh', label: 'Refresh', hint: 'Zinc and hairlines, Geist type' },
   { value: 'light', label: 'Light', hint: 'For bright rooms' },
 ]
 
@@ -497,7 +498,7 @@ function OverviewSkeleton({ theme }: { theme: Theme }) {
 function ThemeStep({ value, onChange }: { value: Theme; onChange: (value: Theme) => void }) {
   return (
     <>
-      <div role="radiogroup" aria-label="Theme" className="-mx-[160px] grid w-[880px] grid-cols-3 gap-4">
+      <div role="radiogroup" aria-label="Theme" className="-mx-[160px] grid w-[880px] grid-cols-4 gap-4">
         {THEMES.map(option => {
           const selected = value === option.value
           return (

@@ -19,7 +19,7 @@ import { playbackDebug } from '../../lib/playbackDebug'
 import { scheduleCooperativeTask } from '../../lib/cooperativeTask'
 import { subscribeAllLapsData } from '../../stores/telemetryStore'
 import { HISTORY_ROW } from '../../lib/historyDependencies'
-import { themeSeriesColor } from '../../lib/themeColors'
+import { chartFont, themeSeriesColor } from '../../lib/themeColors'
 import { cursorSyncIdFor, useChartCursorSync, useChartCursorSyncFile, type ChartCursorAxisKind } from '../../lib/chartCursorSync'
 
 // Reusable WebGL chart. This is the migration target that replaces per-chart
@@ -69,7 +69,7 @@ export interface AxisLook {
   xTickSize?: number
 }
 
-const DEFAULT_FONT = '11px "Cascadia Code", ui-monospace, monospace'
+const defaultFont = () => chartFont('11px')
 
 // How often an 'auto' y-range does a full rescan of the visible window (which
 // lets the axis shrink again). Between rescans the range only expands via the
@@ -264,7 +264,7 @@ export default function TimeChartView<T extends { session_time: number }>(props:
   const effectiveWindow = coordinates.distanceMode ? Math.max(coordinates.trackLengthM, 1) : windowSeconds
   const effectiveXTickFormat = coordinates.distanceMode || coordinates.allLapsMode ? coordinates.formatX : xTickFormat
   const effectiveXTickValues = coordinates.xTickValues ?? xTickValues
-  const font = look.font ?? DEFAULT_FONT
+  const font = look.font ?? defaultFont()
   const padFraction = yRange.kind === 'auto' ? (yRange.padFraction ?? 0.1) : 0.1
   const tickCount = yRange.kind === 'auto' ? (yRange.tickCount ?? 5) : 5
 

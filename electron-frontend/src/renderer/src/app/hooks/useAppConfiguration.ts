@@ -13,7 +13,9 @@ import { DEFAULT_CORE_LAYOUT, DEFAULT_DAMAGE_LAYOUT, DEFAULT_INPUT_LAYOUT, DEFAU
 
 export function useAppConfiguration() {
   const [actualNativeTitlebar] = useState(() => window.electronStore.get('nativeTitlebar', false) as boolean)
-  const [theme, rawSetTheme] = useAppConfig<Theme>('theme', 'dark')
+  const [storedTheme, rawSetTheme] = useAppConfig<Theme | 'minimal'>('theme', 'dark')
+  // The Refresh theme was briefly saved as 'minimal'.
+  const theme: Theme = storedTheme === 'minimal' ? 'refresh' : storedTheme
   const [chartWindow, setChartWindow] = useAppConfig<ChartWindow>('chartWindow', (() => {
     const legacyMode = window.electronStore.get('chartWindowMode', 'time') as 'time' | 'CL'
     if (legacyMode === 'CL') return 'CL'

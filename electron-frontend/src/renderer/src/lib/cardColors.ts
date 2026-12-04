@@ -1,4 +1,5 @@
 import type { ColorSpec } from '../types'
+import { isRefreshTheme, refreshColor } from './themeColors'
 
 // Renderer side of the library-owned card-colour model (tnrp/CardColors.h). The
 // per-key specs arrive in the protocol_status row (cardColors); this module maps
@@ -9,6 +10,12 @@ import type { ColorSpec } from '../types'
 // token → colour, theme-aware. `neutral` returns undefined so the card falls back
 // to its default text colour.
 export function tokenColor(token: string, isDark: boolean): string | undefined {
+  const color = paletteColor(token, isDark)
+  // Refresh theme: same tokens, the Refresh palette (CSS-variable colours theme themselves).
+  return color && isDark && isRefreshTheme() ? refreshColor(color) : color
+}
+
+function paletteColor(token: string, isDark: boolean): string | undefined {
   switch (token) {
     case 'pos':            return isDark ? '#37872D' : '#137333'
     case 'neg':            return '#C4162A'

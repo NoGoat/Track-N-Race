@@ -233,7 +233,7 @@ export default memo(function AppHeader({
           </AnimatedAutoWidth>
         </div>
 
-        <button onClick={() => setSettingsOpen(true)} title="Settings" style={{ WebkitAppRegion: 'no-drag' }} className={`p-1.5 rounded transition-colors ${settingsOpen ? 'bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Settings2 size={13} /></button>
+        <button onClick={() => setSettingsOpen(true)} title="Settings" style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${settingsOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Settings2 size={13} /></button>
         <button
           onClick={() => fileSplitAvailable && setFileSplitEnabled(!fileSplitEnabled)}
           disabled={!fileSplitAvailable}
@@ -241,7 +241,7 @@ export default memo(function AppHeader({
           aria-pressed={fileSplitAvailable && fileSplitEnabled}
           title={fileSplitAvailable ? 'Side-by-side Charts' : undefined}
           style={{ WebkitAppRegion: 'no-drag' }}
-          className={`p-1.5 rounded transition-colors ${!fileSplitAvailable ? 'text-[var(--text-inactive)] cursor-not-allowed' : fileSplitEnabled ? 'bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
+          className={`titlebar-tool p-1.5 rounded transition-colors ${!fileSplitAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : fileSplitEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><Columns2 size={13} /></button>
         <button
           onClick={() => sectorBoundariesAvailable && setSectorBoundariesEnabled(!sectorBoundariesEnabled)}
@@ -250,7 +250,7 @@ export default memo(function AppHeader({
           aria-pressed={sectorBoundariesAvailable && sectorBoundariesEnabled}
           title={sectorBoundariesAvailable ? 'Sector Boundaries' : undefined}
           style={{ WebkitAppRegion: 'no-drag' }}
-          className={`p-1.5 rounded transition-colors ${!sectorBoundariesAvailable ? 'text-[var(--text-inactive)] cursor-not-allowed' : sectorBoundariesEnabled ? 'bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
+          className={`titlebar-tool p-1.5 rounded transition-colors ${!sectorBoundariesAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : sectorBoundariesEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><Columns3 size={13} /></button>
         <button
           onClick={() => cursorSyncAvailable && setInputCursorSyncEnabled(!inputCursorSyncEnabled)}
@@ -259,11 +259,11 @@ export default memo(function AppHeader({
           aria-pressed={cursorSyncAvailable && inputCursorSyncEnabled}
           title={cursorSyncAvailable ? 'Synchronize Tooltip' : undefined}
           style={{ WebkitAppRegion: 'no-drag' }}
-          className={`p-1.5 rounded transition-colors ${!cursorSyncAvailable ? 'text-[var(--text-inactive)] cursor-not-allowed' : inputCursorSyncEnabled ? 'bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
+          className={`titlebar-tool p-1.5 rounded transition-colors ${!cursorSyncAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : inputCursorSyncEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><SyncedTooltipIcon size={13} /></button>
-        <button onClick={() => editable && setEditOpen(value => !value)} title="Edit layout" style={{ WebkitAppRegion: 'no-drag' }} className={`p-1.5 rounded transition-colors ${!editable ? 'text-[var(--text-inactive)] cursor-not-allowed' : editOpen ? 'bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Pencil size={13} /></button>
-        <button onClick={() => window.windowControls.minimizeToTray()} title="Background Mode" style={{ WebkitAppRegion: 'no-drag' }} className="hidden p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0"><PictureInPicture2 size={13} /></button>
-        <button onClick={() => window.windowControls.fullscreen()} title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'} style={{ WebkitAppRegion: 'no-drag' }} className="p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0">{isFullscreen ? <Shrink size={13} /> : <Maximize size={13} />}</button>
+        <button onClick={() => editable && setEditOpen(value => !value)} title="Edit layout" style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${!editable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : editOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Pencil size={13} /></button>
+        <button onClick={() => window.windowControls.minimizeToTray()} title="Background Mode" style={{ WebkitAppRegion: 'no-drag' }} className="titlebar-tool hidden p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0"><PictureInPicture2 size={13} /></button>
+        <button onClick={() => window.windowControls.fullscreen()} title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'} style={{ WebkitAppRegion: 'no-drag' }} className="titlebar-tool p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0">{isFullscreen ? <Shrink size={13} /> : <Maximize size={13} />}</button>
 
         {!actualNativeTitlebar && !usesTitleBarOverlay && !isFullscreen && (
           <div className="flex self-stretch ml-2 -mr-4 shrink-0" style={{ WebkitAppRegion: 'no-drag' }}>

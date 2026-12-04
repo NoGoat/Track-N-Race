@@ -305,6 +305,18 @@ private:
         int stop_laps{};
         double stop_ref_ms{};
         bool stop_clean{};
+        // Tyre type (slick/inter/wet) going into the stop. A stop onto another
+        // type is a change of conditions: its out-lap is not on the pace the
+        // in-lap reference was taken at, so it is no pit-loss sample.
+        int stop_entry_category{-1};
+        // A clean stop waiting for its first clean lap after: the in-lap is
+        // priced at the pace before the stop, the out-lap at the pace after,
+        // so the new tyres' gain (which the plans count from the set deltas)
+        // is not also taken off the pit loss.
+        double pending_stop_sum_ms{};
+        int pending_stop_laps{};
+        double pending_stop_ref_ms{};
+        int pending_stop_lap{-1};
         std::vector<RivalLapSample> recent_laps;
     };
 
@@ -435,6 +447,10 @@ private:
     // First stop of each plan (defend, attack) as last committed, so a
     // one-lap wobble in the tyre estimates does not move the stop.
     std::array<int,2> heldFirstStop_{};
+    // Whether Attack's optional extra stop was in the last committed plan.
+    // That stop is marginal by construction, so it is added and dropped
+    // with a margin either side rather than flipping on small changes.
+    bool heldAttackExtraStop_{};
     // Set while completeLap() captures the outgoing lap's targets: that pass
     // still has the old lap number with the new lap's inputs, so it reads the
     // held stops but must not move them.

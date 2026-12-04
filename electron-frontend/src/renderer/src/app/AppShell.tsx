@@ -891,6 +891,9 @@ export default function AppShell() {
         <SecondaryLiveProvider value={secondaryLive}>
         <PrimaryHeaderProvider value={primaryHeader}>
         {mountedTab === null ? <PageMountShell /> : <TabContent
+          // Dark and Refresh are both dark (isDark), but their chart and card colours and
+          // canvas fonts differ, so a theme change remounts the page to rebuild them.
+          key={theme}
           tab={mountedTab}
           isDark={theme !== 'light'}
           seconds={seconds}

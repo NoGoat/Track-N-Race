@@ -466,10 +466,11 @@ const AnalyzeComparisonSelector = memo(function AnalyzeComparisonSelector({
   displayOnly?: boolean
 }) {
   return <div className="flex items-center">
-    <label htmlFor={id} title={label} className="mr-2 w-11 shrink-0 truncate text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{label}</label>
+    <label htmlFor={id} title={label} className="analyze-label-input__label mr-2 w-11 shrink-0 truncate text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{label}</label>
     <div className="flex-1 min-w-0">
       <Select<ComparisonLapOption, false, GroupBase<ComparisonLapOption>>
         inputId={id} value={value} options={options} placeholder={placeholder} onChange={onChange}
+        classNamePrefix="analyze-field"
         formatOptionLabel={formatComparisonLapOption} styles={styles}
         components={displayOnly ? displayOnlySelectComponents : selectComponents}
         isSearchable={false} isClearable={!displayOnly} isDisabled={isDisabled || displayOnly}
@@ -487,7 +488,7 @@ const AnalyzeLabelInput = memo(function AnalyzeLabelInput({ id, label, placehold
   onChange: (value: string) => void
 }) {
   return <div className="flex items-center">
-    <label htmlFor={id} className="mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{label}</label>
+    <label htmlFor={id} className="analyze-label-input__label mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{label}</label>
     <div className="relative min-w-0 flex-1">
       <input
         id={id}
@@ -499,7 +500,7 @@ const AnalyzeLabelInput = memo(function AnalyzeLabelInput({ id, label, placehold
         aria-label={`${label} label`}
         placeholder={placeholder}
         onChange={event => onChange(event.target.value)}
-        className="h-8 w-full rounded border border-[var(--border)] bg-[var(--bg-input)] px-2.5 pr-8 text-[11px] text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-secondary)] placeholder:opacity-80 focus:border-[var(--border-focus)]"
+        className="analyze-label-input h-8 w-full rounded border border-[var(--border)] bg-[var(--bg-input)] px-2.5 pr-8 text-[11px] text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-secondary)] placeholder:opacity-80 focus:border-[var(--border-focus)]"
       />
       {value && <button
         type="button"
@@ -533,10 +534,11 @@ const AnalyzeDriverField = memo(function AnalyzeDriverField({
     : <DriverOptionRow option={option} selected={selectValue[0]?.value === option.value} teamNames={teamNames} />,
   [teamNames])
   return <div className="flex items-center">
-    <label htmlFor={id} className="mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">Driver</label>
+    <label htmlFor={id} className="analyze-label-input__label mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">Driver</label>
     <div className="min-w-0 flex-1">
       <Select<AnalysisDriverOption, false, GroupBase<AnalysisDriverOption>>
         inputId={id} value={value} options={options} placeholder="Select driver…"
+        classNamePrefix="analyze-field"
         onChange={onChange} styles={styles} formatOptionLabel={formatOptionLabel}
         components={displayOnly ? displayOnlySelectComponents : selectComponents}
         isSearchable={false} isClearable={false} isDisabled={isDisabled || displayOnly}

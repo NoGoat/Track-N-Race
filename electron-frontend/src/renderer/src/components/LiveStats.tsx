@@ -52,19 +52,19 @@ export const StatCard = memo(function Card({
   if (isCompact) {
     // Single-line: label · value+unit · sub — trades vertical space for a short row.
     return (
-      <div className="flex-1 min-w-0 px-3 py-1.5 flex items-center justify-between gap-2">
-        <span className="text-[9px] text-[var(--text-secondary)] uppercase tracking-widest truncate">{label}</span>
-        <span className="flex items-baseline gap-0.5 shrink-0">
+      <div className="stat-card stat-card--compact flex-1 min-w-0 px-3 py-1.5 flex items-center justify-between gap-2">
+        <span className="stat-card__label text-[9px] text-[var(--text-secondary)] uppercase tracking-widest truncate">{label}</span>
+        <span className="stat-card__value-row flex items-baseline gap-0.5 shrink-0">
           <span
-            className={`text-sm font-bold tabular-nums ${color ?? ''}`}
+            className={`stat-card__value text-sm font-bold tabular-nums ${color ?? ''}`}
             style={textColor ? { color: textColor } : undefined}
           >
             {value}
           </span>
-          {unit && <span className="text-[9px] text-[var(--text-secondary)]">{unit}</span>}
+          {unit && <span className="stat-card__unit text-[9px] text-[var(--text-secondary)]">{unit}</span>}
           {sub && (
             <span
-              className={`text-[9px] ml-1 font-semibold ${subColor ?? ''}`}
+              className={`stat-card__sub text-[9px] ml-1 font-semibold ${subColor ?? ''}`}
               style={subTextColor ? { color: subTextColor } : undefined}
             >
               {sub}
@@ -77,20 +77,20 @@ export const StatCard = memo(function Card({
 
   if (isSpacious) {
     return (
-      <div className="flex-1 min-w-0 px-4 py-3 min-h-[96px]">
-        <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1">{label}</div>
-        <div className="flex items-baseline gap-1 overflow-hidden">
+      <div className="stat-card stat-card--spacious flex-1 min-w-0 px-4 py-3 min-h-[96px]">
+        <div className="stat-card__label text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1">{label}</div>
+        <div className="stat-card__value-row flex items-baseline gap-1 overflow-hidden">
           <span
-            className={`text-3xl font-black tabular-nums truncate ${color ?? ''}`}
+            className={`stat-card__value text-3xl font-black tabular-nums truncate ${color ?? ''}`}
             style={textColor ? { color: textColor } : undefined}
           >
             {value}
           </span>
-          {unit && <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
+          {unit && <span className="stat-card__unit text-xs font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
         </div>
         {sub && (
           <div
-            className={`text-xs mt-1 truncate font-semibold ${subColor ?? ''}`}
+            className={`stat-card__sub text-xs mt-1 truncate font-semibold ${subColor ?? ''}`}
             style={subTextColor ? { color: subTextColor } : undefined}
           >
             {sub}
@@ -101,20 +101,20 @@ export const StatCard = memo(function Card({
   }
 
   return (
-    <div className="flex-1 min-w-0 px-3 py-2 min-h-[75px]">
-      <div className="text-[9px] text-[var(--text-secondary)] uppercase tracking-widest mb-0.5">{label}</div>
-      <div className="flex items-baseline gap-0.5 overflow-hidden">
+    <div className="stat-card stat-card--normal flex-1 min-w-0 px-3 py-2 min-h-[75px]">
+      <div className="stat-card__label text-[9px] text-[var(--text-secondary)] uppercase tracking-widest mb-0.5">{label}</div>
+      <div className="stat-card__value-row flex items-baseline gap-0.5 overflow-hidden">
         <span
-          className={`text-xl font-bold tabular-nums truncate ${color ?? ''}`}
+          className={`stat-card__value text-xl font-bold tabular-nums truncate ${color ?? ''}`}
           style={textColor ? { color: textColor } : undefined}
         >
           {value}
         </span>
-        {unit && <span className="text-[10px] text-[var(--text-secondary)] shrink-0">{unit}</span>}
+        {unit && <span className="stat-card__unit text-[10px] text-[var(--text-secondary)] shrink-0">{unit}</span>}
       </div>
       {sub && (
         <div
-          className={`text-[9px] mt-0.5 truncate font-semibold ${subColor ?? ''}`}
+          className={`stat-card__sub text-[9px] mt-0.5 truncate font-semibold ${subColor ?? ''}`}
           style={subTextColor ? { color: subTextColor } : undefined}
         >
           {sub}
