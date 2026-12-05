@@ -315,11 +315,12 @@ export function BrakingTooltip({ fill, zone, phase, fromM, splitM, toM, current,
     : [pair.currentTimeS, pair.comparisonTimeS]
   const timed = times !== null && times[0] >= 0 && times[1] >= 0
   const quicker = timed ? times[1] - times[0] : 0
+  const span = braking && acceleration ? 'zone' : 'half'
   const verdict = !timed ? null
-    : Math.abs(quicker) < BRAKING_LEVEL_S ? { text: `Level through the ${braking && acceleration ? 'zone' : 'half'}`, color: undefined }
+    : Math.abs(quicker) < BRAKING_LEVEL_S ? { text: `Level through the ${span}`, color: undefined, lap: null, gap: '' }
     : quicker > 0
-      ? { text: `${currentLabel} ${Math.abs(quicker).toFixed(3)} s quicker`, color: currentColor }
-      : { text: `${comparisonLabel} ${Math.abs(quicker).toFixed(3)} s quicker`, color: comparisonColor }
+      ? { text: `${currentLabel} ${Math.abs(quicker).toFixed(3)} s quicker`, color: currentColor, lap: currentLabel, gap: Math.abs(quicker).toFixed(3) }
+      : { text: `${comparisonLabel} ${Math.abs(quicker).toFixed(3)} s quicker`, color: comparisonColor, lap: comparisonLabel, gap: Math.abs(quicker).toFixed(3) }
 
   // [measure, current value, comparison value, which lap did better, and
   // optionally which laps' values are warnings: an exit that spun]; a value
@@ -403,24 +404,33 @@ export function BrakingTooltip({ fill, zone, phase, fromM, splitM, toM, current,
     .map(observation => brakingObservationText(observation, [currentLabel, comparisonLabel]))
   const [shownFrom, shownTo] = phase === 'braking' ? [fromM, splitM] : phase === 'acceleration' ? [splitM, toM] : [fromM, toM]
   const lapHead = (label: string, color: string, align: 'left' | 'right') => (
-    <th className={`pb-1 text-[9px] font-bold ${align === 'left' ? 'pl-3 text-left' : 'pr-3 text-right'}`} style={{ color }}>
+    <th className={`pb-1 ${fill ? 'text-[11px]' : 'text-[9px]'} font-bold ${align === 'left' ? 'pl-3 text-left' : 'pr-3 text-right'}`} style={{ color }}>
       {label}
     </th>
   )
   // A warning (an exit that spun) shows in the warning colour instead of the lap's.
   const cell = (value: string | null, wins: boolean, warn: boolean, color: string, align: 'left' | 'right') => (
-    <td className={`border-t border-[var(--border)] py-[3px] ${align === 'left' ? 'pl-3 text-left' : 'pr-3 text-right'} ${wins || warn ? 'font-bold' : ''} ${warn ? 'text-amber-500' : ''}`}
+    <td className={`border-t border-[var(--border)] tabular-nums ${fill ? 'py-1 text-[11px]' : 'py-[3px]'} ${align === 'left' ? 'pl-3 text-left' : 'pr-3 text-right'} ${wins || warn ? 'font-bold' : ''} ${warn ? 'text-amber-500' : ''}`}
       style={wins && !warn ? { color } : undefined}>{value ?? '—'}</td>
   )
 
-  return <div className={`flex ${fill ? 'w-full' : 'w-[270px]'} flex-col gap-2 whitespace-nowrap tabular-nums`}>
+  // In the panel (fill) words take the UI font and only the numbers are tabular, and the
+  // gap leads as a headline; the map tooltip stays compact and all-tabular.
+  return <div className={`flex ${fill ? 'w-full gap-2.5' : 'w-[270px] gap-2 tabular-nums'} flex-col whitespace-nowrap`}>
     {/* The range drops to its own line, still right-aligned, rather than
         running past the table's edge when the title is long. */}
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">
       <span>{cornerOnly ? 'Corner' : `${phase === 'acceleration' ? 'Acceleration' : 'Braking'} zone`} {zone}{corners.length > 1 ? ` · ${corners.length} corners` : ''}</span>
-      <span className="ml-auto">{formatM(shownFrom)} – {formatM(shownTo)}</span>
+      <span className="ml-auto tabular-nums">{formatM(shownFrom)} – {formatM(shownTo)}</span>
     </div>
-    {verdict && <div className="text-[12px] font-bold" style={verdict.color ? { color: verdict.color } : undefined}>{verdict.text}</div>}
+    {verdict && (fill
+      ? <div className="flex flex-col gap-0.5">
+          {verdict.lap !== null && <span className="text-2xl font-light leading-tight tabular-nums" style={{ color: verdict.color }}>{verdict.gap} s</span>}
+          <span className="text-[12px] text-[var(--text-primary)]">
+            {verdict.lap !== null ? <><span className="font-bold" style={{ color: verdict.color }}>{verdict.lap}</span> quicker through the {span}</> : verdict.text}
+          </span>
+        </div>
+      : <div className="text-[12px] font-bold" style={verdict.color ? { color: verdict.color } : undefined}>{verdict.text}</div>)}
     {/* The table and the observations' divider run through the card's 12px
         side padding (px-3 / p-3 around it), so the separators reach its
         edges; the outer cells take that padding back for their text. */}
@@ -433,16 +443,16 @@ export function BrakingTooltip({ fill, zone, phase, fromM, splitM, toM, current,
       <tbody>
         {shown.map(([measure, a, b, better, warn], rowIndex) => <tr key={measure} className="braking-row" style={{ animationDelay: `${rowIndex * 18}ms` }}>
           {current && cell(a, better === 0, warn?.[0] ?? false, currentColor, 'left')}
-          <td className="border-t border-[var(--border)] px-1.5 py-[3px] text-center text-[9px] text-[var(--text-secondary)]">{measure}</td>
+          <td className={`border-t border-[var(--border)] px-1.5 text-center text-[var(--text-secondary)] ${fill ? 'py-1 text-[11px]' : 'py-[3px] text-[9px]'}`}>{measure}</td>
           {comparison && cell(b, better === 1, warn?.[1] ?? false, comparisonColor, 'right')}
         </tr>)}
       </tbody>
     </table>
     {/* Observations are sentences: they wrap inside the card, each line hanging
         under its marker, rather than running past its edge. */}
-    {observations.length > 0 && <div className="flex flex-col gap-1 whitespace-normal -mx-3 border-t border-[var(--border)] px-3 pt-1.5 leading-snug text-[var(--text-secondary)]">
+    {observations.length > 0 && <div className={`flex flex-col whitespace-normal -mx-3 border-t border-[var(--border)] px-3 text-[var(--text-secondary)] ${fill ? 'gap-1.5 pt-2 text-[12px] leading-[1.45]' : 'gap-1 pt-1.5 leading-snug'}`}>
       {observations.map(text => <div key={text} className="flex gap-1.5">
-        <span className="shrink-0 text-[var(--text-muted)]">▸</span><span className="min-w-0">{text}</span>
+        <span className="shrink-0 text-[var(--text-muted)]">{fill ? '–' : '▸'}</span><span className="min-w-0">{text}</span>
       </div>)}
     </div>}
   </div>

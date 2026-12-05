@@ -25,7 +25,7 @@ import SeekLoadingOverlay from './components/SeekLoadingOverlay'
 import LayoutEditor from './components/LayoutEditor'
 import PlaybackDialogs from './components/PlaybackDialogs'
 import SecondaryFileMismatchModal from './components/SecondaryFileMismatchModal'
-import { isSecondaryReferenceLap, SecondaryComparisonProvider, secondaryLapNumber, secondaryReferenceLap, type ReferenceLapOption } from '../lib/secondaryComparison'
+import { isSecondaryReferenceLap, lapDetailsLookup, SecondaryComparisonProvider, secondaryLapNumber, secondaryReferenceLap, type ReferenceLapOption } from '../lib/secondaryComparison'
 import { fileDateLabels, recordingDateLabel, recordingSessionLabel, secondaryFileForDriver, secondaryLapV6TypeMask } from '../lib/secondaryFile'
 import { PrimaryHeaderProvider, SecondaryLiveProvider, secondaryRowIndices, secondaryRowsAt, type PrimaryHeader, type SecondaryLiveRows } from '../lib/secondaryLive'
 import RaceLeaderWatcher from './components/RaceLeaderWatcher'
@@ -331,6 +331,8 @@ export default function AppShell() {
   const playbackTnrdVersion = useTelemetryStore(s => s.playbackTnrdVersion)
   const playbackDriverIndex = useTelemetryStore(s => s.playbackDriverIndex)
   const participants = useTelemetryStore(s => s.participants)
+  const primaryLapTimesByNum = useTelemetryStore(s => s.lapTimesByNum)
+  const primaryFastestLapNum = useTelemetryStore(s => s.fastestLapNum)
   const timingPlayerIdx = useTelemetryStore(s => s.timing?.player_idx ?? null)
   const clCapability = !playback.state?.filename
     ? 'live'
@@ -399,23 +401,36 @@ export default function AppShell() {
       ? chartWindow
       : null
   const playbackFilename = playback.state?.filename ?? null
+  // Each lap carries its time, compound and fastest flag for the chart pickers' rows.
+  const primaryLapDetails = useMemo(
+    () => lapDetailsLookup(playback.speedRpmBlocks ?? [], primaryLapTimesByNum, primaryFastestLapNum),
+    [playback.speedRpmBlocks, primaryFastestLapNum, primaryLapTimesByNum],
+  )
+  const secondaryLapDetails = useMemo(
+    () => followedSecondaryFile
+      ? lapDetailsLookup(followedSecondaryFile.blocks, followedSecondaryFile.lapTimesByNum, followedSecondaryFile.fastestLapNum)
+      : null,
+    [followedSecondaryFile],
+  )
   const referenceLapOptions = useMemo((): ReferenceLapOption[] => {
     const lapNumbers = (playback.speedRpmBlocks ?? [])
       .map(block => Number(block.lapNum))
       .filter(Number.isFinite)
     const own = [...new Set(lapNumbers)].sort((a, b) => a - b)
-    if (!followedSecondaryFile || own.length === 0) return own.map(value => ({ value, label: String(value) }))
+    if (!followedSecondaryFile || !secondaryLapDetails || own.length === 0) {
+      return own.map(value => ({ value, label: String(value), ...primaryLapDetails(value) }))
+    }
     // File B open: its laps follow A's, grouped under each file's date.
     const [dateA, dateB] = fileDateLabels(playbackFilename, followedSecondaryFile.filename)
     const secondaryLaps = new Set<number>()
     for (const block of followedSecondaryFile.blocks) secondaryLaps.add(Number(block.lapNum))
     for (const key of Object.keys(followedSecondaryFile.lapTimesByNum)) secondaryLaps.add(Number(key))
     return [
-      ...own.map(value => ({ value, label: String(value), group: dateA ?? 'File A' })),
+      ...own.map(value => ({ value, label: String(value), group: dateA ?? 'File A', ...primaryLapDetails(value) })),
       ...[...secondaryLaps].filter(lap => Number.isFinite(lap) && lap > 0).sort((a, b) => a - b)
-        .map(lap => ({ value: secondaryReferenceLap(lap), label: String(lap), group: dateB ?? 'File B' })),
+        .map(lap => ({ value: secondaryReferenceLap(lap), label: String(lap), group: dateB ?? 'File B', ...secondaryLapDetails(lap) })),
     ]
-  }, [followedSecondaryFile, playback.speedRpmBlocks, playbackFilename])
+  }, [followedSecondaryFile, playback.speedRpmBlocks, playbackFilename, primaryLapDetails, secondaryLapDetails])
 
   // File B's half: "Selected" picks from B's own laps. It starts on the title
   // bar's selected lap (one of B's laps picked there, or the same lap number),
@@ -423,8 +438,8 @@ export default function AppShell() {
   const secondaryReferenceLapOptions = useMemo((): ReferenceLapOption[] => {
     const laps = new Set<number>()
     for (const block of followedSecondaryFile?.blocks ?? []) if (block.lapNum >= 1) laps.add(Number(block.lapNum))
-    return [...laps].sort((a, b) => a - b).map(lap => ({ value: lap, label: String(lap) }))
-  }, [followedSecondaryFile])
+    return [...laps].sort((a, b) => a - b).map(lap => ({ value: lap, label: String(lap), ...secondaryLapDetails?.(lap) }))
+  }, [followedSecondaryFile, secondaryLapDetails])
   const secondaryReferenceLapNum = referenceLapNum === null ? secondaryReferenceLapOptions[0]?.value ?? null
     : isSecondaryReferenceLap(referenceLapNum) ? secondaryLapNumber(referenceLapNum)
       : secondaryReferenceLapOptions.some(option => option.value === referenceLapNum) ? referenceLapNum

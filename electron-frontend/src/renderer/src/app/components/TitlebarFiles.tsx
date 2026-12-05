@@ -37,9 +37,9 @@ export default function TitlebarFiles({
 }: TitlebarFilesProps) {
   const trackName = useTelemetryStore(state => state.playbackTrackName)
   const badge = accent ? (
-    <span className="text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0" style={{ backgroundColor: accent + '22', color: accent }}>{SESSION_TYPES[sessionType!] ?? 'Unknown'}</span>
+    <span className="ty-badge text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0" style={{ backgroundColor: accent + '22', color: accent }}>{SESSION_TYPES[sessionType!] ?? 'Unknown'}</span>
   ) : (
-    <span className="text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0 bg-[var(--bg-panel)] text-[var(--text-secondary)]">Offline</span>
+    <span className="ty-badge text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0 bg-[var(--bg-panel)] text-[var(--text-secondary)]">Offline</span>
   )
 
   if (!filename) {
@@ -71,9 +71,8 @@ export default function TitlebarFiles({
   const sessionA = (sessionType !== undefined ? SESSION_TYPES[sessionType] : undefined) ?? recordingSessionLabel(filename)
   return (
     // Shrinks when the title bar runs out of room: the track names truncate
-    // first, so the controls to the right never get covered. A squeezed name
-    // tells the title bar to make room elsewhere (useTitlebarFit).
-    <div data-titlebar-squeeze className="flex items-center min-w-0 overflow-hidden">
+    // first, so the controls to the right never get covered.
+    <div className="flex items-center min-w-0 overflow-hidden">
       <FileChip
         label={dateA ?? filename} colorVar="--file-a" track={trackName} session={sessionA}
         title={filename} closeTitle="Close session data" closeHoverClass={closeHoverClass} onClose={onClosePlayback}
@@ -101,7 +100,7 @@ function FileChip({ label, colorVar, track, session, title, closeTitle, closeHov
   return (
     <span title={title} className="flex items-center gap-2 pl-1.5 min-w-0">
       <span className="text-[12px] font-mono font-bold whitespace-nowrap shrink-0" style={{ color: `var(${colorVar})` }}>{label}</span>
-      {track && <span data-titlebar-squeeze className="text-[11px] font-mono text-[var(--text-primary)] truncate min-w-0 max-w-[10rem]">{track}</span>}
+      {track && <span className="text-[11px] font-mono text-[var(--text-primary)] truncate min-w-0 max-w-[10rem]">{track}</span>}
       {session && <span className="text-[9.5px] font-mono uppercase tracking-wide text-[var(--text-secondary)] whitespace-nowrap shrink-0">{session}</span>}
       <button onClick={onClose} title={closeTitle} aria-label={closeTitle} style={NO_DRAG} className={`p-1 text-[var(--text-muted)] ${closeHoverClass} transition-colors shrink-0`}><X size={12} /></button>
     </span>

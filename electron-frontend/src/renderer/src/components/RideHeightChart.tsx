@@ -40,9 +40,9 @@ const SERIES: SeriesDef<MotionExRow>[] = [
 ]
 
 const MODE_CONFIG: Record<RideHeightChartMode, { title: string; section: GraphSection; order: number }> = {
-  combined: { title: 'Ride Height', section: 'miscRideHeight', order: 30 },
-  front: { title: 'Front Ride Height', section: 'miscRideFront', order: 30 },
-  rear: { title: 'Rear Ride Height', section: 'miscRideRear', order: 40 },
+  combined: { title: 'Ride height', section: 'miscRideHeight', order: 30 },
+  front: { title: 'Front ride height', section: 'miscRideFront', order: 30 },
+  rear: { title: 'Rear ride height', section: 'miscRideRear', order: 40 },
 }
 
 function fmtTime(s: number) {

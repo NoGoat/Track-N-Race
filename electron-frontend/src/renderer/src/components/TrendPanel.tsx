@@ -67,12 +67,10 @@ function RangeSelect({ label, range, onChange }: { label: string; range: LapRang
   </div>
 }
 
-/** File B's half of a chart while two files are open, with each half's caption. */
+/** File B's half of a chart while two files are open. */
 interface SecondarySection {
   points: TrendChartPoint[]
   lapPoints?: TrendChartPoint[]
-  primaryCaption: ReactNode
-  caption: ReactNode
 }
 
 function ChartSection({ title, controls, secondary, ...chart }: ComponentProps<typeof TrendChart> & { controls?: ReactNode; secondary?: SecondarySection }) {
@@ -95,31 +93,15 @@ function ChartSection({ title, controls, secondary, ...chart }: ComponentProps<t
       </div>
     </div>
     {secondary ? <div className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-[var(--border)]">
-      <SplitHalf caption={secondary.primaryCaption}><TrendChart {...chart} title={title} series={series} axisLabels="left" /></SplitHalf>
-      <SplitHalf caption={secondary.caption}>
+      <div className="min-w-0 min-h-0 h-full"><TrendChart {...chart} title={title} series={series} axisLabels="left" /></div>
+      <div className="min-w-0 min-h-0 h-full">
         {/* Syncs with A's half and the other graphs by lap number. */}
         <ChartCursorSyncFileProvider>
           <TrendChart {...chart} title={`${title} · second file`} points={secondary.points} lapPoints={secondary.lapPoints} series={series} axisLabels="right" />
         </ChartCursorSyncFileProvider>
-      </SplitHalf>
+      </div>
     </div> : <div className="flex-1 min-h-0"><TrendChart {...chart} title={title} series={series} /></div>}
   </section>
-}
-
-/** One file's half of a split Trends chart: the chart, then its caption. */
-function SplitHalf({ caption, children }: { caption: ReactNode; children: ReactNode }) {
-  return <div className="min-w-0 min-h-0 flex flex-col">
-    <div className="flex-1 min-h-0">{children}</div>
-    <div className="shrink-0 h-6 flex items-center gap-2 px-4 font-mono text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap overflow-hidden">{caption}</div>
-  </div>
-}
-
-/** A half's caption: the file's coloured date and what it holds. */
-function FileCaption({ date, colorVar, detail }: { date: string; colorVar: '--file-a' | '--file-b'; detail: string }) {
-  return <>
-    <span className="text-[11.5px] font-bold" style={{ color: `var(${colorVar})` }}>{date}</span>
-    <span className="truncate">{detail}</span>
-  </>
 }
 /** The Overview stat card, with a hover title and no unit beside a missing value. */
 function Summary({ label, value, unit, title, color, sub, compact }: {
@@ -355,18 +337,8 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   const sharedCombinedAxes = useCombinedAxes(combined && bOpen ? mergedCombinedLapPoints : null, mergedCombinedTyrePoints, showRecharge, colors.lapTime, tyreYAxis)
   const mergedBarPoints = useMemo(() => bOpen ? [...barPoints, ...bBarPoints] : barPoints, [bOpen, barPoints, bBarPoints])
   const sharedBarAxes = useBarAxes(bars && bOpen ? mergedBarPoints : null, colors.lapTime, tyreYAxis)
-  const playbackBlocks = useTelemetryStore(s => bOpen ? s.speedRpmBlocks : null)
-  const aTotalLaps = useMemo(() => (playbackBlocks ?? []).reduce((max, block) => Math.max(max, Number(block.lapNum) || 0), 0), [playbackBlocks])
-  const bTotalLaps = useMemo(() => (secondaryFile?.blocks ?? []).reduce((max, block) => Math.max(max, block.lapNum), 0), [secondaryFile])
-  const bDetail = [
-    `${bTotalLaps} laps`,
-    ...bMissing.size > 0 ? [`no ${[...bMissing].map(lap => `L${lap}`).join(', ')}`] : [],
-    ...aTotalLaps > 0 && bTotalLaps > 0 && bTotalLaps < aTotalLaps ? [`ends L${bTotalLaps}`] : [],
-  ].join(' · ')
   const section = (points: TrendChartPoint[], lapPoints?: TrendChartPoint[]): SecondarySection | undefined => split ? {
     points, lapPoints,
-    primaryCaption: <FileCaption date={dateA ?? 'File A'} colorVar="--file-a" detail={aTotalLaps > 0 ? `${aTotalLaps} laps` : ''} />,
-    caption: <FileCaption date={dateB ?? 'File B'} colorVar="--file-b" detail={bDetail} />,
   } : undefined
   const bLap = secondaryFile && currentLap !== null ? secondaryFile.blocks.find(block => block.lapNum === currentLap) : undefined
   const bCompound = bLap?.statusHistory?.[0]?.tyre_compound ?? 0

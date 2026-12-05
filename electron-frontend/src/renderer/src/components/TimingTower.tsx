@@ -56,7 +56,7 @@ const PosCell = memo(function PosCell({ pos, isDark, compact }: { pos: number; i
        pos === 3 ? '#9C5B23' :
        '#565B70')
   return (
-    <td className={`${isCompact ? 'px-2 py-0.5 text-xs w-8' : isSpacious ? 'px-4 py-2.5 text-base w-14' : 'px-3 py-1 text-sm w-10'} font-black tabular-nums`} style={{ color }}>
+    <td className={`${isCompact ? 'px-2 py-0.5 text-xs w-8' : isSpacious ? 'px-4 py-2.5 text-base w-14' : 'px-3 py-1 text-sm w-10'} ty-num ty-em font-black tabular-nums`} style={{ color }}>
       P{pos}
     </td>
   )
@@ -160,7 +160,7 @@ const TowerRow = memo(function TowerRow({
         <div className={`flex items-center ${isCompact ? 'gap-1.5' : isSpacious ? 'gap-2.5' : 'gap-2'}`}>
           <div className={`${isCompact ? 'w-1 h-3.5' : isSpacious ? 'w-1.5 h-6' : 'w-1 h-5'} rounded-full shrink-0`} style={{ background: teamColor }} />
           <span className={`${isCompact ? 'text-[9px] w-4' : isSpacious ? 'text-xs w-6 font-semibold' : 'text-[10px] w-5'} text-[var(--text-secondary)] tabular-nums`}>{raceNum}</span>
-          <span className={`${isCompact ? 'text-xs' : isSpacious ? 'text-base font-black' : 'text-sm font-bold'} ${isPlayer ? 'text-[var(--text-primary)] font-extrabold' : 'text-[var(--text-primary)]'}`}>
+          <span className={`${isCompact ? 'text-xs' : isSpacious ? 'text-base font-black' : 'text-sm font-bold'} ty-name ${isPlayer ? 'ty-em text-[var(--text-primary)] font-extrabold' : 'text-[var(--text-primary)]'}`}>
             {driverCode}
           </span>
           {driver && (
@@ -169,7 +169,7 @@ const TowerRow = memo(function TowerRow({
             </span>
           )}
           {isPlayer && (
-            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} bg-[var(--border-focus)] text-[#8e9ee8] rounded`}>YOU</span>
+            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge bg-[var(--border-focus)] text-[#8e9ee8] rounded uppercase`}>You</span>
           )}
         </div>
       </td>
@@ -214,7 +214,7 @@ const TowerRow = memo(function TowerRow({
         <div className={`flex gap-1 flex-nowrap items-center ${isCompact ? 'min-h-[18px]' : isSpacious ? 'min-h-[26px]' : 'min-h-[22px]'}`}>
           {pitStatus > 0 && (
             <span
-              className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} rounded shrink-0 whitespace-nowrap`}
+              className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge rounded shrink-0 whitespace-nowrap`}
               style={{
                 color: isDark ? 'var(--compound-medium)' : '#765900',
                 backgroundColor: isDark ? 'rgba(255, 215, 0, 0.1)' : 'rgba(118, 89, 0, 0.1)',
@@ -225,13 +225,13 @@ const TowerRow = memo(function TowerRow({
             </span>
           )}
           {lapInvalid && (
-            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} text-[#C4162A] bg-[#C4162A]/10 border border-[#C4162A] rounded shrink-0 whitespace-nowrap`}>
+            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge text-[#C4162A] bg-[#C4162A]/10 border border-[#C4162A] rounded shrink-0 whitespace-nowrap`}>
               INV
             </span>
           )}
           {penaltiesS > 0 && (
             <span
-              className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} rounded border shrink-0 whitespace-nowrap`}
+              className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge rounded border shrink-0 whitespace-nowrap`}
               style={{
                 color: isDark ? '#c47d0e' : '#8B5200',
                 borderColor: isDark ? '#c47d0e' : '#8B5200',
@@ -242,12 +242,12 @@ const TowerRow = memo(function TowerRow({
             </span>
           )}
           {numDtPens > 0 && (
-            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} text-[#e10600] bg-[#e10600]/10 border border-[#e10600] rounded shrink-0 whitespace-nowrap`}>
+            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge text-[#e10600] bg-[#e10600]/10 border border-[#e10600] rounded shrink-0 whitespace-nowrap`}>
               {numDtPens > 1 ? `${numDtPens}× ` : ''}DT
             </span>
           )}
           {numSgPens > 0 && (
-            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} text-[#e10600] bg-[#e10600]/10 border border-[#e10600] rounded shrink-0 whitespace-nowrap`}>
+            <span className={`${isCompact ? 'text-[8px] px-1 py-0' : isSpacious ? 'text-[10px] px-2 py-0.5 font-black' : 'text-[9px] px-1.5 py-0.5 font-bold'} ty-badge text-[#e10600] bg-[#e10600]/10 border border-[#e10600] rounded shrink-0 whitespace-nowrap`}>
               {numSgPens > 1 ? `${numSgPens}× ` : ''}SG
             </span>
           )}
@@ -425,14 +425,14 @@ const TimingTower = memo(function TimingTower({ timing, participants, allStatus,
           <thead className="sticky top-0 z-20 bg-[var(--bg-panel)]">
             <tr>
               {HEADERS.map(({ label, widthClass, compactWidthClass, spaciousWidthClass }, idx) => (
-                <th key={idx} className={`sticky top-0 z-20 ${isCompact ? 'px-2 py-1 text-[10px]' : isSpacious ? 'px-4 py-3 text-xs font-black' : 'px-3 py-2.5 text-[11px] font-bold'} text-left text-[var(--text-secondary)] uppercase tracking-wider bg-[var(--bg-panel)] border-b border-[var(--border)] select-none ${isCompact ? compactWidthClass : isSpacious ? spaciousWidthClass : widthClass}`}>{label}</th>
+                <th key={idx} className={`sticky top-0 z-20 ${isCompact ? 'px-2 py-1 text-[10px]' : isSpacious ? 'px-4 py-3 text-xs font-black' : 'px-3 py-2.5 text-[11px] font-bold'} ty-label text-left text-[var(--text-secondary)] uppercase tracking-wider bg-[var(--bg-panel)] border-b border-[var(--border)] select-none ${isCompact ? compactWidthClass : isSpacious ? spaciousWidthClass : widthClass}`}>{label}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {Array.from({ length: 20 }, (_, i) => (
               <tr key={i} className="border-b border-[var(--border)]">
-                <td className={`${isCompact ? 'px-2 py-0.5 text-xs w-8' : isSpacious ? 'px-4 py-2.5 text-base w-14' : 'px-3 py-1 text-sm w-10'} font-black tabular-nums text-[var(--text-muted)]`}>P{i + 1}</td>
+                <td className={`${isCompact ? 'px-2 py-0.5 text-xs w-8' : isSpacious ? 'px-4 py-2.5 text-base w-14' : 'px-3 py-1 text-sm w-10'} ty-num ty-em font-black tabular-nums text-[var(--text-muted)]`}>P{i + 1}</td>
                 <td className={isCompact ? 'px-2 py-0.5' : isSpacious ? 'px-4 py-2.5' : 'px-3 py-1'}>
                   <div className={`flex items-center ${isCompact ? 'gap-1.5' : isSpacious ? 'gap-3' : 'gap-2'}`}>
                     <div className={`${isCompact ? 'w-1 h-3.5' : isSpacious ? 'w-1.5 h-6' : 'w-1 h-5'} rounded-full shrink-0 bg-[var(--border)]`} />
@@ -462,7 +462,7 @@ const TimingTower = memo(function TimingTower({ timing, participants, allStatus,
         <thead className="sticky top-0 z-20 bg-[var(--bg-panel)]">
           <tr>
             {HEADERS.map(({ label, widthClass, compactWidthClass, spaciousWidthClass }, idx) => (
-              <th key={idx} className={`sticky top-0 z-20 ${isCompact ? 'px-2 py-1 text-[10px]' : isSpacious ? 'px-4 py-3 text-xs font-black' : 'px-3 py-2.5 text-[11px] font-bold'} text-left text-[var(--text-secondary)] uppercase tracking-wider bg-[var(--bg-panel)] border-b border-[var(--border)] select-none ${isCompact ? compactWidthClass : isSpacious ? spaciousWidthClass : widthClass}`}>
+              <th key={idx} className={`sticky top-0 z-20 ${isCompact ? 'px-2 py-1 text-[10px]' : isSpacious ? 'px-4 py-3 text-xs font-black' : 'px-3 py-2.5 text-[11px] font-bold'} ty-label text-left text-[var(--text-secondary)] uppercase tracking-wider bg-[var(--bg-panel)] border-b border-[var(--border)] select-none ${isCompact ? compactWidthClass : isSpacious ? spaciousWidthClass : widthClass}`}>
                 {label}
               </th>
             ))}

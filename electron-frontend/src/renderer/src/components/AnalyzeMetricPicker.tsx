@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Search } from 'lucide-react'
+import { Check, Layers, Plus, Search } from 'lucide-react'
 import {
   ANALYZE_METRICS, ANALYZE_METRIC_CATEGORIES, ANALYZE_TYRE_CORNERS, ANALYZE_TYRE_ROWS,
 } from '../lib/analyzeMetrics'
@@ -144,7 +144,7 @@ export default memo(function AnalyzeMetricPicker({
       aria-pressed={on}
       title={`${on ? 'Remove' : 'Add'} ${label}`}
       onClick={() => toggle(id)}
-      className={`h-6 px-2 rounded border text-[10px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-info)] ${
+      className={`analyze-metric-chip h-6 px-2 rounded border text-[10px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-info)] ${
         on
           ? 'border-[var(--border-focus)] bg-[var(--border-focus)] text-white'
           : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-focus)] hover:text-[var(--text-primary)]'
@@ -152,28 +152,34 @@ export default memo(function AnalyzeMetricPicker({
     >{label}</button>
   }
 
-  const tyreCell = (key: string, title: string, on: boolean, onClick: () => void) =>
+  // The mark only shows in the Refresh theme, where a picked cell is a neutral
+  // tile: a dot for a corner, layers for Com, a tick for All.
+  const tyreCell = (key: string, title: string, on: boolean, onClick: () => void, mark: 'corner' | 'combined' | 'all') =>
     <button
       key={key}
       type="button"
       aria-pressed={on}
       title={title}
       onClick={onClick}
-      className={`w-[22px] h-5 rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-info)] ${
+      className={`analyze-metric-cell w-[22px] h-5 rounded border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-info)] ${
         on
           ? 'border-[var(--border-focus)] bg-[var(--border-focus)]'
           : 'border-[var(--border)] hover:border-[var(--border-focus)] hover:bg-[var(--bg-hover)]'
       }`}
-    />
+    >{on && (
+      mark === 'combined' ? <Layers size={12} className="analyze-metric-mark" aria-hidden />
+        : mark === 'all' ? <Check size={12} strokeWidth={2.5} className="analyze-metric-mark" aria-hidden />
+          : <span className="analyze-metric-mark analyze-metric-mark--dot" aria-hidden />
+    )}</button>
 
   const columnLabel = (label: string) =>
-    <span key={label} className="w-[22px] text-center text-[8px] tracking-wider text-[var(--text-secondary)]">{label}</span>
+    <span key={label} className="analyze-metric-col w-[22px] text-center text-[8px] uppercase tracking-wider text-[var(--text-secondary)]">{label}</span>
 
   const tyreMatrix = () => tyreRows.length > 0 && <div className="grid grid-cols-[auto_repeat(6,22px)] gap-x-1 gap-y-1 items-center justify-start">
     <span />
-    {columnLabel('COM')}
+    {columnLabel('Com')}
     {ANALYZE_TYRE_CORNERS.map(corner => columnLabel(corner.label))}
-    {columnLabel('ALL')}
+    {columnLabel('All')}
     {tyreRows.flatMap(tyreRow => {
       const corners = combinedCorners.get(`${tyreRow.idPrefix}-all`)
       const combined = corners !== undefined
@@ -183,23 +189,23 @@ export default memo(function AnalyzeMetricPicker({
       return [
         <span
           key={`${tyreRow.idPrefix}-label`}
-          className={`pr-2 text-[10px] whitespace-nowrap ${picked.some(Boolean) ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}
+          className={`analyze-metric-row-label pr-2 text-[10px] whitespace-nowrap ${picked.some(Boolean) ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}
         >{tyreRow.label}</span>,
         tyreCell(
           `${tyreRow.idPrefix}-all`,
           combined ? `Show ${tyreRow.label} corners as separate graphs` : `Show ${tyreRow.label} corners together in one graph`,
-          combined, () => onToggleTyreCombined(tyreRow.idPrefix),
+          combined, () => onToggleTyreCombined(tyreRow.idPrefix), 'combined',
         ),
         ...ANALYZE_TYRE_CORNERS.map((corner, index) => tyreCell(
           `${tyreRow.idPrefix}-${corner.key}`,
           `${picked[index] ? 'Remove' : 'Add'} ${tyreRow.label} ${corner.label}`,
           picked[index],
-          () => onToggleTyreCorner(tyreRow.idPrefix, corner.key),
+          () => onToggleTyreCorner(tyreRow.idPrefix, corner.key), 'corner',
         )),
         tyreCell(
           `${tyreRow.idPrefix}-every`,
           `${allPicked ? 'Remove' : 'Add'} all ${tyreRow.label} corners`,
-          allPicked, () => onToggleTyreAllCorners(tyreRow.idPrefix),
+          allPicked, () => onToggleTyreAllCorners(tyreRow.idPrefix), 'all',
         ),
       ]
     })}
@@ -224,7 +230,7 @@ export default memo(function AnalyzeMetricPicker({
         ref={panelRef}
         role="dialog"
         aria-label="Add Metrics"
-        className="react-select-no-drag fixed z-[10000] flex flex-col rounded-md border border-[var(--border)] bg-[var(--bg-menu)] font-mono shadow-[0_8px_32px_rgba(0,0,0,0.6)] overflow-hidden select-none"
+        className="react-select-no-drag fixed z-[10000] flex flex-col rounded-md border border-[var(--border)] bg-[var(--bg-menu)] shadow-[0_8px_32px_rgba(0,0,0,0.6)] overflow-hidden select-none"
         style={{
           left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight,
           animation: reduceAnimations()
@@ -243,7 +249,7 @@ export default memo(function AnalyzeMetricPicker({
               onKeyDown={event => { if (event.key === 'Enter') addFirstMatch() }}
               placeholder="Filter metrics"
               aria-label="Filter metrics"
-              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--bg-input)] pl-7 pr-2.5 text-[11px] text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-secondary)] placeholder:opacity-80 focus:border-[var(--border-focus)]"
+              className="analyze-metric-search h-7 w-full rounded border border-[var(--border)] bg-[var(--bg-input)] pl-7 pr-2.5 text-[11px] text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-secondary)] placeholder:opacity-80 focus:border-[var(--border-focus)]"
             />
           </div>
         </div>

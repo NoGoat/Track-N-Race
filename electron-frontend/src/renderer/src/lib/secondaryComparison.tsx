@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AnalyzeLapData } from '../types'
 import type { SecondaryFileData } from '../components/AnalyzeScreen'
 import { DATA_ROW } from './historyDependencies'
+import { lastTyreStatus } from './lapFormat'
 import { fetchSecondaryLap, lapHasFields, recordingDateLabel, secondaryFileKey } from './secondaryFile'
 
 /*
@@ -31,12 +32,38 @@ export interface ReferenceLapOption {
   label: string
   /** The file's date label ("10 Oct"); set only when two files are open. */
   group?: string
+  /** The chart lap pickers' row details; absent where the file has none. */
+  lapTimeMs?: number
+  actualCompound?: number
+  visualCompound?: number
+  isFastest?: boolean
 }
 
-interface ReferenceLapGroup {
+export interface ReferenceLapGroup {
   label: string
   file: 'A' | 'B'
   options: ReferenceLapOption[]
+}
+
+type DetailBlock = { lapNum: number; statusHistory: Array<{ tyre_compound: number; visual_compound: number }> }
+type LapDetails = Pick<ReferenceLapOption, 'lapTimeMs' | 'actualCompound' | 'visualCompound' | 'isFastest'>
+
+/** One file's lap time, last compound and fastest flag, by lap number. */
+export function lapDetailsLookup(
+  blocks: readonly DetailBlock[], lapTimesByNum: Record<number, number>, fastestLapNum: number | null,
+): (lapNum: number) => LapDetails {
+  const byLap = new Map<number, DetailBlock>()
+  for (const block of blocks) byLap.set(Number(block.lapNum), block)
+  return lapNum => {
+    const block = byLap.get(lapNum)
+    const status = block ? lastTyreStatus(block) : null
+    return {
+      lapTimeMs: lapTimesByNum[lapNum],
+      actualCompound: status?.tyre_compound,
+      visualCompound: status?.visual_compound,
+      isFastest: fastestLapNum !== null && fastestLapNum > 0 && lapNum === fastestLapNum,
+    }
+  }
 }
 
 /** The lap menu: flat with one file open, one group per file with two. */
@@ -48,17 +75,6 @@ export function groupReferenceLapOptions(options: ReferenceLapOption[]): Referen
     { label: a[0]?.group ?? 'File A', file: 'A', options: a },
     { label: b[0]?.group ?? 'File B', file: 'B', options: b },
   ]
-}
-
-/** B's laps read in B's colour, in the menu and once picked. */
-export function formatReferenceLapOption(option: { value: number; label: string }): ReactNode {
-  return isSecondaryReferenceLap(option.value)
-    ? <span style={{ color: 'var(--file-b)' }}>{option.label}</span>
-    : option.label
-}
-
-export function formatReferenceLapGroup(group: { label?: string; file?: 'A' | 'B' }): ReactNode {
-  return <span style={{ color: group.file === 'B' ? 'var(--file-b)' : 'var(--file-a)' }}>{group.label}</span>
 }
 
 // An unanswered lap is asked again this many times (engine still indexing).

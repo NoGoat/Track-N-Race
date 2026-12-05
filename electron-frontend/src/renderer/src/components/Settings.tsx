@@ -138,9 +138,9 @@ export const SegmentedControl = memo(function SegmentedControl<T extends string 
               else itemRefs.current.delete(String(opt.value))
             }}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors border-b-2 border-transparent ${
+            className={`relative z-10 px-3 py-1 text-xs font-medium ty-nav whitespace-nowrap transition-colors border-b-2 border-transparent ${
               active
-                ? 'text-[var(--text-primary)]'
+                ? 'ty-nav-on text-[var(--text-primary)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -178,7 +178,7 @@ export const Row = memo(function Row({ label, description, warning, children }: 
   return (
     <div className="flex items-center justify-between gap-8 px-4 py-3.5 rounded-xl">
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-[var(--text-primary)] leading-none">{label}</p>
+        <p className="ty-name text-sm font-semibold text-[var(--text-primary)] leading-none">{label}</p>
         <p className="text-xs text-[var(--text-muted)] mt-1.5 leading-relaxed">{description}</p>
         {warning && (
           <div className="flex items-center gap-1.5 mt-2">
@@ -741,7 +741,7 @@ const Settings = memo(function Settings({
   )
 
   const GroupLabel = ({ children }: { children: React.ReactNode }) => (
-    <div className="px-4 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">{children}</div>
+    <div className="ty-h2 px-4 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">{children}</div>
   )
 
   const renderLayout = () => (
@@ -1831,10 +1831,10 @@ const Settings = memo(function Settings({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border)] shrink-0">
           <div>
-            <div className="text-xs font-mono font-bold text-[var(--text-primary)] uppercase tracking-widest">
+            <div className="ty-title text-xs font-mono font-bold text-[var(--text-primary)] uppercase tracking-widest">
               Application Settings
             </div>
-            <div className="text-[10px] font-mono text-[var(--text-secondary)] mt-1 uppercase tracking-wider">
+            <div className="ty-label text-[10px] font-mono text-[var(--text-secondary)] mt-1 uppercase tracking-wider">
               Configure telemetry and visual preferences
             </div>
           </div>
@@ -1867,9 +1867,9 @@ const Settings = memo(function Settings({
                     else settingsSidebarItemRefs.current.delete(cat.id)
                   }}
                   onClick={() => navigateToSettingsView('category', cat.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono transition-colors text-left ${
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono ty-nav transition-colors text-left ${
                     active && view === 'category'
-                      ? 'text-[var(--text-primary)]'
+                      ? 'ty-nav-on text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1889,9 +1889,9 @@ const Settings = memo(function Settings({
                 else settingsSidebarItemRefs.current.delete('attributions')
               }}
               onClick={() => navigateToSettingsView('attributions')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono transition-colors text-left ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono ty-nav transition-colors text-left ${
                 view === 'attributions'
-                  ? 'text-[var(--text-primary)]'
+                  ? 'ty-nav-on text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1906,9 +1906,9 @@ const Settings = memo(function Settings({
                 else settingsSidebarItemRefs.current.delete('about')
               }}
               onClick={() => navigateToSettingsView('about')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono transition-colors text-left ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-semibold font-mono ty-nav transition-colors text-left ${
                 view === 'about'
-                  ? 'text-[var(--text-primary)]'
+                  ? 'ty-nav-on text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >

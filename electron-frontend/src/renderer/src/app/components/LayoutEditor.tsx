@@ -131,7 +131,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                 <div className="flex flex-col gap-6">
                   {/* Screen Layout Schematic */}
                   <div className="flex flex-col gap-2">
-                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen Layout Schematic</div>
+                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen layout schematic</div>
                     <div ref={standingsMainAreaRef} className="w-full flex select-none relative rounded-none overflow-hidden border border-[var(--border)] bg-[var(--bg-input)]">
                       {/* Left Column: Timing Tower */}
                       <div
@@ -146,7 +146,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                               : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                           }`}
                         >
-                          <span className="text-sm font-bold uppercase tracking-wider">Timing Tower</span>
+                          <span className="text-sm font-bold uppercase tracking-wider">Timing tower</span>
                           <span className={`text-[9px] mt-1.5 tracking-widest uppercase font-bold opacity-60 ${standingsLayout.showTimingTower ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                             {standingsLayout.showTimingTower ? 'ACTIVE' : 'HIDDEN'}
                           </span>
@@ -189,7 +189,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                               : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                           }`}
                         >
-                          <span className="text-xs font-bold uppercase tracking-wider">Energy Recovery</span>
+                          <span className="text-xs font-bold uppercase tracking-wider">Energy recovery</span>
                           <span className={`text-[8px] mt-1 tracking-wider uppercase font-bold opacity-60 ${standingsLayout.cards.energyRecovery ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                             {standingsLayout.cards.energyRecovery ? 'ACTIVE' : 'HIDDEN'}
                           </span>
@@ -217,7 +217,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                 <div className="flex flex-col gap-6">
                   {/* Screen Layout Schematic */}
                   <div className="flex flex-col gap-2">
-                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen Layout Schematic</div>
+                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen layout schematic</div>
                     <div className="w-full flex flex-col rounded-none overflow-hidden border border-[var(--border)] bg-[var(--bg-input)] divide-y divide-[var(--border)]">
 
                       {/* 1. Header Components */}
@@ -244,7 +244,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                               : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                           }`}
                         >
-                          <span className="text-xs font-bold uppercase tracking-wider">Marshal Zones</span>
+                          <span className="text-xs font-bold uppercase tracking-wider">Marshal zones</span>
                           <span className={`text-[8px] mt-1 tracking-wider uppercase font-bold opacity-60 ${sessionLayout.header.marshalZones ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                             {sessionLayout.header.marshalZones ? 'ON' : 'OFF'}
                           </span>
@@ -258,7 +258,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                               : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                           }`}
                         >
-                          <span className="text-xs font-bold uppercase tracking-wider">Time Left</span>
+                          <span className="text-xs font-bold uppercase tracking-wider">Time left</span>
                           <span className={`text-[8px] mt-1 tracking-wider uppercase font-bold opacity-60 ${sessionLayout.header.timeLeft ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                             {sessionLayout.header.timeLeft ? 'ON' : 'OFF'}
                           </span>
@@ -313,7 +313,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                                 : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                             }`}
                           >
-                            <span className="text-sm font-bold uppercase tracking-wider">Track Map</span>
+                            <span className="text-sm font-bold uppercase tracking-wider">Track map</span>
                             <span className={`text-[9px] mt-1.5 tracking-widest uppercase font-bold opacity-60 ${sessionLayout.showMap ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                               {sessionLayout.showMap ? 'ACTIVE' : 'HIDDEN'}
                             </span>
@@ -327,7 +327,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                                 : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                             }`}
                           >
-                            <span className="text-xs font-bold uppercase tracking-wider">Weather Forecast Strip</span>
+                            <span className="text-xs font-bold uppercase tracking-wider">Weather forecast strip</span>
                             <span className={`text-[8px] mt-1 tracking-wider uppercase font-bold opacity-60 ${sessionLayout.showWeather ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                               {sessionLayout.showWeather ? 'ACTIVE' : 'HIDDEN'}
                             </span>
@@ -370,7 +370,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                                 : 'bg-[var(--bg-input)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
                             }`}
                           >
-                            <span className="text-xs font-bold uppercase tracking-wider">Events Log</span>
+                            <span className="text-xs font-bold uppercase tracking-wider">Events log</span>
                             <span className={`text-[8px] mt-1 tracking-wider uppercase font-bold opacity-60 ${sessionLayout.showEvents ? 'text-[#5794F2]' : 'text-[var(--text-muted)]'}`}>
                               {sessionLayout.showEvents ? 'ACTIVE' : 'HIDDEN'}
                             </span>
@@ -420,7 +420,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                     ], damageLayout.statusCards, (key, on) => setDamageLayout({ ...damageLayout, statusCards: { ...damageLayout.statusCards, [key]: on } }))}
 
                     <div className="flex flex-col gap-2">
-                      <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Car Diagram</div>
+                      <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Car diagram</div>
                       <button
                         onClick={() => setDamageLayout({ ...damageLayout, showDiagram: !damageLayout.showDiagram })}
                         className={`w-full h-40 flex flex-col items-center justify-center rounded-none border border-[var(--border)] font-mono text-xs font-semibold transition-all relative ${toggleClass(damageLayout.showDiagram)}`}
@@ -450,7 +450,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                 <div className="flex flex-col gap-6">
                   {/* Summary Cards Preview */}
                   <div className="flex flex-col gap-2">
-                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Stats Bar</div>
+                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Stats bar</div>
                     <div className="w-full flex rounded-none overflow-hidden border border-[var(--border)] divide-x divide-[var(--border)] bg-[var(--bg-input)]">
                       {([
                         { key: 'stintLaps',   label: 'Stint Laps'   },
@@ -527,7 +527,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
               </>) : tab === 'tyres' ? (<>
 
                 <div className="flex flex-col gap-2">
-                  <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Charts (Graph View)</div>
+                  <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Charts (graph view)</div>
                   <div className={pageLayouts.tyres === 'vertical'
                     ? 'w-full flex flex-col rounded-none overflow-hidden border border-[var(--border)] divide-y divide-[var(--border)] bg-[var(--bg-input)]'
                     : 'w-full grid grid-cols-2 rounded-none overflow-hidden border border-[var(--border)] bg-[var(--border)] gap-[1px]'}>
@@ -563,7 +563,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                 <div className="flex flex-col gap-6">
                   {/* Stats Bar Preview */}
                   <div className="flex flex-col gap-2">
-                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Stats Bar</div>
+                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Stats bar</div>
                     <div className="w-full flex rounded-none overflow-hidden border border-[var(--border)] divide-x divide-[var(--border)] bg-[var(--bg-input)]">
                       {([
                         { key: 'totalPower', label: 'Total Power' },
@@ -739,7 +739,7 @@ export default function LayoutEditor(props: LayoutEditorProps) {
                 <div className="flex flex-col gap-6">
                   {/* Cohesive Layout Preview Box */}
                   <div className="flex flex-col gap-2">
-                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen Layout Schematic</div>
+                    <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase tracking-wider">Screen layout schematic</div>
                     <div className="w-full flex flex-col rounded-none overflow-hidden border border-[var(--border)] bg-[var(--bg-input)] divide-y divide-[var(--border)]">
                       
                       {/* 1. Stats Bar Row */}

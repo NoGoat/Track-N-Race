@@ -37,3 +37,9 @@ export function buildDriverOptions(drivers: DriverInfo[], {
     }))
     .sort((a, b) => a.raceNumber - b.raceNumber || a.value - b.value)
 }
+
+/** "VER" from "VERSTAPPEN": the first three letters of the name, upper case. */
+export function driverCode(name: string): string {
+  const letters = Array.from(name.normalize('NFC')).filter(char => /\p{L}|\p{N}/u.test(char))
+  return letters.length > 0 ? letters.slice(0, 3).join('').toLocaleUpperCase() : name
+}

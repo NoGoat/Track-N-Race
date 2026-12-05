@@ -3,7 +3,8 @@ import type { FormatOptionLabelMeta } from 'react-select'
 import Select from '../lib/AnimatedSelect'
 import { buildSelectStyles, type SelectStyles } from '../lib/selectStyles'
 import { selectComponents } from '../lib/selectComponents'
-import type { DriverOption } from '../lib/driverOptions'
+import { driverCode, type DriverOption } from '../lib/driverOptions'
+import TitlebarCompactLabel from '../app/components/TitlebarCompactLabel'
 
 export const DRIVER_MENU_WIDTH = '18rem'
 
@@ -96,11 +97,15 @@ interface DriverSelectProps {
   menuAlign?: 'left' | 'right'
   /** Render the menu in document.body, for controls inside clipped containers such as the title bar. */
   portal?: boolean
+  /** Title bar only: show the driver's three-letter code (useTitlebarFit step 2, narrow windows). */
+  titlebarCompact?: boolean
+  classNamePrefix?: string
 }
 
 export default function DriverSelect({
   options, selectedDriverIdx, onChange, disabled = false, clearable = false,
   placeholder = 'Driver', isDark = true, solidBg = false, menuAlign = 'left', portal = false,
+  titlebarCompact, classNamePrefix,
 }: DriverSelectProps) {
   const { names: teamNames } = useTeamCatalog()
 
@@ -111,7 +116,10 @@ export default function DriverSelect({
   }, [isDark, solidBg, menuAlign])
 
   const formatOptionLabel = (option: DriverOption, { context, selectValue }: FormatOptionLabelMeta<DriverOption>) => {
-    if (context === 'value') return option.label
+    if (context === 'value') {
+      return titlebarCompact === undefined ? option.label
+        : <TitlebarCompactLabel compact={titlebarCompact} full={option.label} short={driverCode(option.label)} />
+    }
     return <DriverOptionRow option={option} selected={selectValue[0]?.value === option.value} teamNames={teamNames} />
   }
 
@@ -129,6 +137,7 @@ export default function DriverSelect({
       styles={styles}
       components={selectComponents}
       menuPortalTarget={portal ? document.body : undefined}
+      classNamePrefix={classNamePrefix}
     />
   )
 }

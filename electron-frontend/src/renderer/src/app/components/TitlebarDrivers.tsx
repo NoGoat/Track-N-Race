@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 import { DriverOptionRow, useTeamCatalog, type DriverRowFields } from '../../components/DriverSelect'
-import type { DriverOption } from '../../lib/driverOptions'
+import { driverCode, type DriverOption } from '../../lib/driverOptions'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import { SELECT_MENU_ANIMATION_MS } from '../../lib/selectStyles'
 
@@ -126,14 +126,10 @@ export default function TitlebarDrivers({
         title={`${dateA}: ${aName}  ·  ${dateB}: ${bName}`}
         className="relative flex items-center h-7 pl-2 pr-1.5 rounded-md text-[11px] font-bold text-[var(--text-primary)] whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)]"
       >
-        <span data-titlebar-drivers-label className="flex items-center gap-2">
+        <span className="flex items-center gap-2">
           {compact
             ? <>{driverCode(aName)}<span className="font-normal text-[var(--text-secondary)]">vs</span>{driverCode(bName)}</>
             : fullLabel}
-        </span>
-        {/* The full names, measured (never shown) so the title bar knows when they fit again. */}
-        <span aria-hidden className="absolute left-0 top-0 w-0 h-0 overflow-hidden invisible">
-          <span data-titlebar-drivers-full className="inline-flex items-center gap-2 whitespace-nowrap">{fullLabel}</span>
         </span>
         <ChevronDown
           size={12}
@@ -310,8 +306,3 @@ function pairRows(aOptions: DriverOption[], bOptions: SecondaryDriverOption[]): 
   return rows.sort((x, y) => number(x) - number(y))
 }
 
-/** "VER" from "VERSTAPPEN": the first three letters of the name, upper case. */
-export function driverCode(name: string): string {
-  const letters = Array.from(name.normalize('NFC')).filter(char => /\p{L}|\p{N}/u.test(char))
-  return letters.length > 0 ? letters.slice(0, 3).join('').toLocaleUpperCase() : name
-}

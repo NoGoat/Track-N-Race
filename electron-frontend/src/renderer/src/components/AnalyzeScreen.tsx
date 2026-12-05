@@ -18,6 +18,7 @@ import { selectComponents } from '../lib/selectComponents'
 import { BUTTON_CLASS } from '../lib/buttonStyles'
 import { useLabels } from '../lib/labels'
 import { tyreCompoundColor } from '../lib/tyreCompounds'
+import { formatLapTimeMs, lastTyreStatus } from '../lib/lapFormat'
 import { useModalPresence } from '../lib/useModalPresence'
 import { DATA_ROW, dataMaskForAnalyze } from '../lib/historyDependencies'
 import { mergeAnalyzeLapData, parseAnalyzeLapData } from '../lib/analyzeLapData'
@@ -176,7 +177,7 @@ function AnalysisHelpItem({ icon, label, children }: {
       {icon}
     </span>
     <div className="min-w-0">
-      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">{label}</div>
+      <div className="ty-h2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">{label}</div>
       <div className="mt-1 text-[10px] leading-relaxed text-[var(--text-secondary)]">{children}</div>
     </div>
   </div>
@@ -365,7 +366,7 @@ const AnalysisDeltaReadout = memo(function AnalysisDeltaReadout({ deltaData, cur
     {(['S1', 'S2', 'S3', 'Lap'] as const).map((label, index) => {
       if (!showSectors && index < 3) return null
       return <span key={label} title={label} className="analysis-delta-readout__item flex h-full items-center gap-1.5">
-        <span className="analysis-delta-readout__caption text-[9px] font-bold uppercase leading-none tracking-wider text-[var(--text-secondary)]">{label}</span>
+        <span className="analysis-delta-readout__caption ty-label text-[9px] font-bold uppercase leading-none tracking-wider text-[var(--text-secondary)]">{label}</span>
         <span
           ref={node => { valueRefs.current[index] = node }}
           className="analysis-delta-readout__value inline-block w-[3.5rem] text-left text-[11px] font-semibold leading-none text-[var(--text-secondary)]"
@@ -375,25 +376,11 @@ const AnalysisDeltaReadout = memo(function AnalysisDeltaReadout({ deltaData, cur
   </div>
 })
 
-function lastTyreStatus(block: LapBlock): LapBlock['statusHistory'][number] | null {
-  for (let index = block.statusHistory.length - 1; index >= 0; index--) {
-    if (block.statusHistory[index].tyre_compound > 0) return block.statusHistory[index]
-  }
-  return null
-}
-
 function FastestLapChip() {
   return <span
-    className="ml-2 text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0"
+    className="ty-badge ml-2 text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0"
     style={{ backgroundColor: 'color-mix(in srgb, var(--color-fastest) 14%, transparent)', color: 'var(--color-fastest)' }}
   >FL</span>
-}
-
-function formatLapTimeMs(milliseconds: number | undefined): string | null {
-  if (!Number.isFinite(milliseconds) || milliseconds! <= 0) return null
-  const minutes = Math.floor(milliseconds! / 60_000)
-  const seconds = ((milliseconds! % 60_000) / 1000).toFixed(3).padStart(6, '0')
-  return `${minutes}:${seconds}`
 }
 
 function formatLapOption(option: LapOption) {
@@ -581,7 +568,7 @@ const AnalyzeComparisonGroup = memo(function AnalyzeComparisonGroup({
             ? <LiveLapTime lapNum={lapValue.lapNum} fallback="-" />
             : lapValue?.lapTime ?? '-'}
         </span>
-      </span> : <span className="text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{title}</span>}
+      </span> : <span className="ty-h2 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">{title}</span>}
       <div className="ml-auto flex items-center">
         <div className={`analyze-map-color-slot ${showColorPicker ? 'analyze-map-color-slot--visible' : ''}`}>
           <div className="analyze-map-color-slot__inner">{colorPicker}</div>
@@ -1769,7 +1756,7 @@ export default function AnalyzeScreen({
       >
           <div className={`w-[315px] h-full flex flex-col transition-[visibility] duration-0 ${config.collapsed ? 'invisible delay-200' : 'visible delay-0'}`}>
             <div className="h-11 px-3 flex items-center gap-3 border-b border-[var(--border)] shrink-0">
-              <div className="flex-1 text-[11px] font-bold uppercase tracking-widest text-[var(--text-primary)]">Analysis</div>
+              <div className="ty-h2 flex-1 text-[11px] font-bold uppercase tracking-widest text-[var(--text-primary)]">Analysis</div>
               <AnalyzeMetricPicker
                 selectedIds={selectedMetricIds}
                 combinedCorners={tyreCornersByCombined}
@@ -1856,7 +1843,7 @@ export default function AnalyzeScreen({
                 ><Gauge size={15} /></button>
               </div>
               {mapVisible && <div className="flex items-center">
-                <label htmlFor="analysis-map-coloring" className="mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">Layer</label>
+                <label htmlFor="analysis-map-coloring" className="ty-label mr-2 w-11 shrink-0 text-[9px] uppercase tracking-widest text-[var(--text-secondary)]">Layer</label>
                 <div className="flex-1 min-w-0">
                   <Select<MapColoringOption>
                     inputId="analysis-map-coloring"
@@ -2206,8 +2193,8 @@ export default function AnalyzeScreen({
         <div className="modal-panel flex max-h-[calc(100vh-2rem)] w-[680px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] shadow-[0_0_60px_rgba(0,0,0,0.85)]">
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-6 py-4">
             <div>
-              <div id="analysis-controls-help-title" className="text-xs font-mono font-bold uppercase tracking-widest text-[var(--text-primary)]">Analysis Controls</div>
-              <div className="mt-1 text-[10px] font-mono uppercase tracking-wider text-[var(--text-secondary)]">Views, chart options, and interactions</div>
+              <div id="analysis-controls-help-title" className="ty-title text-xs font-mono font-bold uppercase tracking-widest text-[var(--text-primary)]">Analysis controls</div>
+              <div className="ty-label mt-1 text-[10px] font-mono uppercase tracking-wider text-[var(--text-secondary)]">Views, chart options, and interactions</div>
             </div>
             <button
               type="button" onClick={() => setControlsHelpOpen(false)} aria-label="Close Analysis controls help"
@@ -2216,29 +2203,29 @@ export default function AnalyzeScreen({
           </div>
 
           <div className="min-h-0 overflow-y-auto p-5">
-            <div className="mb-2 text-[9px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Sidebar controls</div>
+            <div className="mb-2 ty-h2 text-[9px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Sidebar controls</div>
             <div className="grid grid-cols-2 gap-2">
               <AnalysisHelpItem icon={<LineChart size={15} />} label="Graphs">Shows the data in Graphs.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Columns2 size={15} />} label="Split Mode">Map on left, Graph on right. What more do you want?</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Columns2 size={15} />} label="Split mode">Map on left, Graph on right. What more do you want?</AnalysisHelpItem>
               <AnalysisHelpItem icon={<MapIcon size={15} />} label="Map">Shows a map of the laps.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Rows3 size={15} />} label="Individual Graphs">Instead of cramming all data into one graph, it splits them off into separate graphs.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<SyncedTooltipIcon size={15} />} label="Synced Tooltip">When hovering over the graph, the tooltip will show the data for all visible graphs at that point.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Columns3 size={15} />} label="Sector Boundaries">Shows Sectors instead of Distance on the X Axis.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<ChartNoAxesCombined size={15} />} label="Sector Delta">Instead of whole lap delta, it splits the delta into sectors.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Rows3 size={15} />} label="Individual graphs">Instead of cramming all data into one graph, it splits them off into separate graphs.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<SyncedTooltipIcon size={15} />} label="Synced tooltip">When hovering over the graph, the tooltip will show the data for all visible graphs at that point.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Columns3 size={15} />} label="Sector boundaries">Shows Sectors instead of Distance on the X Axis.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<ChartNoAxesCombined size={15} />} label="Sector delta">Instead of whole lap delta, it splits the delta into sectors.</AnalysisHelpItem>
               <AnalysisHelpItem icon={<ListChevronsUpDown size={15} />} label="Comparison">Compare two laps.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Palette size={15} />} label="Map Layer">Track Dominance colors each stretch by the faster lap. Driver Inputs shows braking, full and partial throttle, and coasting, one map per lap. Speed colours each lap from its slowest to its fastest point on one scale, one map per lap; hover a corner's mark for its apex speed. ERS Usage shows where each lap deployed ERS, one map per lap. Full colour is the car's peak MGU-K output in the recording for the grip it was driving in. ERS Harvest shows where each lap harvested energy, full colour at the car's peak harvest power.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Disc3 size={15} />} label="Braking Points">Marks each corner's braking zone (dimmed) and acceleration zone on the racing line, in the colour of the lap that was quicker through it. Hover a zone to compare the two laps.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<Gauge size={15} />} label="Data Comparison Panel">Shows or hides the steering, pedals, ERS, speed and gear panel on the map.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<PanelRightOpen size={15} />} label="Braking Zones">Every braking zone with the time gap through it. Select one to see both laps head to head and move the map's cursors there.</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<SeparatorVertical size={15} />} label="Split Cursors">In Split Mode while comparing, shows where both cars are on the lap as lines on the graphs.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Palette size={15} />} label="Map layer">Track Dominance colors each stretch by the faster lap. Driver Inputs shows braking, full and partial throttle, and coasting, one map per lap. Speed colours each lap from its slowest to its fastest point on one scale, one map per lap; hover a corner's mark for its apex speed. ERS Usage shows where each lap deployed ERS, one map per lap. Full colour is the car's peak MGU-K output in the recording for the grip it was driving in. ERS Harvest shows where each lap harvested energy, full colour at the car's peak harvest power.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Disc3 size={15} />} label="Braking points">Marks each corner's braking zone (dimmed) and acceleration zone on the racing line, in the colour of the lap that was quicker through it. Hover a zone to compare the two laps.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<Gauge size={15} />} label="Data comparison panel">Shows or hides the steering, pedals, ERS, speed and gear panel on the map.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<PanelRightOpen size={15} />} label="Braking zones">Every braking zone with the time gap through it. Select one to see both laps head to head and move the map's cursors there.</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<SeparatorVertical size={15} />} label="Split cursors">In Split Mode while comparing, shows where both cars are on the lap as lines on the graphs.</AnalysisHelpItem>
             </div>
 
-            <div className="mb-2 mt-5 text-[9px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Chart interactions</div>
+            <div className="mb-2 mt-5 ty-h2 text-[9px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Chart interactions</div>
             <div className="grid grid-cols-2 gap-2">
               <AnalysisHelpItem icon={<ZoomIn size={15} />} label="Zoom">Ctrl + Wheel to Zoom</AnalysisHelpItem>
               <AnalysisHelpItem icon={<ArrowLeft size={15} />} label="Pan">Click and Drag to Pan</AnalysisHelpItem>
               <AnalysisHelpItem icon={<RotateCcw size={15} />} label="Reset">Double Right Click to Reset</AnalysisHelpItem>
-              <AnalysisHelpItem icon={<MapIcon size={15} />} label="Map View">Double Left Click to Open in Map view</AnalysisHelpItem>
+              <AnalysisHelpItem icon={<MapIcon size={15} />} label="Map view">Double Left Click to Open in Map view</AnalysisHelpItem>
             </div>
           </div>
 

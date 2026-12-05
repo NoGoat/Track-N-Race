@@ -58,20 +58,14 @@ export default memo(function AnalyzeBrakingZones({
   const braking = result?.hasCurrent ? result.braking : null
   const paired = !!braking && braking.comparison.length > 0
 
-  const { rows, currentQuicker, comparisonQuicker } = useMemo(() => {
+  const rows = useMemo(() => {
     const zones: ZoneRow[] = []
-    let currentQuicker = 0
-    let comparisonQuicker = 0
     if (braking && braking.comparison.length > 0) {
       for (const pair of braking.pairs) {
         const timed = pair.currentTimeS >= 0 && pair.comparisonTimeS >= 0
         // Positive: the current lap was slower through the zone, as the delta reads.
         const gap = timed ? pair.currentTimeS - pair.comparisonTimeS : 0
         const decided = timed && Math.abs(gap) >= BRAKING_LEVEL_S
-        if (decided) {
-          if (gap > 0) comparisonQuicker += 1
-          else currentQuicker += 1
-        }
         zones.push({
           zone: pair.current + 1, atM: pair.fromM, value: timed ? formatGap(gap) : '—',
           color: decided ? (gap > 0 ? comparisonColor : currentColor) : undefined,
@@ -86,7 +80,7 @@ export default memo(function AnalyzeBrakingZones({
         current: point, comparison: undefined, pair: undefined,
       }))
     }
-    return { rows: zones, currentQuicker, comparisonQuicker }
+    return zones
   }, [braking, comparisonColor, currentColor])
 
   // The chosen row stays put when the laps change, as far as the new list allows.
@@ -119,7 +113,7 @@ export default memo(function AnalyzeBrakingZones({
   }
 
   const header = <div className="h-11 px-3 flex items-center border-b border-[var(--border)] shrink-0">
-    <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--text-primary)]">Braking Zones</div>
+    <div className="text-[11px] font-bold uppercase tracking-widest text-[var(--text-primary)]">Braking zones</div>
   </div>
 
   if (!braking) return <div className="h-full flex flex-col">
@@ -131,11 +125,6 @@ export default memo(function AnalyzeBrakingZones({
 
   return <div className="h-full flex flex-col">
     {header}
-    <div className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-[10px] leading-snug text-[var(--text-secondary)]">
-      {paired
-        ? <>{rows.length} zones · <span style={{ color: currentColor }}>{currentLabel}</span> quicker in {currentQuicker}, <span style={{ color: comparisonColor }}>{comparisonLabel}</span> in {comparisonQuicker}</>
-        : <>{rows.length} zones · choose a lap to compare for the gaps</>}
-    </div>
 
     <div ref={sectionsRef} className="min-h-0 flex-1 flex flex-col">
     <div

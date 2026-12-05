@@ -42,3 +42,4 @@ export function formatTabOptionLabel(option: TabOption) {
     </span>
   )
 }
+

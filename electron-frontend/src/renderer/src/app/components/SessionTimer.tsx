@@ -102,11 +102,11 @@ function SessionTimerDisplay({ comparisonMode, sessionTime, lap, currentLapData,
   const shownDelta = delta !== null ? { text: formattedDelta, color: deltaColor } : lastDelta
 
   return (
-    <div className="flex items-center text-sm font-black tabular-nums shrink-0">
-      {formattedTime && <span className="text-[var(--text-primary)]">{formattedTime}</span>}
+    <div className="ty-timer flex items-center text-[12px] tabular-nums shrink-0">
+      {formattedTime && <span className="text-[var(--text-secondary)]">{formattedTime}</span>}
       <span className={`titlebar-delta-slot ${delta !== null ? 'titlebar-delta-slot--visible' : ''}`}>
         <span>
-          <span className="ml-[13px] whitespace-nowrap" style={{ color: shownDelta.color }}>
+          <span className="ml-2 whitespace-nowrap" style={{ color: shownDelta.color }}>
             {shownDelta.text}
           </span>
         </span>

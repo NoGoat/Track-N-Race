@@ -171,7 +171,7 @@ const SetRow = memo(function SetRow({ set, isDark = true, sessionType }: { set: 
         {compName}
       </span>
       <span
-        className="text-[9px] font-bold py-0.5 rounded border shrink-0 w-16 text-center inline-block"
+        className="ty-badge text-[9px] font-bold py-0.5 rounded border shrink-0 w-16 text-center inline-block"
         style={{ color: statusColor, borderColor: statusColor, background: `${statusColor}18` }}
       >
         {status}
@@ -217,7 +217,7 @@ const SetSection = memo(function SetSection({ title, sets, isDark = true, sessio
   return (
     <div className="flex flex-col overflow-hidden">
       <div className="shrink-0 px-3 py-2 border-b border-[var(--border)] flex items-center justify-between">
-        <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">{title}</span>
+        <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">{title}</span>
         {COLUMN_HEADERS}
       </div>
       <div>
@@ -231,7 +231,7 @@ const EmptySection = memo(function EmptySection({ title, count }: { title: strin
   return (
     <div className="flex flex-col overflow-hidden">
       <div className="shrink-0 px-3 py-2 border-b border-[var(--border)] flex items-center justify-between">
-        <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">{title}</span>
+        <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">{title}</span>
         {COLUMN_HEADERS}
       </div>
       <div>
@@ -339,7 +339,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
     return (
       <div className="tyres-view-transition h-full flex flex-col bg-[var(--bg-panel)] overflow-hidden">
         <div className="shrink-0 px-3 py-2 border-b border-[var(--border)] flex items-center">
-          <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-widest w-32 shrink-0">Tyre Conditions</span>
+          <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest w-32 shrink-0">Tyre conditions</span>
           <div className="flex-1 flex justify-center items-center gap-2">
             {!secondaryCards && (() => {
               const fitted = tyreSets?.sets.find(s => s.fitted)
@@ -397,7 +397,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
         />
         <div className="w-72 shrink-0 h-full flex flex-col overflow-y-auto">
           <div className="shrink-0 h-8 px-4 flex items-center justify-between">
-            <span className="text-[10.5px] text-[var(--text-secondary)] uppercase tracking-[.08em]">Conditions</span>
+            <span className="ty-h2 text-[10.5px] text-[var(--text-secondary)] uppercase tracking-[.08em]">Conditions</span>
             <button
               onClick={() => setExpandedAnimated(true)}
               className="flex select-none items-center gap-1.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
@@ -421,7 +421,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
       {/* Right: wheel condition cards */}
       <div className="w-64 shrink-0 h-full flex flex-col overflow-hidden divide-y divide-[var(--border)]">
         <div className="shrink-0 px-3 py-2 flex items-center justify-between">
-          <span className="text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">Conditions</span>
+          <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest">Conditions</span>
           <button
             onClick={() => setExpandedAnimated(true)}
             className="flex select-none items-center gap-1.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
@@ -514,12 +514,12 @@ function tyreHeaderCards(
     { key: 'wear', label: 'Wear',
       a: fitted ? { value: String(fitted.wear), unit: '%', color: colorFn('wear', fitted.wear) } : { value: MISSING },
       b: wearB !== null ? { value: wearB.toFixed(1), unit: '%', color: colorFn('wear', wearB) } : { value: MISSING } },
-    { key: 'lapsLeft', label: 'Laps Left',
+    { key: 'lapsLeft', label: 'Laps left',
       a: fitted ? { value: String(fitted.life_span), unit: 'L' } : { value: MISSING },
       b: { value: MISSING, title: 'Not recorded for the second file' } },
-    { key: 'avgSurface', label: 'Avg Surface', a: degrees(mean(temps(latestA, 'tyre_temp_surface_'))), b: degrees(mean(temps(latestB, 'tyre_temp_surface_'))) },
-    { key: 'avgInner', label: 'Avg Inner', a: degrees(mean(temps(latestA, 'tyre_temp_inner_'))), b: degrees(mean(temps(latestB, 'tyre_temp_inner_'))) },
-    { key: 'peakBrake', label: 'Peak Brake', a: degrees(peak(temps(latestA, 'brake_temp_'))), b: degrees(peak(temps(latestB, 'brake_temp_'))) },
+    { key: 'avgSurface', label: 'Avg surface', a: degrees(mean(temps(latestA, 'tyre_temp_surface_'))), b: degrees(mean(temps(latestB, 'tyre_temp_surface_'))) },
+    { key: 'avgInner', label: 'Avg inner', a: degrees(mean(temps(latestA, 'tyre_temp_inner_'))), b: degrees(mean(temps(latestB, 'tyre_temp_inner_'))) },
+    { key: 'peakBrake', label: 'Peak brake', a: degrees(peak(temps(latestA, 'brake_temp_'))), b: degrees(peak(temps(latestB, 'brake_temp_'))) },
   ]
 }
 
@@ -619,7 +619,7 @@ const TyreRack = memo(function TyreRack({ rows, sessionType, isDark }: { rows: R
     <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
       {/* The heading alone, with one file or two. */}
       <div className="shrink-0 h-8 px-4 flex items-center border-b border-[var(--border)]">
-        <span className="text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)]">Allocation</span>
+        <span className="ty-h2 text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)]">Allocation</span>
       </div>
       <div ref={bodyRef} className={single ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 min-h-0 overflow-y-auto'}>
         {single ? <>
@@ -692,7 +692,7 @@ const RackStrip = memo(function RackStrip({ sets, columns, numberFrom, ringSize,
   )
 })
 
-const CORNER_NAMES = { fl: 'Front Left', fr: 'Front Right', rl: 'Rear Left', rr: 'Rear Right' } as const
+const CORNER_NAMES = { fl: 'Front left', fr: 'Front right', rl: 'Rear left', rr: 'Rear right' } as const
 
 /**
  * One corner in the Conditions column with two files (Conditions 3): file A's
@@ -725,14 +725,14 @@ const TwoFileConditions = memo(function TwoFileConditions({ corner, latestA, dam
   )
   return (
     <div className="px-4 py-[9px] border-t border-[var(--border)]">
-      <div className="text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)] mb-1.5">{CORNER_NAMES[corner]}</div>
+      <div className="ty-h2 text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)] mb-1.5">{CORNER_NAMES[corner]}</div>
       {lines.map(line => {
         const a = read(latestA, line.field), b = read(latestB, line.field)
         return (
           <div key={line.label} className="flex items-center justify-between py-0.5">
             <span className="text-[13px] text-[var(--text-secondary)]">{line.label}</span>
             <span className="flex flex-col items-end leading-[1.1] tabular-nums">
-              <span className="text-[13px] font-bold" style={{ color: colour(line.scale, a) }}>{a !== null ? `${Math.round(a)}°C` : '—'}</span>
+              <span className="ty-num text-[13px] font-bold" style={{ color: colour(line.scale, a) }}>{a !== null ? `${Math.round(a)}°C` : '—'}</span>
               <span className="text-[10.5px]" style={{ color: colour(line.scale, b) }}>{b !== null ? `${Math.round(b)}°C` : '—'}</span>
             </span>
           </div>
@@ -744,7 +744,7 @@ const TwoFileConditions = memo(function TwoFileConditions({ corner, latestA, dam
           {wearBar(wearB, 2)}
         </span>
         <span className="flex flex-col items-end leading-[1.1] tabular-nums">
-          <span className="text-[11.5px] font-bold" style={{ color: colour('wear', wearA) }}>{wearA !== null ? `${wearA.toFixed(1)}%` : '—'}</span>
+          <span className="ty-num text-[11.5px] font-bold" style={{ color: colour('wear', wearA) }}>{wearA !== null ? `${wearA.toFixed(1)}%` : '—'}</span>
           <span className="text-[9.5px]" style={{ color: colour('wear', wearB) }}>{wearB !== null ? `${wearB.toFixed(1)}%` : '—'}</span>
         </span>
       </div>

@@ -261,13 +261,13 @@ const ProximityWidget = memo(function ProximityWidget({ timing, participants, co
             key={car.idx}
             className={isCompact ? "flex items-center gap-3 px-3 h-[32px]" : isSpacious ? "flex items-center gap-3 px-4 py-3.5" : "flex items-center gap-3 px-3 py-3"}
           >
-            <span className={`${isSpacious ? 'text-xs font-black w-8' : 'text-[10px] font-bold w-7'} tabular-nums text-center text-[var(--text-primary)] shrink-0`}>
+            <span className={`${isSpacious ? 'text-xs font-black w-8' : 'text-[10px] font-bold w-7'} ty-num ty-em tabular-nums text-center text-[var(--text-primary)] shrink-0`}>
               P{car.position}
             </span>
             {d && isSpacious && (
               <div className="w-1.5 h-4 rounded-full shrink-0" style={{ background: d.livery_color }} />
             )}
-            <span className={`${isCompact ? 'text-xs' : isSpacious ? 'text-base font-black' : 'text-sm font-bold'} flex-1 truncate ${isPlayer ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
+            <span className={`${isCompact ? 'text-xs' : isSpacious ? 'text-base font-black' : 'text-sm font-bold'} ty-name flex-1 truncate ${isPlayer ? 'ty-em text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
               {driverName(participants, car.idx)}
             </span>
             {d?.race_number && isSpacious && (
@@ -486,11 +486,11 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
           {layout.header.gpName && (
             <div className={`flex flex-col justify-center ${!layout.header.marshalZones && !layout.header.timeLeft ? 'flex-1' : 'shrink-0'} ${isSpaciousHeader ? 'px-8 py-5' : 'px-6'} ${isCompactHeader ? 'py-2' : isSpaciousHeader ? 'py-5' : 'py-4'}`}>
               <div className={`flex items-center gap-3 ${isCompactHeader ? '' : 'mb-0.5'}`}>
-                <h1 className={`${isSpaciousHeader ? 'text-2xl font-black' : isCompactHeader ? 'text-base font-black' : 'text-xl font-black'} tracking-tight ${noData ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'}`}>
+                <h1 className={`${isSpaciousHeader ? 'text-2xl font-black' : isCompactHeader ? 'text-base font-black' : 'text-xl font-black'} ty-h1 tracking-tight ${noData ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'}`}>
                   {gpName}
                 </h1>
               </div>
-              {circuit && !isCompactHeader && <p className={`${isSpaciousHeader ? 'text-sm font-semibold' : 'text-xs'} text-[var(--text-secondary)] mt-0.5`}>{circuit}</p>}
+              {circuit && !isCompactHeader && <p className={`${isSpaciousHeader ? 'text-sm font-semibold' : 'text-xs'} ty-body text-[var(--text-secondary)] mt-0.5`}>{circuit}</p>}
             </div>
           )}
 
@@ -500,7 +500,7 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
               {headerLevel === 3 ? (
                 <div className="flex flex-col justify-center gap-2 w-full">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">Marshal Zones</span>
+                    <span className="ty-h2 text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">Marshal zones</span>
                   </div>
                   <div className="w-full">
                     <MarshalStrip zones={session?.marshal_zones ?? []} isDark={isDark} />
@@ -512,13 +512,13 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                 </div>
               ) : headerLevel === 1 ? (
                 <div className="flex items-center gap-3 w-full">
-                  <span className="text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)] shrink-0">Zones</span>
+                  <span className="ty-h2 text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)] shrink-0">Zones</span>
                   <div className="flex-1 min-w-0"><MarshalStrip zones={session?.marshal_zones ?? []} isDark={isDark} /></div>
                 </div>
               ) : (
                 <>
                   <div className="flex items-center mb-2">
-                    <span className="text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)] shrink-0">Zones</span>
+                    <span className="ty-h2 text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)] shrink-0">Zones</span>
                   </div>
                   <MarshalStrip zones={session?.marshal_zones ?? []} isDark={isDark} />
                 </>
@@ -530,10 +530,10 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
           {layout.header.timeLeft && (
             <div className={`flex flex-col justify-center items-end ${!layout.header.gpName && !layout.header.marshalZones ? 'flex-1' : 'shrink-0'} ${!layout.header.marshalZones && layout.header.gpName ? 'ml-auto' : ''} ${isSpaciousHeader ? 'px-8 py-5' : 'px-6'} ${isCompactHeader ? 'py-2' : isSpaciousHeader ? 'py-5' : 'py-4'}`}>
               {!isCompactHeader && (
-                <div className={`${isSpaciousHeader ? 'text-xs font-bold' : 'text-[10px] font-medium'} uppercase tracking-widest text-[var(--text-secondary)]`}>Time Left</div>
+                <div className={`${isSpaciousHeader ? 'text-xs font-bold' : 'text-[10px] font-medium'} ty-label uppercase tracking-widest text-[var(--text-secondary)]`}>Time left</div>
               )}
               <div
-                className={`${isSpaciousHeader ? 'text-4xl' : isCompactHeader ? 'text-xl' : 'text-3xl'} font-black tabular-nums leading-tight`}
+                className={`${isSpaciousHeader ? 'text-4xl' : isCompactHeader ? 'text-xl' : 'text-3xl'} ty-display font-black tabular-nums leading-tight`}
                 style={{ color: noData ? 'var(--text-secondary)' : 'var(--text-primary)' }}
               >
                 {session ? fmtTimeLeft(session.session_time_left) : '--:--'}
@@ -622,18 +622,18 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
   const statCards = (
     Object.values(layout.statsCards).some(Boolean) && (
         <div className="shrink-0 flex min-w-0 overflow-hidden border-b border-[var(--border)]">
-          {layout.statsCards.totalLaps && <StatCard label="Total Laps" value={session && session.total_laps > 0 ? String(session.total_laps) : '—'} sub="Total distance" compact={compactCards} />}
+          {layout.statsCards.totalLaps && <StatCard label="Total laps" value={session && session.total_laps > 0 ? String(session.total_laps) : '—'} sub="Total distance" compact={compactCards} />}
           {layout.statsCards.lapsRemaining && (remainingLaps !== null
             ? <StatCard label="Remaining" value={String(remainingLaps)} sub="Laps to flag" compact={compactCards} />
             : <StatCard label="Remaining" value="—" sub="Laps to flag" compact={compactCards} />
           )}
-          {layout.statsCards.pitSpeedLimit && <StatCard label="Pit Speed"  value={session ? String(session.pit_speed_limit) : '—'} unit={session ? 'km/h' : undefined} accent={noData ? undefined : colorFn('session.pitSpeed')} sub="Pitlane limit" compact={compactCards} />}
-          {layout.statsCards.pitWindow && <StatCard label="Pit Window" value={pitWindow} accent={noData ? undefined : colorFn('session.pitWindow')} sub="Optimal window" compact={compactCards} />}
+          {layout.statsCards.pitSpeedLimit && <StatCard label="Pit speed"  value={session ? String(session.pit_speed_limit) : '—'} unit={session ? 'km/h' : undefined} accent={noData ? undefined : colorFn('session.pitSpeed')} sub="Pitlane limit" compact={compactCards} />}
+          {layout.statsCards.pitWindow && <StatCard label="Pit window" value={pitWindow} accent={noData ? undefined : colorFn('session.pitWindow')} sub="Optimal window" compact={compactCards} />}
           {layout.statsCards.pitRejoin && <StatCard label="Rejoin"     value={rejoinPos} accent={noData ? undefined : colorFn('session.rejoin')} sub="Projected pos" compact={compactCards} />}
-          {layout.statsCards.trackTemp && <StatCard label="Track Temp"   value={session ? `${session.track_temp}°C` : '—'} accent={session ? colorFn('session.trackTemp', session.track_temp) : undefined} sub="Tarmac surface" compact={compactCards} />}
-          {layout.statsCards.airTemp && <StatCard label="Air Temp"     value={session ? `${session.air_temp}°C` : '—'} accent={session ? colorFn('session.airTemp', session.air_temp) : undefined} sub="Ambient air" compact={compactCards} />}
-          {layout.statsCards.trackLength && <StatCard label="Track Length" value={session ? `${(session.track_length_m / 1000).toFixed(3)} km` : '—'} sub="Lap distance" compact={compactCards} />}
-          {layout.statsCards.timeOfDay && <StatCard label="Time of Day"  value={session ? fmtTimeOfDay(session.time_of_day) : '—'} sub="Circuit local" compact={compactCards} />}
+          {layout.statsCards.trackTemp && <StatCard label="Track temp"   value={session ? `${session.track_temp}°C` : '—'} accent={session ? colorFn('session.trackTemp', session.track_temp) : undefined} sub="Tarmac surface" compact={compactCards} />}
+          {layout.statsCards.airTemp && <StatCard label="Air temp"     value={session ? `${session.air_temp}°C` : '—'} accent={session ? colorFn('session.airTemp', session.air_temp) : undefined} sub="Ambient air" compact={compactCards} />}
+          {layout.statsCards.trackLength && <StatCard label="Track length" value={session ? `${(session.track_length_m / 1000).toFixed(3)} km` : '—'} sub="Lap distance" compact={compactCards} />}
+          {layout.statsCards.timeOfDay && <StatCard label="Time of day"  value={session ? fmtTimeOfDay(session.time_of_day) : '—'} sub="Circuit local" compact={compactCards} />}
         </div>
       )
   )
@@ -680,7 +680,7 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                       </div>
                       <div className="flex flex-col gap-1 min-w-0">
                         <span className="text-[11px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Now</span>
-                        <span className={`text-base font-black truncate ${noData ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'}`}>
+                        <span className={`text-base font-black ty-body truncate ${noData ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'}`}>
                           {session ? WEATHER_LABELS[session.weather] ?? '—' : '—'}
                         </span>
                         <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -867,10 +867,10 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                 : "px-4 py-2 border-b border-[var(--border)]"
               }>
                 <span className={isCompactProximity
-                  ? "text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] leading-none"
+                  ? "ty-h2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] leading-none"
                   : isSpaciousProximity
-                  ? "text-xs font-black uppercase tracking-wider text-[var(--text-secondary)]"
-                  : "text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)]"
+                  ? "ty-h2 text-xs font-black uppercase tracking-wider text-[var(--text-secondary)]"
+                  : "ty-h2 text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)]"
                 }>
                   Proximity
                 </span>
@@ -891,10 +891,10 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                 : "px-4 py-2 border-b border-[var(--border)]"
               }>
                 <span className={isCompactEvents
-                  ? "text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] leading-none"
+                  ? "ty-h2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] leading-none"
                   : isSpaciousEvents
-                  ? "text-xs font-black uppercase tracking-wider text-[var(--text-secondary)]"
-                  : "text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)]"
+                  ? "ty-h2 text-xs font-black uppercase tracking-wider text-[var(--text-secondary)]"
+                  : "ty-h2 text-[10px] font-medium uppercase tracking-widest text-[var(--text-secondary)]"
                 }>
                   Events
                 </span>
@@ -919,13 +919,13 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                         {isCompactEvents ? (
                           <>
                             <span
-                              className="text-[11px] font-bold leading-tight truncate min-w-0 flex-1"
+                              className="ty-body text-[11px] font-bold leading-tight truncate min-w-0 flex-1"
                               style={{ color: fmt.color }}
                             >
                               {fmt.label}
                             </span>
                             <span
-                              className="text-[9px] tabular-nums font-mono font-semibold shrink-0"
+                              className="ty-num-light text-[9px] tabular-nums font-mono font-semibold shrink-0"
                               style={{ color: `${fmt.color}aa` }}
                             >
                               {fmtSessionTime(event.session_time)}
@@ -934,13 +934,13 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                         ) : isSpaciousEvents ? (
                           <>
                             <span
-                              className="text-xs tabular-nums font-mono font-bold"
+                              className="ty-num-light text-xs tabular-nums font-mono font-bold"
                               style={{ color: `${fmt.color}cc` }}
                             >
                               {fmtSessionTime(event.session_time)}
                             </span>
                             <span
-                              className="text-sm font-black leading-snug"
+                              className="ty-body text-sm font-black leading-snug"
                               style={{ color: fmt.color }}
                             >
                               {fmt.label}
@@ -949,13 +949,13 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                         ) : (
                           <>
                             <span
-                              className="text-[9px] tabular-nums font-mono font-semibold"
+                              className="ty-num-light text-[9px] tabular-nums font-mono font-semibold"
                               style={{ color: `${fmt.color}aa` }}
                             >
                               {fmtSessionTime(event.session_time)}
                             </span>
                             <span
-                              className="text-[11px] font-bold leading-snug"
+                              className="ty-body text-[11px] font-bold leading-snug"
                               style={{ color: fmt.color }}
                             >
                               {fmt.label}

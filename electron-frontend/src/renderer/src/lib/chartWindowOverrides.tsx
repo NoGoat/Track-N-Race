@@ -5,9 +5,10 @@ import Select from './AnimatedSelect'
 import { ChartCoordinatesProvider, SecondaryChartCoordinatesProvider, lapStartSessionTime } from './chartCoordinates'
 import { LapDataSideProvider, useLapDataSide, type LapDataSide } from './lapDataSide'
 import { ChartSplit, useChartHeaderSlotB, useChartSplit, useInSplitRegion, useSecondaryLapState } from './chartSplit'
-import { formatReferenceLapGroup, formatReferenceLapOption, groupReferenceLapOptions, useSecondaryLapData, type ReferenceLapOption } from './secondaryComparison'
+import { groupReferenceLapOptions, useSecondaryLapData, type ReferenceLapGroup, type ReferenceLapOption } from './secondaryComparison'
 import { useSecondaryHistoryNeed, useSecondaryState } from './secondaryStream'
 import { buildSelectStyles } from './selectStyles'
+import { formatLapPickerGroup, formatLapPickerOption, isGroupedLapMenu, lapPickerClassNames, lapPickerStyles } from './lapPickerMenu'
 import { selectComponents } from './selectComponents'
 import { DATA_ROW } from './historyDependencies'
 import type { GraphSection } from './graphSections'
@@ -101,10 +102,7 @@ const selectStyles = buildSelectStyles(true, {
   menuWidth: '7rem',
   scrollableMenu: true,
 })
-const lapSelectStyles = buildSelectStyles(true, {
-  controlHeight: 22,
-  menuWidth: '4rem',
-})
+const lapMenuStyles = lapPickerStyles(22)
 
 export function ChartWindowOverridesProvider({
   globalWindow, overrides, setOverride, clAvailable, recordingOpen, referenceLapNum,
@@ -320,14 +318,15 @@ const ChartWindowOverrideSelectInner = memo(function ChartWindowOverrideSelectIn
       <div className={`chart-lap-slot ${binding.window === 'RL' ? 'chart-lap-slot--visible' : ''}`}>
         <div className="chart-lap-slot__inner">
           <AnimatedAutoWidth measureKey={String(binding.referenceLapNum ?? '')}>
-          <Select<LapOption, false, GroupBase<LapOption>>
+          <Select<LapOption, false, ReferenceLapGroup>
             value={lapValue}
-            options={lapMenu as LapOption[] | GroupBase<LapOption>[]}
-            formatOptionLabel={formatReferenceLapOption}
-            formatGroupLabel={formatReferenceLapGroup}
+            options={lapMenu}
+            formatOptionLabel={formatLapPickerOption}
+            formatGroupLabel={formatLapPickerGroup}
             onChange={handleLapChange}
             placeholder="1"
-            styles={lapSelectStyles}
+            styles={isGroupedLapMenu(lapMenu) ? lapMenuStyles.grouped : lapMenuStyles.flat}
+            classNames={lapPickerClassNames}
             classNamePrefix="chart-window"
             components={selectComponents}
             isSearchable={false}

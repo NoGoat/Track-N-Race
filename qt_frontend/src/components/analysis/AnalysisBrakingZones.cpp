@@ -167,6 +167,7 @@ void AnalysisBrakingZones::rebuild() {
     list_->clear();
 
     const tnrp::AnalysisMapResult* result = result_ && result_->hasCurrent ? result_.get() : nullptr;
+    summary_->setVisible(!result);
     if (!result) {
         summary_->setText(QStringLiteral("Braking zones show once a lap is chosen."));
         detail_->clear();
@@ -176,8 +177,6 @@ void AnalysisBrakingZones::rebuild() {
     const bool paired = !braking.comparison.empty();
     list_->headerItem()->setText(GapColumn, paired ? QStringLiteral("Gap") : QStringLiteral("Entry"));
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    int currentQuicker = 0;
-    int comparisonQuicker = 0;
     const auto add = [&](int zone, double atM, const QString& value, const QColor& color) {
         auto* item = new QTreeWidgetItem(list_);
         item->setText(ZoneColumn, QString::number(zone));
@@ -200,23 +199,14 @@ void AnalysisBrakingZones::rebuild() {
             // Positive: the current lap was slower through the zone, as the delta reads.
             const double gap = timed ? double(pair.currentTimeS) - pair.comparisonTimeS : qQNaN();
             QColor color;
-            if (timed && std::abs(gap) >= kLevelS) {
-                color = gap > 0 ? comparisonColor_ : currentColor_;
-                ++(gap > 0 ? comparisonQuicker : currentQuicker);
-            }
+            if (timed && std::abs(gap) >= kLevelS) color = gap > 0 ? comparisonColor_ : currentColor_;
             add(pair.current + 1, pair.fromM, timed ? analysis::formatDelta(gap) : QStringLiteral("—"), color);
         }
-        summary_->setText(QStringLiteral("%1 zones · %2 quicker in %3, %4 in %5")
-                              .arg(braking.pairs.size())
-                              .arg(currentLabel_).arg(currentQuicker)
-                              .arg(comparisonLabel_).arg(comparisonQuicker));
     } else {
         for (size_t i = 0; i < braking.current.size(); ++i) {
             const tnrp::BrakingPoint& point = braking.current[i];
             add(int(i) + 1, point.distanceM, QStringLiteral("%1 km/h").arg(qRound(point.speedKph)), {});
         }
-        summary_->setText(QStringLiteral("%1 zones · choose a lap to compare for the gaps")
-                              .arg(braking.current.size()));
     }
     if (list_->topLevelItemCount() > 0)
         list_->setCurrentItem(list_->topLevelItem(qBound(0, keep, list_->topLevelItemCount() - 1)));

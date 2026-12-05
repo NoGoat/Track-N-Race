@@ -34,8 +34,8 @@ const SERIES: SeriesDef<MotionRow>[] = [
 
 const MODE_CONFIG: Record<GForceChartMode, { title: string; section: GraphSection; order: number; directionHint: string }> = {
   combined: { title: 'G-Force', section: 'miscGForce', order: 10, directionHint: '+ve = right / accel' },
-  lateral: { title: 'Lateral G-Force', section: 'miscGLateral', order: 10, directionHint: '+ve = right' },
-  longitudinal: { title: 'Longitudinal G-Force', section: 'miscGLongitudinal', order: 20, directionHint: '+ve = accel' },
+  lateral: { title: 'Lateral G-force', section: 'miscGLateral', order: 10, directionHint: '+ve = right' },
+  longitudinal: { title: 'Longitudinal G-force', section: 'miscGLongitudinal', order: 20, directionHint: '+ve = accel' },
 }
 
 function fmtTime(s: number) {

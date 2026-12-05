@@ -12,7 +12,7 @@ export default memo(function FullscreenBanner({ banner, headerVisible, isFullscr
         className="fullscreen-event-banner flex h-9 min-w-0 items-stretch overflow-hidden rounded border border-[var(--border)] bg-[var(--bg-menu)]"
       >
         <div className="flex min-w-0 items-center px-3">
-          <span className="shrink-0 whitespace-nowrap text-[10px] font-black uppercase tracking-[0.14em]" style={{ color: `color-mix(in srgb, ${banner.color} 72%, var(--text-primary))` }}>
+          <span className="shrink-0 whitespace-nowrap ty-banner text-[10px] font-black uppercase tracking-[0.14em]" style={{ color: `color-mix(in srgb, ${banner.color} 72%, var(--text-primary))` }}>
             {banner.label}
           </span>
           {banner.sub && (

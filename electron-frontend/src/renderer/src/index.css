@@ -4,6 +4,21 @@
   --font-mono: 'Cascadia Code', ui-monospace, monospace;
 }
 
+/* Tailwind v4's preflight leaves buttons on the default arrow; show the hand on anything
+   clickable. In the base layer so utilities like cursor-default/cursor-grab still win. */
+@layer base {
+  button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
+  [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"],
+  a[href], summary, select, label[for],
+  input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"],
+  input[type="file"], input[type="button"], input[type="submit"], input[type="reset"] {
+    cursor: pointer;
+  }
+  :is(button, input, select, [role]):disabled, [aria-disabled="true"] {
+    cursor: default;
+  }
+}
+
 /* Bundled so the UI renders in Cascadia Code even where it isn't installed (e.g. Linux). */
 @font-face {
   font-family: 'Cascadia Code';
@@ -250,6 +265,47 @@ body {
 [data-theme='refresh'] .font-mono {
   font-family: var(--font-mono);
 }
+
+/* Refresh type (Roles D: light numerals, weight by size). Unlayered, so these beat the
+   Tailwind utilities; :where() keeps the fallbacks below the ty-* roles and the
+   component rules further down.
+   Fallbacks for markup without a role: no CSS caps or tracking, small caps labels
+   become 11px sentence-case labels, 400 for text, 500 at most for anything marked
+   bold, numbers 400, large numbers 300. */
+[data-theme='refresh'] :where(.uppercase) { text-transform: none; letter-spacing: normal; }
+[data-theme='refresh'] :where(.uppercase:is(.text-\[6px\], .text-\[8px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\])) { font-size: 11px; }
+[data-theme='refresh'] :where(.font-medium, .font-semibold) { font-weight: 400; }
+[data-theme='refresh'] :where(.font-bold, .font-extrabold, .font-black, b, strong) { font-weight: 500; }
+[data-theme='refresh'] :where(.tabular-nums:is(.font-medium, .font-semibold, .font-bold, .font-extrabold, .font-black)) { font-weight: 400; }
+[data-theme='refresh'] :where(.tabular-nums:is(.text-xl, .text-2xl, .text-3xl, .text-4xl)) { font-weight: 300; letter-spacing: -0.03em; }
+
+/* Roles. Sizes stay with each density's Tailwind class unless a role names one. */
+[data-theme='refresh'] .ty-app { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; }
+[data-theme='refresh'] .ty-h1 { font-family: var(--font-ui); font-weight: 500; letter-spacing: -0.025em; text-transform: none; }
+[data-theme='refresh'] .ty-h1.text-base { font-size: 17px; }
+[data-theme='refresh'] .ty-h1.text-xl { font-size: 22px; }
+[data-theme='refresh'] .ty-h1.text-2xl { font-size: 26px; }
+[data-theme='refresh'] .ty-title { font-family: var(--font-ui); font-size: 20px; font-weight: 500; letter-spacing: -0.02em; text-transform: none; }
+[data-theme='refresh'] .ty-h2 { font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: normal; text-transform: none; }
+[data-theme='refresh'] .ty-label { font-family: var(--font-ui); font-size: 11px; font-weight: 400; letter-spacing: normal; text-transform: none; }
+[data-theme='refresh'] .ty-body { font-weight: 400; }
+[data-theme='refresh'] .ty-name { font-weight: 400; }
+[data-theme='refresh'] .ty-em { font-weight: 600; }
+[data-theme='refresh'] .ty-badge { font-family: var(--font-ui); font-size: 10.5px; font-weight: 500; letter-spacing: normal; text-transform: none; }
+[data-theme='refresh'] .ty-btn { font-weight: 500; }
+[data-theme='refresh'] .ty-nav { font-family: var(--font-ui); font-weight: 400; letter-spacing: normal; text-transform: none; }
+[data-theme='refresh'] .ty-nav-on { font-weight: 500; }
+[data-theme='refresh'] .ty-banner { font-size: 12px; font-weight: 500; letter-spacing: normal; text-transform: none; }
+[data-theme='refresh'] .ty-timer { font-family: var(--font-mono); font-size: 12px; font-weight: 400; }
+[data-theme='refresh'] .ty-num { font-family: var(--font-mono); font-weight: 400; }
+[data-theme='refresh'] .ty-num-light { font-family: var(--font-mono); font-weight: 300; }
+/* Hero numbers: light and a step larger, so they keep their presence at 300. */
+[data-theme='refresh'] .ty-display { font-family: var(--font-mono); font-weight: 300; letter-spacing: -0.04em; }
+[data-theme='refresh'] .ty-display.text-lg { font-size: 22px; }
+[data-theme='refresh'] .ty-display.text-xl { font-size: 24px; }
+[data-theme='refresh'] .ty-display.text-2xl { font-size: 28px; }
+[data-theme='refresh'] .ty-display.text-3xl { font-size: 36px; letter-spacing: -0.05em; }
+[data-theme='refresh'] .ty-display.text-4xl { font-size: 42px; letter-spacing: -0.05em; }
 
 /* Chart tooltips render outside chart overflow/stacking contexts. Normal app
    overlays top out at z-40; modal backdrops begin at z-50. */
@@ -988,44 +1044,48 @@ body {
   opacity: 1;
 }
 
-/* Stat cards (Stat cards 2): one mono type system at every density; values keep
-   their colour rules; subs muted, top-right in the stacked densities. */
+/* Stat cards (Stat cards 2 layout, Roles D type): sentence-case Geist labels, light
+   Geist Mono values that grow with density; values keep their colour rules; subs
+   muted, top-right in the stacked densities. */
 [data-theme='refresh'] .stat-card {
   border-color: rgb(255 255 255 / 5%);
 }
 
 [data-theme='refresh'] .stat-card__label {
   margin-bottom: 0;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-family: var(--font-ui);
+  font-size: 11px;
   font-weight: 400;
-  letter-spacing: 0.08em;
-  color: #7a7a83;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-secondary);
 }
 
 [data-theme='refresh'] .stat-card__value {
   font-family: var(--font-mono);
-  font-weight: 500;
+  font-weight: 300;
 }
 
 [data-theme='refresh'] .stat-card__unit {
   font-family: var(--font-mono);
-  font-weight: 400;
-  color: #52525b;
+  font-weight: 300;
+  color: var(--text-secondary);
 }
 
 [data-theme='refresh'] .stat-card__sub {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-weight: 400;
 }
 
 [data-theme='refresh'] .stat-card__sub:not([style*='color']) {
-  color: #52525b;
+  color: var(--text-dim);
 }
 
-[data-theme='refresh'] .stat-card--compact .stat-card__value { font-size: 13px; }
+/* At 13px a 300 stroke is too thin to read in a strip. */
+[data-theme='refresh'] .stat-card--compact .stat-card__value { font-size: 14px; font-weight: 400; }
+[data-theme='refresh'] .session-stat--compact .stat-card__value { font-weight: 400; }
 [data-theme='refresh'] .stat-card--compact .stat-card__unit,
-[data-theme='refresh'] .stat-card--compact .stat-card__sub { font-size: 9.5px; }
+[data-theme='refresh'] .stat-card--compact .stat-card__sub { font-size: 11px; }
 
 [data-theme='refresh'] .stat-card--normal,
 [data-theme='refresh'] .stat-card--spacious {
@@ -1058,24 +1118,24 @@ body {
 
 [data-theme='refresh'] .stat-card--normal { padding: 10px 12px; }
 [data-theme='refresh'] .stat-card--normal .stat-card__value-row { margin-top: 10px; }
-[data-theme='refresh'] .stat-card--normal .stat-card__value { font-size: 22px; letter-spacing: -0.02em; }
-[data-theme='refresh'] .stat-card--normal .stat-card__unit { font-size: 10px; }
-[data-theme='refresh'] .stat-card--normal .stat-card__sub { font-size: 9.5px; }
+[data-theme='refresh'] .stat-card--normal .stat-card__value { font-size: 26px; letter-spacing: -0.04em; }
+[data-theme='refresh'] .stat-card--normal .stat-card__unit { font-size: 11px; }
+[data-theme='refresh'] .stat-card--normal .stat-card__sub { font-size: 11px; }
 
 [data-theme='refresh'] .stat-card--spacious { padding: 14px 16px; }
-[data-theme='refresh'] .stat-card--spacious .stat-card__label { font-size: 10.5px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__label { font-size: 12px; }
 [data-theme='refresh'] .stat-card--spacious .stat-card__value-row { margin-top: 14px; }
-[data-theme='refresh'] .stat-card--spacious .stat-card__value { font-size: 32px; letter-spacing: -0.03em; }
-[data-theme='refresh'] .stat-card--spacious .stat-card__unit { font-size: 12px; }
-[data-theme='refresh'] .stat-card--spacious .stat-card__sub { font-size: 10.5px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__value { font-size: 40px; letter-spacing: -0.05em; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__unit { font-size: 13px; }
+[data-theme='refresh'] .stat-card--spacious .stat-card__sub { font-size: 12px; }
 
 /* Session page stat cards: the same type system at their own sizes. Normal puts
    the unit beside the value; spacious moves the sub to the top-right. */
-[data-theme='refresh'] .session-stat--spacious .stat-card__label { font-size: 10.5px; }
+[data-theme='refresh'] .session-stat--spacious .stat-card__label { font-size: 12px; }
 
 [data-theme='refresh'] .session-stat--normal .stat-card__value,
 [data-theme='refresh'] .session-stat--spacious .stat-card__value {
-  letter-spacing: -0.03em;
+  letter-spacing: -0.04em;
 }
 
 [data-theme='refresh'] .session-stat--normal .stat-card__value-row {
@@ -1097,16 +1157,17 @@ body {
 [data-theme='refresh'] .session-stat--spacious .stat-card__label { grid-area: 1 / 1; }
 [data-theme='refresh'] .session-stat--spacious .session-stat__bottom { display: contents; }
 [data-theme='refresh'] .session-stat--spacious .stat-card__value-row { grid-area: 2 / 1 / 3 / 3; align-self: end; }
-[data-theme='refresh'] .session-stat--spacious .stat-card__sub { grid-area: 1 / 2; margin-top: 0; font-size: 10.5px; text-align: right; }
+[data-theme='refresh'] .session-stat--spacious .stat-card__sub { grid-area: 1 / 2; margin-top: 0; font-size: 12px; text-align: right; }
 
-/* Chart headers: mono title / window as a breadcrumb, window in the accent.
-   The window's menu keeps the shared dropdown style. */
+/* Chart headers: title / window as a breadcrumb in sentence case, window in the
+   accent. The window's menu keeps the shared dropdown style. */
 [data-theme='refresh'] .chart-panel-title {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-family: var(--font-ui);
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  color: #7a7a83;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-secondary);
 }
 
 [data-theme='refresh'] .chart-panel-title + .chart-window-select::before {
@@ -1129,11 +1190,10 @@ body {
 
 [data-theme='refresh'] .chart-window__single-value,
 [data-theme='refresh'] .chart-window__placeholder {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
   color: var(--color-info);
 }
 
@@ -1142,8 +1202,91 @@ body {
   color: var(--color-info);
 }
 
+/* Title bar, useTitlebarFit step 4 (narrow windows): the lap, driver and
+   window dropdowns give up most of their padding and the items' gaps halve,
+   so the race-event banner keeps its room. The page picker keeps its own. */
+header.titlebar--tight { column-gap: 6px; }
+
+.titlebar--tight .titlebar-select__value-container {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.titlebar--tight .titlebar-select__dropdown-indicator {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+/* Chart header lap picker: lap · time · compound · check rows, and with two
+   files open a header per file (dot, date, lap count). The picked row takes
+   the option's selected text colour. */
+.chart-lap-row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) 1.75rem 0.875rem;
+  align-items: center;
+  gap: 8px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-lap-row__num { color: var(--text-primary); }
+.chart-lap-row__time { color: var(--text-secondary); }
+.chart-lap-row__tyre { font-weight: 600; }
+
+.chart-lap-row__check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chart-lap-row--selected .chart-lap-row__num,
+.chart-lap-row--selected .chart-lap-row__time:not([style]),
+.chart-lap-row--selected .chart-lap-row__check {
+  color: inherit;
+}
+
+.chart-lap-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chart-lap-group__file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-lap-group__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.chart-lap-group__count { color: var(--text-secondary); }
+.chart-lap-value__sep { margin: 0 0.3em; color: var(--text-muted); }
+.chart-lap-value__file { color: var(--text-secondary); }
+
+[data-theme='refresh'] .chart-lap-row {
+  gap: 6px;
+  font-family: var(--font-mono);
+}
+
+[data-theme='refresh'] .chart-lap-row__tyre { font-weight: 500; }
+
+[data-theme='refresh'] .chart-lap-menu .chart-window__group-heading {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+[data-theme='refresh'] .chart-lap-group__count { font-size: 10.5px; }
+
 /* Analysis Driver / Lap / Name fields: underlined, text flush with the underline's
-   left edge, mono uppercase labels. */
+   left edge, sentence-case labels. */
 [data-theme='refresh'] .analyze-field__control,
 [data-theme='refresh'] .analyze-field__control:hover {
   border-bottom: 1px solid #27272a;
@@ -1160,10 +1303,11 @@ body {
 }
 
 [data-theme='refresh'] .analyze-label-input__label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 [data-theme='refresh'] .analyze-label-input {
@@ -1184,21 +1328,86 @@ body {
 }
 
 /* Title bar tools, as the Analysis toggles: accent when on, white when off,
-   grey when unavailable; no fills. */
+   grey when unavailable; no fill at rest, a soft tile on hover (blue-tinted when on).
+   The instant name label under the hovered tool is TitlebarToolLabel. */
 [data-theme='refresh'] .titlebar-tool {
   color: var(--text-primary);
-  transition: color 150ms ease;
+  transition: color 150ms ease, background-color 150ms ease;
 }
 
 [data-theme='refresh'] .titlebar-tool:hover:not(:disabled) {
-  background: transparent;
+  background: var(--bg-hover);
   color: #ffffff;
 }
 
-[data-theme='refresh'] .titlebar-tool--active,
-[data-theme='refresh'] .titlebar-tool--active:hover:not(:disabled) {
+[data-theme='refresh'] .titlebar-tool--active {
   background: transparent;
   color: var(--color-info);
+}
+
+[data-theme='refresh'] .titlebar-tool--active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-info) 10%, transparent);
+  color: var(--color-info);
+}
+
+/* Add Metrics popover: names in Geist at a readable size. */
+[data-theme='refresh'] .analyze-metric-chip,
+[data-theme='refresh'] .analyze-metric-row-label,
+[data-theme='refresh'] .analyze-metric-search {
+  font-size: 12px;
+}
+
+[data-theme='refresh'] .analyze-metric-col {
+  font-size: 10px;
+  letter-spacing: normal;
+}
+
+/* Charted metrics are a neutral tile with white text, no accent. Picked tyre
+   cells match and carry a white mark: a dot per corner, layers for Com, a tick for All. */
+[data-theme='refresh'] .analyze-metric-chip[aria-pressed='true'] {
+  border-color: var(--border-focus);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+[data-theme='refresh'] .analyze-metric-chip[aria-pressed='true']:hover,
+[data-theme='refresh'] .analyze-metric-cell[aria-pressed='true']:hover {
+  border-color: var(--border-focus-hover);
+}
+
+[data-theme='refresh'] .analyze-metric-cell[aria-pressed='true'] {
+  border-color: var(--border-focus);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.analyze-metric-mark {
+  display: none;
+}
+
+[data-theme='refresh'] .analyze-metric-mark {
+  display: block;
+}
+
+.analyze-metric-mark--dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.titlebar-tool-label {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border-focus);
+  color: var(--text-primary);
 }
 
 [data-theme='refresh'] .titlebar-tool--disabled,
@@ -1265,7 +1474,14 @@ body {
 }
 
 [data-theme='refresh'] .analyze-input-comparison__values {
+  font-weight: 400;
+}
+
+[data-theme='refresh'] .analyze-input-comparison__header {
+  font-size: 12px;
   font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .analysis-view-surface {

@@ -12,15 +12,18 @@ import AnimatedAutoWidth from './AnimatedAutoWidth'
 import DriverSelect from '../../components/DriverSelect'
 import type { DriverOption } from '../../lib/driverOptions'
 import { formatTabOptionLabel } from './TabOptionLabel'
+import { titlebarWindowFormatter } from './TitlebarWindowLabel'
 import SyncedTooltipIcon from './SyncedTooltipIcon'
+import TitlebarToolLabel, { toolLabelProps } from './TitlebarToolLabel'
 import TitlebarFiles from './TitlebarFiles'
 import TitlebarDrivers from './TitlebarDrivers'
 import { TITLEBAR_SPACER_STYLE, useTitlebarFit } from '../hooks/useTitlebarFit'
 import { fileDateLabels } from '../../lib/secondaryFile'
-import { formatReferenceLapGroup, formatReferenceLapOption, groupReferenceLapOptions, type ReferenceLapOption } from '../../lib/secondaryComparison'
+import { groupReferenceLapOptions, type ReferenceLapOption } from '../../lib/secondaryComparison'
+import { formatLapPickerGroup, isGroupedLapMenu, lapPickerClassNames, lapPickerStyles, titlebarLapPickerFormatter } from '../../lib/lapPickerMenu'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 
-const selectStyles = buildSelectStyles(true)
+const lapMenuStyles = lapPickerStyles()
 const tabSelectStyles = buildSelectStyles(true, { menuWidth: '120px' })
 const windowSelectStyles = buildSelectStyles(true, { labelStyleGroupHeadings: true, menuWidth: '7rem', scrollableMenu: false })
 
@@ -86,6 +89,7 @@ export default memo(function AppHeader({
   // Trends plots per-lap graphs: no sectors, but its graphs share a tooltip.
   const cursorSyncAvailable = sectorBoundariesAvailable || tab === 'stint'
   const accent = sessionType !== undefined ? sessionAccent(sessionType, theme !== 'light') : null
+  const instantLabels = theme === 'refresh'
   const isSafetyCarEnding = activeBanner?.sub === 'Ending'
     && (activeBanner.label === 'Safety Car' || activeBanner.label === 'Virtual Safety Car')
   const recordingOpen = Boolean(filename)
@@ -103,7 +107,14 @@ export default memo(function AppHeader({
   const twoDrivers = driverSelectorVisible && secondaryFile !== null
   const [dateA, dateB] = twoDrivers ? fileDateLabels(filename, secondaryFile.filename) : [null, null]
   const headerRef = useRef<HTMLElement>(null)
-  const fit = useTitlebarFit(headerRef, twoDrivers ? 2 : 0)
+  // Narrower windows give the race-event banner room at fixed breakpoints: the
+  // title goes first, then the drivers become codes, then the lap and window
+  // pickers' labels shorten, then the dropdowns lose their padding. The page
+  // picker keeps its full size.
+  const fit = useTitlebarFit(headerRef, secondaryFile !== null)
+  const compactLabels = fit >= 3
+  const formatLapValue = useMemo(() => titlebarLapPickerFormatter(compactLabels), [compactLabels])
+  const formatWindowValue = useMemo(() => titlebarWindowFormatter(compactLabels), [compactLabels])
 
   return (
     <div
@@ -111,7 +122,7 @@ export default memo(function AppHeader({
     >
       <header
         ref={headerRef}
-        className={`relative flex items-center gap-3 ${actualNativeTitlebar ? 'pl-2 pr-4' : isFullscreen ? 'px-4' : 'pl-20 pr-4'} h-10 select-none ${
+        className={`relative flex items-center gap-3 ${fit >= 4 ? 'titlebar--tight' : ''} ${actualNativeTitlebar ? 'pl-2 pr-4' : isFullscreen ? 'px-4' : 'pl-20 pr-4'} h-10 select-none ${
           isFullscreen
             ? 'opacity-100 translate-y-0'
             : 'sticky top-0 z-10'
@@ -155,7 +166,7 @@ export default memo(function AppHeader({
         <div data-titlebar-spacer className="min-w-0 overflow-hidden px-2 pointer-events-none" style={TITLEBAR_SPACER_STYLE}>
           {activeBanner && (
             <div className="mx-auto flex max-w-full min-w-0 items-center justify-center gap-2 overflow-hidden">
-              <span className="max-w-full shrink-0 truncate text-xs font-black uppercase tracking-[0.2em]" style={{ color: `color-mix(in srgb, ${activeBanner.color} 72%, var(--text-primary))` }}>
+              <span className="max-w-full shrink-0 truncate ty-banner text-xs font-black uppercase tracking-[0.2em]" style={{ color: `color-mix(in srgb, ${activeBanner.color} 72%, var(--text-primary))` }}>
                 {activeBanner.label}{isSafetyCarEnding && ` ${activeBanner.sub}`}
               </span>
               {activeBanner.sub && !isSafetyCarEnding && <><span className="shrink-0 text-xs text-[var(--text-secondary)]">·</span><span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">{activeBanner.sub}</span></>}
@@ -166,7 +177,7 @@ export default memo(function AppHeader({
 
         <div className={`titlebar-lap-slot ${selectedLapVisible ? 'titlebar-lap-slot--visible' : ''}`}>
           <div className="titlebar-lap-slot__inner" style={{ WebkitAppRegion: 'no-drag' }}>
-            <Select options={referenceLapMenu} formatOptionLabel={formatReferenceLapOption} formatGroupLabel={formatReferenceLapGroup} value={referenceLapOptions.find(option => option.value === referenceLapNum) ?? null} onChange={option => setReferenceLapNum(option?.value ?? null)} placeholder="1" styles={selectStyles} components={selectComponents} isSearchable={false} menuPortalTarget={document.body} />
+            <Select options={referenceLapMenu} formatOptionLabel={formatLapValue} formatGroupLabel={formatLapPickerGroup} value={referenceLapOptions.find(option => option.value === referenceLapNum) ?? null} onChange={option => setReferenceLapNum(option?.value ?? null)} placeholder="1" styles={isGroupedLapMenu(referenceLapMenu) ? lapMenuStyles.grouped : lapMenuStyles.flat} classNames={lapPickerClassNames} classNamePrefix="titlebar-select" components={selectComponents} isSearchable={false} menuPortalTarget={document.body} />
           </div>
         </div>
 
@@ -189,25 +200,25 @@ export default memo(function AppHeader({
           <div title={driverSelectorDisabled
             ? 'This recording saved only your driver.'
             : 'Drivers marked Public have private status and damage values hidden by the game.'} style={{ WebkitAppRegion: 'no-drag' }}>
-            <AnimatedAutoWidth measureKey={String(selectedDriverIdx)}>
-              <DriverSelect options={driverOptions} selectedDriverIdx={selectedDriverIdx} disabled={driverSelectorDisabled} onChange={idx => { if (idx !== null) setSelectedDriverIdx(idx) }} portal />
+            <AnimatedAutoWidth measureKey={`${selectedDriverIdx}:${fit}`}>
+              <DriverSelect options={driverOptions} selectedDriverIdx={selectedDriverIdx} disabled={driverSelectorDisabled} onChange={idx => { if (idx !== null) setSelectedDriverIdx(idx) }} portal titlebarCompact={fit >= 2} classNamePrefix="titlebar-select" />
             </AnimatedAutoWidth>
           </div>
         )}
 
         <div style={{ WebkitAppRegion: 'no-drag' }}>
-          <AnimatedAutoWidth measureKey={String(displayedWindow)}>
-            <Select options={windowOptionGroups} value={windowOptions.find(option => option.value === displayedWindow) ?? null} onChange={option => option && setChartWindow(option.value)} styles={windowSelectStyles} components={selectComponents} isSearchable={false} menuPortalTarget={document.body} />
+          <AnimatedAutoWidth measureKey={`${displayedWindow}:${fit}`}>
+            <Select options={windowOptionGroups} value={windowOptions.find(option => option.value === displayedWindow) ?? null} onChange={option => option && setChartWindow(option.value)} formatOptionLabel={formatWindowValue} styles={windowSelectStyles} classNamePrefix="titlebar-select" components={selectComponents} isSearchable={false} menuPortalTarget={document.body} />
           </AnimatedAutoWidth>
         </div>
 
-        <button onClick={() => setSettingsOpen(true)} title="Settings" style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${settingsOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Settings2 size={13} /></button>
+        <button onClick={() => setSettingsOpen(true)} aria-label="Settings" {...toolLabelProps('Settings', instantLabels)} style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${settingsOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Settings2 size={13} /></button>
         <button
           onClick={() => fileSplitAvailable && setFileSplitEnabled(!fileSplitEnabled)}
           disabled={!fileSplitAvailable}
           aria-label="Side-by-side Charts"
           aria-pressed={fileSplitAvailable && fileSplitEnabled}
-          title={fileSplitAvailable ? 'Side-by-side Charts' : undefined}
+          {...toolLabelProps(fileSplitAvailable ? 'Side-by-side Charts' : undefined, instantLabels)}
           style={{ WebkitAppRegion: 'no-drag' }}
           className={`titlebar-tool p-1.5 rounded transition-colors ${!fileSplitAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : fileSplitEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><Columns2 size={13} /></button>
@@ -216,7 +227,7 @@ export default memo(function AppHeader({
           disabled={!sectorBoundariesAvailable}
           aria-label="Sector Boundaries"
           aria-pressed={sectorBoundariesAvailable && sectorBoundariesEnabled}
-          title={sectorBoundariesAvailable ? 'Sector Boundaries' : undefined}
+          {...toolLabelProps(sectorBoundariesAvailable ? 'Sector Boundaries' : undefined, instantLabels)}
           style={{ WebkitAppRegion: 'no-drag' }}
           className={`titlebar-tool p-1.5 rounded transition-colors ${!sectorBoundariesAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : sectorBoundariesEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><Columns3 size={13} /></button>
@@ -225,12 +236,13 @@ export default memo(function AppHeader({
           disabled={!cursorSyncAvailable}
           aria-label="Synchronize Tooltip"
           aria-pressed={cursorSyncAvailable && inputCursorSyncEnabled}
-          title={cursorSyncAvailable ? 'Synchronize Tooltip' : undefined}
+          {...toolLabelProps(cursorSyncAvailable ? 'Synchronize Tooltip' : undefined, instantLabels)}
           style={{ WebkitAppRegion: 'no-drag' }}
           className={`titlebar-tool p-1.5 rounded transition-colors ${!cursorSyncAvailable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : inputCursorSyncEnabled ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}
         ><SyncedTooltipIcon size={13} /></button>
-        <button onClick={() => editable && setEditOpen(value => !value)} title="Edit layout" style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${!editable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : editOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Pencil size={13} /></button>
-        <button onClick={() => window.windowControls.minimizeToTray()} title="Background Mode" style={{ WebkitAppRegion: 'no-drag' }} className="titlebar-tool hidden p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0"><PictureInPicture2 size={13} /></button>
+        <button onClick={() => editable && setEditOpen(value => !value)} aria-label="Edit layout" {...toolLabelProps('Edit layout', instantLabels)} style={{ WebkitAppRegion: 'no-drag' }} className={`titlebar-tool p-1.5 rounded transition-colors ${!editable ? 'titlebar-tool--disabled text-[var(--text-inactive)] cursor-not-allowed' : editOpen ? 'titlebar-tool--active bg-[var(--border-focus)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)]'}`}><Pencil size={13} /></button>
+        <button onClick={() => window.windowControls.minimizeToTray()} aria-label="Background Mode" {...toolLabelProps('Background Mode', instantLabels)} style={{ WebkitAppRegion: 'no-drag' }} className="titlebar-tool hidden p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--border)] shrink-0"><PictureInPicture2 size={13} /></button>
+        <TitlebarToolLabel enabled={instantLabels} />
       </header>
     </div>
   )

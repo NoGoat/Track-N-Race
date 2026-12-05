@@ -33,12 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nogoat.tracknrace.BRAKING_LEVEL_S
@@ -167,22 +164,6 @@ internal fun BrakingZoneList(
             return@BrakingDrawer
         }
         val paired = zones.paired
-        Text(
-            buildAnnotatedString {
-                append("${rows.size} zones · ")
-                if (paired) {
-                    withStyle(SpanStyle(color = laps.currentColor, fontWeight = FontWeight.Bold)) { append(laps.currentLabel) }
-                    append(" quicker in ${rows.count { it.quicker == 0 }}, ")
-                    withStyle(SpanStyle(color = laps.comparisonColor, fontWeight = FontWeight.Bold)) { append(laps.comparisonLabel) }
-                    append(" in ${rows.count { it.quicker == 1 }}")
-                } else {
-                    append("choose a lap to compare for the gaps")
-                }
-            },
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
         val headerStyle = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp)
         Row(Modifier.fillMaxWidth().height(24.dp).padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("ZONE", modifier = Modifier.width(48.dp), style = headerStyle, color = colors.onSurfaceVariant)

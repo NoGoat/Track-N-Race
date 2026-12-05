@@ -77,11 +77,11 @@ const PowerStatsBar = memo(function PowerStatsBar({ status, visibleCards, isDark
   const secondaryColor = useColorFn(null, secondary?.status ?? null, isDark)
 
   const descs: (CardDesc & { vis: keyof VisibleCards })[] = [
-    { key: 'totalPower', label: 'Total Power', vis: 'totalPower' },
+    { key: 'totalPower', label: 'Total power', vis: 'totalPower' },
     { key: 'ice',        label: 'ICE',         vis: 'ice' },
     { key: 'mguk',       label: 'MGU-K',       vis: 'mguk' },
     { key: 'split',      label: 'Split',       vis: 'split' },
-    { key: 'ersStore',   label: 'ERS Store',   vis: 'ersStore' },
+    { key: 'ersStore',   label: 'ERS store',   vis: 'ersStore' },
     { key: 'ersPct',     label: 'ERS %',       vis: 'ersPct' },
     { key: 'fuel',       label: 'Fuel',        vis: 'fuel' },
   ]

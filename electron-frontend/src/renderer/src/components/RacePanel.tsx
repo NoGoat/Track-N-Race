@@ -45,7 +45,7 @@ const PIT_STATUS = ['', 'Pitting', 'In pit lane']
 // the timing card's per-packet renders.
 const SectionLabel = memo(function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="text-[10px] text-[var(--text-secondary)] uppercase tracking-widest mb-2">{children}</div>
+    <div className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest mb-2">{children}</div>
   )
 })
 
@@ -82,14 +82,14 @@ const ErsCard = memo(function ErsCard({
   const isSpaciousErs = compact === 'spacious'
   return (
       <Panel className={isCompactErs ? 'p-3' : isSpaciousErs ? 'p-6' : 'p-4'}>
-        <SectionLabel>Energy Recovery</SectionLabel>
+        <SectionLabel>Energy recovery</SectionLabel>
 
         {isCompactErs ? (
           /* Compact ERS Layout */
           hasStatus ? (
             <div className="space-y-2">
               <div className="flex justify-between items-baseline">
-                <span className="text-xl font-black tabular-nums" style={{ color: ersBarColor }}>
+                <span className="ty-display text-xl font-black tabular-nums" style={{ color: ersBarColor }}>
                   {ersPct.toFixed(1)}%
                 </span>
                 <span
@@ -127,8 +127,8 @@ const ErsCard = memo(function ErsCard({
                 </div>
                 <div>
                   <div className="text-[8px] text-[var(--text-secondary)] uppercase tracking-wider">{t('drs.label')}</div>
-                  <div className={`text-[11px] font-bold ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
-                    {drsAllowed ? 'AVAIL' : 'LOCKED'}
+                  <div className={`text-[11px] font-bold uppercase ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
+                    {drsAllowed ? 'Avail' : 'Locked'}
                   </div>
                 </div>
               </div>
@@ -136,7 +136,7 @@ const ErsCard = memo(function ErsCard({
           ) : (
             <div className="space-y-2">
               <div className="flex justify-between items-baseline">
-                <span className="text-xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
+                <span className="ty-display text-xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
                 <span className="text-xs font-bold text-[var(--text-muted)]">—</span>
               </div>
               <div className="w-full h-1.5 bg-[var(--border)] rounded-full overflow-hidden" />
@@ -163,7 +163,7 @@ const ErsCard = memo(function ErsCard({
               {/* Energy bar */}
               <div>
                 <div className="flex justify-between items-baseline mb-2">
-                  <span className="text-4xl font-black tabular-nums"
+                  <span className="ty-display text-4xl font-black tabular-nums"
                         style={{ color: ersBarColor }}>
                     {ersPct.toFixed(1)}%
                   </span>
@@ -199,8 +199,8 @@ const ErsCard = memo(function ErsCard({
                 </div>
                 <div>
                   <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">{t('drs.label')}</div>
-                  <div className={`text-xl font-black ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
-                    {drsAllowed ? 'AVAILABLE' : 'LOCKED'}
+                  <div className={`text-xl font-black uppercase ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
+                    {drsAllowed ? 'Available' : 'Locked'}
                   </div>
                 </div>
                 <div>
@@ -221,7 +221,7 @@ const ErsCard = memo(function ErsCard({
             <div className="space-y-6">
               <div>
                 <div className="flex justify-between items-baseline mb-2">
-                  <span className="text-4xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
+                  <span className="ty-display text-4xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
                   <span className="text-base font-black text-[var(--text-muted)]">—</span>
                 </div>
                 <div className="w-full h-4 bg-[var(--border)] rounded-full overflow-hidden" />
@@ -254,7 +254,7 @@ const ErsCard = memo(function ErsCard({
               {/* Energy bar */}
               <div>
                 <div className="flex justify-between items-baseline mb-1.5">
-                  <span className="text-3xl font-black tabular-nums"
+                  <span className="ty-display text-3xl font-black tabular-nums"
                         style={{ color: ersBarColor }}>
                     {ersPct.toFixed(1)}%
                   </span>
@@ -290,8 +290,8 @@ const ErsCard = memo(function ErsCard({
                 </div>
                 <div>
                   <div className="text-[9px] text-[var(--text-secondary)] uppercase tracking-wider">{t('drs.label')}</div>
-                  <div className={`font-bold ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
-                    {drsAllowed ? 'AVAILABLE' : 'LOCKED'}
+                  <div className={`font-bold uppercase ${drsAllowed ? 'text-[#37872D]' : 'text-[var(--text-secondary)]'}`}>
+                    {drsAllowed ? 'Available' : 'Locked'}
                   </div>
                 </div>
               </div>
@@ -300,7 +300,7 @@ const ErsCard = memo(function ErsCard({
             <div className="space-y-4">
               <div>
                 <div className="flex justify-between items-baseline mb-1.5">
-                  <span className="text-3xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
+                  <span className="ty-display text-3xl font-black tabular-nums text-[var(--text-muted)]">—%</span>
                   <span className="text-sm font-bold text-[var(--text-muted)]">—</span>
                 </div>
                 <div className="w-full h-3 bg-[var(--border)] rounded-full overflow-hidden" />
@@ -352,7 +352,7 @@ const StrategyCard = memo(function StrategyCard({
                 <div className="text-[8px] text-[var(--text-secondary)] uppercase tracking-wider">Fuel</div>
                 <div className="flex items-baseline gap-1">
                   <span
-                    className="text-xl font-black tabular-nums"
+                    className="ty-display text-xl font-black tabular-nums"
                     style={{
                       color: fuelLaps > 1 ? (isDark ? '#37872D' : '#137333') :
                              fuelLaps >= 0 ? (isDark ? '#d4ad04' : '#8B5200') :
@@ -413,7 +413,7 @@ const StrategyCard = memo(function StrategyCard({
                 <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5">Fuel</div>
                 <div className="flex items-baseline gap-2">
                   <span
-                    className="text-4xl font-black tabular-nums"
+                    className="ty-display text-4xl font-black tabular-nums"
                     style={{
                       color: fuelLaps > 1 ? (isDark ? '#37872D' : '#137333') :
                              fuelLaps >= 0 ? (isDark ? '#d4ad04' : '#8B5200') :
@@ -435,7 +435,7 @@ const StrategyCard = memo(function StrategyCard({
                 <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5">Tyre</div>
                 <div className="flex items-center gap-3">
                   {tyreName ? (
-                    <span className="text-3xl font-black" style={{ color: tyreColor }}>
+                    <span className="ty-display text-3xl font-black" style={{ color: tyreColor }}>
                       {tyreName}
                     </span>
                   ) : (
@@ -457,7 +457,7 @@ const StrategyCard = memo(function StrategyCard({
               <div>
                 <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1.5">Fuel</div>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-4xl font-black tabular-nums text-[var(--text-muted)]">—</span>
+                  <span className="ty-display text-4xl font-black tabular-nums text-[var(--text-muted)]">—</span>
                   <span className="text-[var(--text-muted)] text-base font-semibold">kg</span>
                 </div>
                 <div className="text-base font-semibold text-[var(--text-muted)] mt-1">— laps vs finish</div>
@@ -482,7 +482,7 @@ const StrategyCard = memo(function StrategyCard({
                 <div className="text-[9px] text-[var(--text-secondary)] uppercase tracking-wider mb-1">Fuel</div>
                 <div className="flex items-baseline gap-2">
                   <span
-                    className="text-3xl font-black tabular-nums"
+                    className="ty-display text-3xl font-black tabular-nums"
                     style={{
                       color: fuelLaps > 1 ? (isDark ? '#37872D' : '#137333') :
                              fuelLaps >= 0 ? (isDark ? '#d4ad04' : '#8B5200') :
@@ -524,7 +524,7 @@ const StrategyCard = memo(function StrategyCard({
               <div>
                 <div className="text-[9px] text-[var(--text-secondary)] uppercase tracking-wider mb-1">Fuel</div>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-black tabular-nums text-[var(--text-muted)]">—</span>
+                  <span className="ty-display text-3xl font-black tabular-nums text-[var(--text-muted)]">—</span>
                   <span className="text-[var(--text-muted)] text-sm">kg</span>
                 </div>
                 <div className="text-sm text-[var(--text-muted)]">— laps vs finish</div>
@@ -929,14 +929,14 @@ const RacePanel = memo(function RacePanel({
               <div className="flex items-center justify-between mb-4 min-h-[44px]">
                 <div>
                   <div className="text-xs font-bold text-[var(--text-muted)]">Lap —</div>
-                  <div className="text-4xl font-black tabular-nums text-[var(--text-muted)]">P—</div>
+                  <div className="ty-display text-4xl font-black tabular-nums text-[var(--text-muted)]">P—</div>
                 </div>
                 <div className="min-h-[32px]" />
               </div>
               <div className="space-y-3">
                 <div>
                   <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Current</div>
-                  <div className="text-3xl font-black tabular-nums text-[var(--text-muted)]">--:--.---</div>
+                  <div className="ty-display text-3xl font-black tabular-nums text-[var(--text-muted)]">--:--.---</div>
                 </div>
                 <div>
                   <div className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider">Last lap</div>
