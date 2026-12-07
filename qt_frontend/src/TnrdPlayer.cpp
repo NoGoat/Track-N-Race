@@ -719,6 +719,28 @@ void TnrdPlayer::seek(float pct) {
     }, true);
 }
 
+void TnrdPlayer::setMergedTimeline(std::optional<tnrp::MergedLapTimelineRow> timeline) {
+    if (!timeline) mergedTime_.reset();
+    if (auto* engine = engine_.load(std::memory_order_acquire))
+        engine->playerSetMergedTimeline(std::move(timeline));
+}
+
+void TnrdPlayer::seekMerged(double mergedTime) {
+    tnrp::Engine* engine = engine_.load(std::memory_order_acquire);
+    if (!engine || !loaded_ || !std::isfinite(mergedTime)) return;
+    const uint64_t requestId = latestSeekRequest_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    engine->playerRequestSeek(requestId);
+    emit seekStarted(requestId);
+    emit seeked();
+    const uint32_t mask = historyMask_;
+    const float window = historyWindowSeconds_ < 0.0f ? 0.0f : historyWindowSeconds_;
+    const bool allHistory = historyWindowSeconds_ < 0.0f;
+    post(WorkKind::Seek, [this, mergedTime, requestId, mask, window, allHistory] {
+        if (auto* current = engine_.load(std::memory_order_acquire))
+            current->playerSeek(0.0f, allHistory, requestId, mask, window, mergedTime);
+    }, true);
+}
+
 void TnrdPlayer::seekToTime(float absoluteTime) {
     const float duration = std::max(0.0f, totalTime_ - startTime_);
     seek(duration > 0.0f ? (absoluteTime - startTime_) / duration : 0.0f);
@@ -877,6 +899,7 @@ bool TnrdPlayer::handleControlRow(const QByteArray& json) {
         currentTime_ = row.start_time + row.current_time;
         speed_ = row.speed;
         playing_ = row.playing;
+        mergedTime_ = row.merged_time;
         emit stateChanged(playing_, row.current_time, row.total_time, speed_);
         return true;
     }
@@ -891,6 +914,7 @@ bool TnrdPlayer::handleControlRow(const QByteArray& json) {
         loading_ = false;
         playing_ = false;
         startTime_ = totalTime_ = currentTime_ = 0.0f;
+        mergedTime_.reset();
         lapRanges_.clear();
         emit closed();
         return true;

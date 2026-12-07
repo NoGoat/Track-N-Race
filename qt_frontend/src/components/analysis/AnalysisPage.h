@@ -16,7 +16,6 @@
 class AnalysisBrakingZones;
 class AnalysisDeltaReadout;
 class AnalysisDockRail;
-class AnalysisFileReader;
 class AnalysisLapSlot;
 class AnalysisMapView;
 class AnalysisMetricPicker;
@@ -27,6 +26,7 @@ class AnalysisToolStrip;
 class AnalysisWorkspace;
 class UnderlineTabBar;
 class AnalyzeChart;
+class SecondaryFile;
 class SessionModel;
 class QAction;
 class QActionGroup;
@@ -78,6 +78,9 @@ protected:
 public:
 
     void setPrimaryRecording(int trackId, const QString& trackName);
+    // The app-wide second recording (opened from the tool bar). Its drivers
+    // join the driver lists while it is open.
+    void setSecondaryFile(SecondaryFile* file);
     void setPrimaryCatalog(const tnrp::PlaybackLapBlocksRow& catalog);
     void installPrimaryLap(uint64_t generation, int driverIndex, int lapNum,
                            uint32_t rowTypeMask,
@@ -172,12 +175,6 @@ private:
     AnalysisDockRail* rightRail_ = nullptr;
     AnalysisBrakingZones* zones_ = nullptr;
     QScrollArea* lapScroll_ = nullptr;
-    QWidget* recordingGroup_ = nullptr;
-    QLineEdit* secondaryField_ = nullptr;
-    QAction* openSecondary_ = nullptr;
-    QAction* removeSecondary_ = nullptr;
-    QFrame* messageBar_ = nullptr;
-    QLabel* messageText_ = nullptr;
     UnderlineTabBar* modeTabs_ = nullptr;   // Follow Playback | Fixed Laps
     QVector<QWidget*> slotPages_;   // Follow Playback, Fixed Laps
     AnalysisLapSlot* currentSlot_ = nullptr;
@@ -208,8 +205,7 @@ private:
     // ── State ──
     std::unique_ptr<AnalysisRecording> primary_;
     std::unique_ptr<AnalysisRecording> secondary_;
-    AnalysisFileReader* secondaryReader_ = nullptr;
-    bool secondaryLoading_ = false;
+    SecondaryFile* secondaryFile_ = nullptr;
     bool playback_ = false;
     float currentTime_ = 0;
     int primaryTrackId_ = -1;
@@ -249,7 +245,6 @@ private:
     QWidget* buildGraphPane();
     QWidget* buildMapPane();
     void buildDocks();
-    QWidget* buildRecordingGroup();
     QWidget* buildModeTabs();
     QWidget* buildLapGroup();
     QWidget* buildMetricGroup();
@@ -266,7 +261,6 @@ private:
     void refreshDriverChoices();
     void refreshLapChoices();
     void refreshFollowedSlot();
-    void refreshSecondaryRow();
     void refreshMetricActions();
     void showSlotPage(int index);
     void fitLapPanel();
@@ -291,15 +285,13 @@ private:
 
     void setPrimaryColor(const QColor& color);
     void setComparisonColor(const QColor& color);
-    void showMessage(const QString& text);
     // `part`: {} for the series colour, the delegate's negative part, or a corner key.
     void chooseSeriesColor(int row, const QString& part);
     int currentSeriesRow() const;
     void showControlsHelp();
 
-    void loadSecondaryFile();
-    void onSecondaryCatalog(const std::shared_ptr<AnalysisFileCatalog>& catalog);
-    void clearSecondaryFile(bool clearMessage);
+    void installSecondary(const std::shared_ptr<const AnalysisFileCatalog>& catalog);
+    void clearSecondary();
     void resetSecondarySelections();
     void installLap(AnalysisRecording& recording, int driverIndex, int lapNum,
                     uint32_t rowTypeMask, const std::shared_ptr<PlaybackHistoryBatch>& batch);

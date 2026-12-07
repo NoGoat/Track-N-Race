@@ -2,6 +2,7 @@
 #include "../CompactSettings.h"
 #include "../Labels.h"
 #include "../TelemetryChart.h"
+#include "SplitChartHost.h"
 #include "../SessionModel.h"
 #include "../ChartCoordinates.h"
 #include "CardColors.h"
@@ -71,7 +72,7 @@ void clearLayout(QLayout* lay) {
 // (right) — trading vertical space for a shorter row.
 QFrame* makeStatCard(const QString& label, const QString& unit, QLabel*& valueOut,
                      tnr::DensityMode density, QLabel** subOut = nullptr, QLabel** titleOut = nullptr,
-                     QLabel** unitOut = nullptr) {
+                     QLabel** unitOut = nullptr, QLabel** secondaryOut = nullptr) {
     const bool compact = density == tnr::DensityMode::Compact;
     const bool spacious = density == tnr::DensityMode::Spacious;
     QFrame* card = new QFrame;
@@ -105,6 +106,15 @@ QFrame* makeStatCard(const QString& label, const QString& unit, QLabel*& valueOu
         *subOut = sub;
     }
 
+    // Second file (Cards 1): file B's value a size smaller under file A's.
+    QLabel* secondary = nullptr;
+    if (secondaryOut) {
+        secondary = new QLabel(QStringLiteral("-"));
+        QFont bf; bf.setPointSize(compact ? 8 : spacious ? 13 : 9); bf.setBold(true);
+        secondary->setFont(bf);
+        *secondaryOut = secondary;
+    }
+
     if (compact) {
         // One line. Three-value cards (those carrying extra info) read
         // label · value+unit (centred) · info (right); two-value cards drop the
@@ -114,8 +124,23 @@ QFrame* makeStatCard(const QString& label, const QString& unit, QLabel*& valueOu
         cl->setSpacing(4);
         cl->addWidget(lbl);
         cl->addStretch();
-        cl->addWidget(valueOut);
-        if (ulbl) cl->addWidget(ulbl);
+        if (secondary) {
+            // Still one card line, with file B's value stacked under file A's.
+            QVBoxLayout* stack = new QVBoxLayout;
+            stack->setContentsMargins(0, 0, 0, 0);
+            stack->setSpacing(0);
+            QHBoxLayout* valueRow = new QHBoxLayout;
+            valueRow->setContentsMargins(0, 0, 0, 0);
+            valueRow->setSpacing(4);
+            valueRow->addWidget(valueOut);
+            if (ulbl) valueRow->addWidget(ulbl);
+            stack->addLayout(valueRow);
+            stack->addWidget(secondary, 0, Qt::AlignRight);
+            cl->addLayout(stack);
+        } else {
+            cl->addWidget(valueOut);
+            if (ulbl) cl->addWidget(ulbl);
+        }
         if (sub) {
             cl->addStretch();
             cl->addWidget(sub);
@@ -148,13 +173,14 @@ QFrame* makeStatCard(const QString& label, const QString& unit, QLabel*& valueOu
 
     cv->addWidget(hdrRow);
     cv->addWidget(valRow);
+    if (secondary) cv->addWidget(secondary);
     return card;
 }
 
 // Damage card: label, value + "%" unit and — in Spacious — Electron's
 // Clean / Minor / Critical status line.
 QFrame* makeDmgCard(const QString& label, QLabel*& valueOut, QLabel*& unitOut,
-                    QLabel*& statusOut, tnr::DensityMode density) {
+                    QLabel*& statusOut, tnr::DensityMode density, QLabel** secondaryOut = nullptr) {
     const bool compact = density == tnr::DensityMode::Compact;
     const bool spacious = density == tnr::DensityMode::Spacious;
     QFrame* card = new QFrame;
@@ -184,8 +210,25 @@ QFrame* makeDmgCard(const QString& label, QLabel*& valueOut, QLabel*& unitOut,
         cl->setSpacing(2);
         cl->addWidget(lbl);
         cl->addStretch();
-        cl->addWidget(valueOut);
-        cl->addWidget(unitOut, 0, Qt::AlignBottom);
+        QHBoxLayout* valueRow = new QHBoxLayout;
+        valueRow->setContentsMargins(0, 0, 0, 0);
+        valueRow->setSpacing(2);
+        valueRow->addWidget(valueOut);
+        valueRow->addWidget(unitOut, 0, Qt::AlignBottom);
+        if (secondaryOut) {
+            // File B's value stacked under file A's.
+            *secondaryOut = new QLabel(QStringLiteral("—"));
+            QFont bf; bf.setPointSize(7); bf.setBold(true);
+            (*secondaryOut)->setFont(bf);
+            QVBoxLayout* stack = new QVBoxLayout;
+            stack->setContentsMargins(0, 0, 0, 0);
+            stack->setSpacing(0);
+            stack->addLayout(valueRow);
+            stack->addWidget(*secondaryOut, 0, Qt::AlignRight);
+            cl->addLayout(stack);
+        } else {
+            cl->addLayout(valueRow);
+        }
         return card;
     }
 
@@ -201,6 +244,13 @@ QFrame* makeDmgCard(const QString& label, QLabel*& valueOut, QLabel*& unitOut,
     valueRow->addWidget(unitOut, 0, Qt::AlignBottom);
     valueRow->addStretch();
     cv->addLayout(valueRow);
+    // Second file (Cards 1): file B's value a size smaller under file A's.
+    if (secondaryOut) {
+        *secondaryOut = new QLabel(QStringLiteral("—"));
+        QFont bf; bf.setPointSize(spacious ? 11 : 8); bf.setBold(true);
+        (*secondaryOut)->setFont(bf);
+        cv->addWidget(*secondaryOut);
+    }
     if (spacious) {
         statusOut = new QLabel("—");
         QFont sf; sf.setPointSize(8);
@@ -374,7 +424,8 @@ OverviewPage::OverviewPage(SessionModel* model, QWidget* parent)
     chartWrapLay->addWidget(chart_,          0, 0);
     chartWrapLay->addWidget(telemetryTable_, 0, 0);
     telemetryTable_->hide();   // chart shown by default; setTelemetryTable swaps them
-    vbox->addWidget(chartWrap, 1);
+    chartHost_ = new SplitChartHost(chartWrap);
+    vbox->addWidget(chartHost_, 1);
 
     // Keep the telemetry table live while it's the visible page.
     connect(model, &SessionModel::telemetryAppended, this, [this] {
@@ -425,8 +476,10 @@ OverviewPage::OverviewPage(SessionModel* model, QWidget* parent)
     tyreCharts_->setFixedHeight(200);
     tyreCharts_->setModel(model);
     tyreCharts_->setTyreLifeMode(tyreGraphLifeMode());
-    tyreCharts_->setVisible(false);
-    tyreLay->addWidget(tyreCharts_);
+    tyreChartHost_ = new SplitChartHost(tyreCharts_);
+    tyreChartHost_->setFixedHeight(200);
+    tyreChartHost_->setVisible(false);
+    tyreLay->addWidget(tyreChartHost_);
 
     sep2_ = tnrui::hline();
     tyreLay->addWidget(sep2_);
@@ -501,8 +554,11 @@ void OverviewPage::buildStatCards() {
     for (const CardDef& d : defs) {
         const QString key = OverviewLayout::statCardKey(d.idx);
         QLabel* val = nullptr; QLabel* sub = nullptr; QLabel* title = nullptr; QLabel* unit = nullptr;
+        QLabel* valB = nullptr;
         QFrame* frame = makeStatCard(tnr::L("ui.overview." + key), d.unit,
-                                     val, statsDensity_, d.sub ? &sub : nullptr, &title, &unit);
+                                     val, statsDensity_, d.sub ? &sub : nullptr, &title, &unit,
+                                     secondaryCards_ ? &valB : nullptr);
+        if (valB) cardValueB_[key] = valB;
         statCardFrame_[d.idx] = frame;
         cardValue_[key] = val;
         cardTitle_[key] = title;
@@ -530,12 +586,12 @@ void OverviewPage::buildDamageCards() {
     for (int i = 0; i < OverviewLayout::DmgCardCount; ++i) {
         delete dmgCardFrame_[i];
         dmgCardFrame_[i] = nullptr;
-        dmgValue_[i] = dmgUnit_[i] = dmgStatus_[i] = nullptr;
+        dmgValue_[i] = dmgUnit_[i] = dmgStatus_[i] = dmgValueB_[i] = nullptr;
     }
 
     const bool compact = damageDensity_ == tnr::DensityMode::Compact;
     const bool spacious = damageDensity_ == tnr::DensityMode::Spacious;
-    const int rowH = compact ? 26 : spacious ? 96 : 60;
+    const int rowH = (compact ? 26 : spacious ? 96 : 60) + (secondaryCards_ ? 16 : 0);
     dmgRowA_->setFixedHeight(rowH);
     dmgRowB_->setFixedHeight(rowH);
 
@@ -547,7 +603,8 @@ void OverviewPage::buildDamageCards() {
 
     for (int i = 0; i < OverviewLayout::DmgCardCount; ++i) {
         QFrame* card = makeDmgCard(OverviewLayout::dmgCardLabel(i), dmgValue_[i], dmgUnit_[i],
-                                   dmgStatus_[i], damageDensity_);
+                                   dmgStatus_[i], damageDensity_,
+                                   secondaryCards_ ? &dmgValueB_[i] : nullptr);
         card->setParent(dmgFrame_);   // parked until layoutDamageCards places it
         card->hide();
         dmgCardFrame_[i] = card;
@@ -663,6 +720,17 @@ void OverviewPage::onDamage(const DamageRow& row) {
     damageDirty_ = true;
 }
 
+// One damage card's value from a damage row (card index: OverviewLayout's order).
+static int damageValue(const DamageRow& row, int card) {
+    const int raw[OverviewLayout::DmgCardCount] = {
+        row.tyre_dmg_fl, row.tyre_dmg_fr, row.tyre_dmg_rl, row.tyre_dmg_rr,
+        row.brake_dmg_fl, row.brake_dmg_fr, row.brake_dmg_rl, row.brake_dmg_rr,
+        row.wing_fl, row.wing_fr, row.wing_rear, row.floor_damage,
+        row.sidepod_damage, row.diffuser_damage, row.gearbox_damage, row.engine_damage,
+    };
+    return qMax(0, raw[card]);
+}
+
 void OverviewPage::refreshDamage() {
     // Electron reads a missing damage value as 0 once connected, and shows "—"
     // (no unit) until the first telemetry row.
@@ -689,6 +757,14 @@ void OverviewPage::refreshDamage() {
             if (l->styleSheet() != style) l->setStyleSheet(style);
         }
         if (QLabel* u = dmgUnit_[i]) u->setVisible(connected);
+        if (QLabel* b = dmgValueB_[i]) {
+            const bool haveB = haveTelemetryB_ && lastDamageB_;
+            const int vb = haveB ? damageValue(*lastDamageB_, i) : 0;
+            const QString textB = haveB ? QStringLiteral("%1%").arg(vb) : QStringLiteral("—");
+            const QString styleB = haveB ? QString("color: %1;").arg(vb > 0 ? QStringLiteral("#C4162A") : green) : QString();
+            if (b->text() != textB) b->setText(textB);
+            if (b->styleSheet() != styleB) b->setStyleSheet(styleB);
+        }
         if (QLabel* st = dmgStatus_[i]) {
             const QString status = !connected ? QStringLiteral("—")
                 : v == 0 ? QStringLiteral("Clean") : v > 20 ? QStringLiteral("Critical")
@@ -745,7 +821,14 @@ void OverviewPage::refreshTitles() {
 // data cache via the per-key resolvers. Colours come from the shared library spec
 // (tnr::cardColor), so thresholds match the Electron app exactly.
 void OverviewPage::refreshCards() {
-    const OvCache& c = cache_;
+    refreshCardSet(cache_, haveTelemetry_, false);
+    if (secondaryCards_) refreshCardSet(cacheB_, haveTelemetryB_, true);
+}
+
+// One file's card values: file A's into the cards, file B's into the small
+// line under each (value, unit and sub-info on one line).
+void OverviewPage::refreshCardSet(const OvCache& c, bool haveTelemetry, bool secondary) {
+    QHash<QString, QPair<QString, QColor>> lines;   // file B: each card's line
     static const char* FUEL_MIX[] = { "Lean", "Std", "Rich", "Max" };
     static const QString kMissing = QStringLiteral("-");   // Electron's MISSING placeholder
     const auto haveInt = [](int value) { return value != OvCache::missingInt; };
@@ -753,8 +836,13 @@ void OverviewPage::refreshCards() {
     const bool compact = statsDensity_ == tnr::DensityMode::Compact;
 
     // A missing value reads "-" with no unit and the default colour.
-    auto setCard = [this](const QString& key, const QString& value, const QColor& color) {
+    auto setCard = [&](const QString& key, const QString& value, const QColor& color) {
         const bool have = value != kMissing;
+        if (secondary) {
+            const QLabel* unit = cardUnit_.value(key);
+            lines[key] = { have && unit ? value + unit->text() : value, have ? color : QColor() };
+            return;
+        }
         if (QLabel* l = cardValue_.value(key)) {
             const QString style = tnr::cardColorStyle(have ? color : QColor());
             if (l->text() != value) l->setText(value);
@@ -762,7 +850,12 @@ void OverviewPage::refreshCards() {
         }
         if (QLabel* u = cardUnit_.value(key)) u->setVisible(have);
     };
-    auto setSub = [this](const QString& key, const QString& sub, const QColor& subColor = QColor()) {
+    auto setSub = [&](const QString& key, const QString& sub, const QColor& subColor = QColor()) {
+        Q_UNUSED(subColor);
+        if (secondary) {
+            if (!sub.isEmpty() && lines.contains(key)) lines[key].first += QStringLiteral("  ") + sub;
+            return;
+        }
         if (QLabel* l = cardSub_.value(key)) {
             const QString style = subColor.isValid()
                 ? QString("color: %1;").arg(subColor.name()) : QString();
@@ -771,8 +864,22 @@ void OverviewPage::refreshCards() {
         }
     };
 
+    // File B's lines, set once every card's value and sub-info are known.
+    struct ApplyLines {
+        OverviewPage* page; bool on; QHash<QString, QPair<QString, QColor>>& lines;
+        ~ApplyLines() {
+            if (!on) return;
+            for (auto it = page->cardValueB_.cbegin(); it != page->cardValueB_.cend(); ++it) {
+                const auto line = lines.value(it.key(), { QStringLiteral("-"), QColor() });
+                if (it.value()->text() != line.first) it.value()->setText(line.first);
+                const QString style = tnr::cardColorStyle(line.second);
+                if (it.value()->styleSheet() != style) it.value()->setStyleSheet(style);
+            }
+        }
+    } applyLines{ this, secondary, lines };
+
     // Until the first telemetry row every card is blank, as Electron.
-    if (!haveTelemetry_) {
+    if (!haveTelemetry) {
         for (auto it = cardValue_.cbegin(); it != cardValue_.cend(); ++it) {
             setCard(it.key(), kMissing, QColor());
             setSub(it.key(), QString());
@@ -874,7 +981,9 @@ void OverviewPage::setCurrentTime(float t) {
 void OverviewPage::setWindowSeconds(float secs) {
     windowS_ = secs;
     if (chart_) chart_->setWindowSeconds(secs);
+    if (chartB_) chartB_->setWindowSeconds(secs);
     if (tyreCharts_) tyreCharts_->setWindowSeconds(secs);
+    if (tyreChartsB_) tyreChartsB_->setWindowSeconds(secs);
     if (tyreCards_) tyreCards_->setWindowSeconds(secs);
     if (telemetryTableMode_) refreshTelemetryTable();
 }
@@ -1027,6 +1136,7 @@ void OverviewPage::applyLayout(const OverviewLayout& L)
     }
     for (int i = 0; i < OverviewLayout::TyreChartCount; ++i) {
         if (tyreCharts_) tyreCharts_->setChartSectionVisible(i, L.tyreChartVisible[i]);
+        if (tyreChartsB_) tyreChartsB_->setChartSectionVisible(i, L.tyreChartVisible[i]);
         anyChart = anyChart || L.tyreChartVisible[i];
     }
     const bool showCards  = L.tyreView == OverviewLayout::TyreCards;
@@ -1034,7 +1144,7 @@ void OverviewPage::applyLayout(const OverviewLayout& L)
     const bool showTyre   = showCards ? anyCard : anyChart;
     if (tyreSep_)    tyreSep_->setVisible(showTyre);
     if (tyreCards_)  tyreCards_->setVisible(showTyre && showCards);
-    if (tyreCharts_) tyreCharts_->setVisible(showTyre && showCharts);
+    if (tyreChartHost_) tyreChartHost_->setVisible(showTyre && showCharts);
 }
 
 void OverviewPage::applyAndSaveLayout(const OverviewLayout& L)
@@ -1056,4 +1166,91 @@ void OverviewPage::setTyreView(OverviewLayout::TyreView v) {
 void OverviewPage::setTyreGraphLifeMode(bool life) {
     settings_.setValue("ui/tyreWearMode", life ? "life" : "wear");
     if (tyreCharts_) tyreCharts_->setTyreLifeMode(life);
+    if (tyreChartsB_) tyreChartsB_->setTyreLifeMode(life);
+}
+
+void OverviewPage::setSecondaryModel(SessionModel* model) {
+    if (!model) {
+        chartB_ = nullptr;
+        tyreChartsB_ = nullptr;
+        chartHost_->setSecondary(nullptr);
+        tyreChartHost_->setSecondary(nullptr);
+        return;
+    }
+    if (chartB_) return;
+    chartB_ = new TelemetryChart;
+    chartB_->setModel(model);
+    chartB_->setPlaybackMode(true);
+    chartB_->setWindowSeconds(windowS_);
+    chartHost_->setSecondary(chartB_);
+    tyreChartsB_ = new TyreChartsWidget;
+    tyreChartsB_->setModel(model);
+    tyreChartsB_->setTyreLifeMode(tyreGraphLifeMode());
+    tyreChartsB_->setPlaybackMode(true);
+    tyreChartsB_->setWindowSeconds(windowS_);
+    tyreChartHost_->setSecondary(tyreChartsB_);
+    applyLayout(loadLayout());
+}
+
+void OverviewPage::setSecondaryTime(float t) {
+    if (chartB_) chartB_->setCurrentTime(t);
+    if (tyreChartsB_) tyreChartsB_->setCurrentTime(t);
+}
+
+// ── Second file: card values ──────────────────────────────────────────────
+
+void OverviewPage::setSecondaryCardsShown(bool on) {
+    if (secondaryCards_ == on) return;
+    secondaryCards_ = on;
+    cacheB_ = OvCache{};
+    lastDamageB_.reset();
+    haveTelemetryB_ = false;
+    cardValueB_.clear();
+    if (tyreCards_) {
+        tyreCards_->setSecondaryShown(on);
+        tyreCards_->setFixedHeight(tyreCardsHeight(tyresLevel_) + (on && tyresLevel_ == 0 ? 36 : 0));
+    }
+    buildStatCards();
+    buildDamageCards();
+    applyLayout(loadLayout());
+    cardsDirty_ = damageDirty_ = true;
+    flushPending();
+}
+
+void OverviewPage::setSecondaryRows(const TelemetryRow* telemetry, const StatusRow* status,
+                                    const LapRow* lap, const DamageRow* damage) {
+    if (!secondaryCards_) return;
+    if (telemetry) {
+        cacheB_.speed = (float)telemetry->speed_kph;
+        cacheB_.rpm = telemetry->rpm;
+        cacheB_.gear = telemetry->gear;
+        cacheB_.throttle = telemetry->throttle;
+        cacheB_.brake = telemetry->brake;
+        cacheB_.drs = telemetry->drs;
+        cacheB_.slm = telemetry->slm;
+        cacheB_.engineTemp = telemetry->engine_temp;
+        haveTelemetryB_ = true;
+    }
+    if (status) {
+        cacheB_.ersPct = (float)status->ers_pct;
+        cacheB_.ersMode = status->ers_mode;
+        cacheB_.fuelKg = (float)status->fuel_kg;
+        cacheB_.fuelLaps = (float)status->fuel_laps;
+        cacheB_.tyreCompound = status->tyre_compound;
+        cacheB_.tyreAgeLaps = status->tyre_age_laps;
+        cacheB_.fuelMix = status->fuel_mix;
+        cacheB_.visualCompound = status->visual_compound;
+    }
+    if (lap) {
+        cacheB_.pos = lap->position;
+        cacheB_.lapNum = lap->lap_num;
+    }
+    if (tyreCards_ && (telemetry || damage)) tyreCards_->updateSecondary(telemetry, damage);
+    if (damage) {
+        lastDamageB_ = *damage;
+        cacheB_.drsFault = damage->drs_fault;
+        cacheB_.ersFault = damage->ers_fault;
+    }
+    cardsDirty_ = damageDirty_ = true;
+    flushPending();
 }

@@ -1,4 +1,5 @@
 #include "DamagePage.h"
+#include "SplitChartHost.h"
 #include "CardColors.h"
 #include "PageUiHelpers.h"
 #include "SummaryCard.h"
@@ -328,7 +329,8 @@ DamagePage::DamagePage(QWidget* parent) : QWidget(parent) {
     column->addWidget(statusDivider_);
 
     diagram_ = new CarDamageDiagram;
-    column->addWidget(diagram_, 1);
+    diagramHost_ = new SplitChartHost(diagram_);
+    column->addWidget(diagramHost_, 1);
     diagramSpacer_ = new QWidget;
     diagramSpacer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     column->addWidget(diagramSpacer_, 1);
@@ -442,7 +444,7 @@ void DamagePage::applyLayout(const DamageLayout& layout) {
     const bool anyStatus = applyRow(statusCards_, statusSeps_, layout.statusCards, DamageLayout::StatusCount);
     statusBar_->setVisible(anyStatus);
     statusDivider_->setVisible(anyStatus);
-    diagram_->setVisible(layout.showDiagram);
+    diagramHost_->setVisible(layout.showDiagram);
     diagramSpacer_->setVisible(!layout.showDiagram);
     const bool anyWear = applyRow(wearCards_, wearSeps_, layout.wearTiles, DamageLayout::WearCount);
     wearBar_->setVisible(anyWear);
@@ -464,6 +466,7 @@ void DamagePage::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
         if (diagram_) diagram_->themeChanged();
+        if (diagramB_) diagramB_->themeChanged();
         refresh();   // severity colours have light-theme variants
     }
 }
@@ -524,4 +527,20 @@ void DamagePage::refresh() {
     }
 
     if (diagram_) diagram_->setDamage(damage_);
+}
+
+void DamagePage::setSecondaryShown(bool on) {
+    if (on == (diagramB_ != nullptr)) return;
+    if (on) {
+        diagramB_ = new CarDamageDiagram;
+        diagramHost_->setSecondary(diagramB_);
+    } else {
+        diagramB_ = nullptr;
+        diagramHost_->setSecondary(nullptr);
+    }
+}
+
+void DamagePage::updateSecondary(const DamageRow* damage) {
+    if (!diagramB_) return;
+    diagramB_->setDamage(damage ? std::optional<DamageRow>(*damage) : std::nullopt);
 }

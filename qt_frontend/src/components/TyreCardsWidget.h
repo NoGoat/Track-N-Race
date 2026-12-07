@@ -25,6 +25,10 @@ public:
 
     // nullptr = the row hasn't been seen yet; that section keeps its placeholder.
     void update(const TelemetryRow* telemetry, const DamageRow* damage);
+    // Second file (Cards 1): in the card layouts each value gains file B's a
+    // size smaller under it, coloured by B's own temperatures.
+    void setSecondaryShown(bool on);
+    void updateSecondary(const TelemetryRow* telemetry, const DamageRow* damage);
     void setCornerVisible(int i, bool on);
 
     // Per-corner Card|Table view (Tyres page, vertical orientation, Full level only).
@@ -91,6 +95,11 @@ private:
     QLabel*       brakeTemp_[4]   = {};
     QLabel*       wearLabel_[4]   = {};
     QProgressBar* wear_[4]        = {};
+    bool          secondary_      = false;
+    QLabel*       surfaceTempB_[4] = {};
+    QLabel*       innerTempB_[4]   = {};
+    QLabel*       brakeTempB_[4]   = {};
+    QLabel*       wearLabelB_[4]   = {};
 
     // Per-corner Table view state (vertical/Tyres page, Full level). cornerStack_
     // swaps the card body for cornerTable_. All null on the Overview strip and at

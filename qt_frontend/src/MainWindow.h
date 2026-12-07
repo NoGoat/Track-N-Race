@@ -41,6 +41,11 @@ class EngineSink;
 namespace tnrp { class Engine; }
 class ToastHost;
 class SeekLoadingOverlay;
+class SecondaryFile;
+class SecondaryPlayback;
+class RecordingDropOverlay;
+class QMenu;
+class QMimeData;
 class QTimer;
 class QLabel;
 class QProgressBar;
@@ -267,6 +272,22 @@ private:
     // playback state via its setters.
     OverviewPage*   overviewPage_ = nullptr;
     AnalysisPage*   analyzePage_  = nullptr;
+    // The second recording every page compares against (file B), and the
+    // Open / Compare targets shown while a recording is dragged over the window.
+    SecondaryFile*  secondaryFile_ = nullptr;
+    // File B playing beside A on the lap-synced timeline (its rows and model).
+    SecondaryPlayback* secondaryPlayback_ = nullptr;
+    // Trends with two files: file B's page beside file A's.
+    TrendsPage* trendsPageB_ = nullptr;
+    class SplitChartHost* trendsHost_ = nullptr;
+    void applyMergedTimeline();
+    RecordingDropOverlay* dropOverlay_ = nullptr;
+    QString pendingSecondaryPath_;   // Swap A and B: opened as B once the new A is in
+    void fillFileMenu(QMenu* menu);
+    void compareWithRecording();
+    void swapFiles();
+    void refreshFileButton();
+    static QString droppedRecording(const QMimeData* mime);
     SessionModel*   model_        = nullptr;
 
     // ── Standings page ────────────────────────────────────────────
@@ -470,6 +491,11 @@ private:
     bool eventFilter(QObject* obj, QEvent* e) override;
     // Window-state tracking (maximize/un-maximize geometry correction).
     void changeEvent(QEvent* e) override;
+    // A recording dragged onto the window: Open (file A) or Compare (file B).
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
 
     // ── Builders ──────────────────────────────────────────────────
     QWidget* buildStrategyPage();

@@ -34,6 +34,10 @@ public:
     // Combined G/ride=0/1, lateral/longitudinal/front/rear=2..5.
     void setGraphSectionTable(int section, bool table);
 
+    // Second file (Charts 1): file B's charts beside file A's; null removes them.
+    void setSecondaryModel(SessionModel* model);
+    void setSecondaryTime(float t);
+
 signals:
     void layoutChanged();
 
@@ -42,6 +46,10 @@ private:
     void applyLayout(const MiscLayout& layout);
 
     MiscChartsWidget* charts_ = nullptr;   // G-force / ride-height, one plot
+    MiscChartsWidget* chartsB_ = nullptr;  // file B's copy, while a second file is open
+    class SplitChartHost* chartHost_ = nullptr;
+    float windowSeconds_ = 30.0f;
+    template <typename F> void eachChart(F f) { if (charts_) f(charts_); if (chartsB_) f(chartsB_); }
 
     QSettings settings_{ "TrackNRace", "NativeRecorder" };
 };

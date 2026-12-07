@@ -28,6 +28,9 @@ public:
     // Latest damage row (nullptr = none yet). Missing V6 fields carry
     // kPlaybackMissingInt and show as unavailable, never as 0.
     void update(const DamageRow* damage);
+    // Second file (Damage 9): file B's car beside file A's, at B's newest damage.
+    void setSecondaryShown(bool on);
+    void updateSecondary(const DamageRow* damage);
     // Re-resolve the format-dependent wing-fault title (DRS / Rear Wing).
     void refreshTitles();
 
@@ -54,6 +57,8 @@ private:
     QFrame* statusSeps_[DamageLayout::StatusCount] = {};   // separator before each card
 
     CarDamageDiagram* diagram_ = nullptr;
+    CarDamageDiagram* diagramB_ = nullptr;   // file B's, while a second file is open
+    class SplitChartHost* diagramHost_ = nullptr;
     QWidget* diagramSpacer_ = nullptr;   // keeps the wear row at the bottom while the diagram is hidden
 
     QWidget* wearBar_ = nullptr;

@@ -28,6 +28,7 @@
 #include "components/MiscPage.h"
 #include "components/StrategyPage.h"
 #include "components/TrendsPage.h"
+#include "components/SplitChartHost.h"
 #include "components/DamagePage.h"
 #include "components/SettingsDialog.h"
 #include "components/FirstTimeSetup.h"
@@ -42,9 +43,14 @@
 #include "PresentationScheduler.h"
 #include "TrackMapService.h"
 #include "UpdateChecker.h"
+#include "SecondaryFile.h"
+#include "SecondaryPlayback.h"
+#include "components/RecordingDropOverlay.h"
+#include "components/CardColors.h"
 #include "Diagnostics.h"
 #include "IdleMemory.h"
 #include <tnrp/Capabilities.h>
+#include <tnrp/RecordingNames.h>
 
 #include <QApplication>
 #include <QClipboard>
@@ -67,6 +73,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QTimer>
+#include <QtMath>
 #include <QMetaType>
 #include <QVariant>
 #include <QResizeEvent>
@@ -85,6 +92,11 @@
 #include <QHostInfo>
 #include <QRegularExpression>
 #include <QShortcut>
+#include <QDragEnterEvent>
+#include <QMenu>
+#include <QMimeData>
+#include <QPainter>
+#include <QUrl>
 #include <QKeySequence>
 
 #include <algorithm>
@@ -390,6 +402,13 @@ MainWindow::MainWindow(QWidget* parent)
     // A row click changed the selection; re-feed the cached rows immediately
     // (same synchronous rebuild as the old in-page click handler).
     connect(standingsPage_, &StandingsPage::refreshRequested, this, [this] {
+        if (standingsPage_->shownFile() == 1 && secondaryPlayback_ && secondaryPlayback_->isOpen()) {
+            // File B's tower: its selected car's private status streams instead.
+            secondaryPlayback_->stream()->setFocusDriver(standingsPage_->selectedCarIdx());
+            dirtyTiming_ = dirtyRacePanel_ = true;
+            scheduleUiRefresh();
+            return;
+        }
         // V6 playback reads private status (ERS, fuel, DRS, brake bias) only
         // for the selected car; the rest of the grid streams timing and tyres.
         if (inPlayback_ && playback_) playback_->setFocusDriver(standingsPage_->selectedCarIdx());
@@ -399,6 +418,10 @@ MainWindow::MainWindow(QWidget* parent)
                                         optPtr(lastPlayerLapData), optPtr(lastPlayerStatusData),
                                         optPtr(lastAllStatusData), playerStatusDrsAvailable_,
                                         &allStatusDrsAvailable_);
+    });
+    connect(standingsPage_, &StandingsPage::shownFileChanged, this, [this] {
+        dirtyTiming_ = dirtyRacePanel_ = true;
+        scheduleUiRefresh();
     });
     connect(standingsPage_, &StandingsPage::driverLapsRequested, this, [this](int carIdx) {
         QString name = QStringLiteral("Car %1").arg(carIdx + 1);
@@ -426,7 +449,8 @@ MainWindow::MainWindow(QWidget* parent)
         if (currentPage_ == Tyres) schedulePlaybackDataRequirements();
     });
     stack->addWidget(buildStrategyPage());  // Strategy
-    stack->addWidget(trendsPage_ = new TrendsPage(model_));   // Trends
+    trendsPage_ = new TrendsPage(model_);
+    stack->addWidget(trendsHost_ = new SplitChartHost(trendsPage_));   // Trends
     stack->addWidget(damagePage_ = new DamagePage);   // Damage
     stack->addWidget(inputPage_ = new InputPage(model_));   // Input
     connect(inputPage_, &InputPage::layoutChanged,
@@ -463,6 +487,58 @@ MainWindow::MainWindow(QWidget* parent)
         });
     connect(playback_, &PlaybackController::analysisLapDataReady,
             analyzePage_, &AnalysisPage::installPrimaryLap);
+    secondaryFile_ = new SecondaryFile(this);
+    analyzePage_->setSecondaryFile(secondaryFile_);
+    secondaryPlayback_ = new SecondaryPlayback(this);
+    connect(secondaryFile_, &SecondaryFile::opened, this,
+            [this](const std::shared_ptr<const AnalysisFileCatalog>& catalog) {
+        secondaryPlayback_->open(catalog->path, catalog->laps);
+        applyMergedTimeline();
+    });
+    connect(secondaryFile_, &SecondaryFile::closed, this, [this] {
+        secondaryPlayback_->close();
+        applyMergedTimeline();
+    });
+    // File A's laps decide the timeline too (a new file A, another driver).
+    connect(playback_, &PlaybackController::lapCatalogInstalled, this, &MainWindow::applyMergedTimeline);
+    // B's chart halves follow B's playhead, and A's chart settings.
+    connect(secondaryPlayback_, &SecondaryPlayback::updated, this, [this] {
+        const float t = secondaryPlayback_->time();
+        auto ptr = [](const auto& row) { return row ? &*row : nullptr; };
+        if (overviewPage_) {
+            overviewPage_->setSecondaryTime(t);
+            overviewPage_->setSecondaryRows(ptr(secondaryPlayback_->telemetry()), ptr(secondaryPlayback_->status()),
+                                            ptr(secondaryPlayback_->lap()), ptr(secondaryPlayback_->damage()));
+        }
+        if (sessionPage_)
+            sessionPage_->updateSecondary(ptr(secondaryPlayback_->session()), ptr(secondaryPlayback_->timing()),
+                                          ptr(secondaryPlayback_->participants()), ptr(secondaryPlayback_->positions()));
+        if (damagePage_) damagePage_->updateSecondary(ptr(secondaryPlayback_->damage()));
+        if (trendsPageB_) {
+            if (const auto& timing = secondaryPlayback_->timing()) trendsPageB_->setDriver(timing->player_idx);
+            if (const auto& history = secondaryPlayback_->lapHistory()) trendsPageB_->setLapHistory(*history);
+            if (const auto& measures = secondaryPlayback_->lapMeasures()) trendsPageB_->setLapMeasures(*measures);
+            trendsPageB_->update(ptr(secondaryPlayback_->status()), ptr(secondaryPlayback_->tyreSets()),
+                                 ptr(secondaryPlayback_->lap()));
+            trendsPageB_->setCurrentTime(t);
+        }
+        if (tyresPage_) tyresPage_->updateSecondary(ptr(secondaryPlayback_->tyreSets()), ptr(secondaryPlayback_->telemetry()),
+                                                    ptr(secondaryPlayback_->damage()));
+        if (standingsPage_ && standingsPage_->shownFile() == 1) {
+            dirtyTiming_ = dirtyRacePanel_ = true;
+            scheduleUiRefresh();
+        }
+        if (inputPage_) inputPage_->setSecondaryTime(t);
+        if (powerPage_) {
+            powerPage_->setSecondaryTime(t);
+            powerPage_->updateSecondary(ptr(secondaryPlayback_->status()));
+        }
+        if (miscPage_) miscPage_->setSecondaryTime(t);
+        if (tyresPage_) tyresPage_->setSecondaryTime(t);
+    });
+    connect(model_, &SessionModel::chartConfigurationChanged, this, [this] {
+        if (playback_->mergedTimeline()) secondaryPlayback_->model()->copyChartConfiguration(*model_);
+    });
     connect(toolbar_, &AppToolbar::playbackDriverChanged, this, [this](int driverIndex) {
         if (!inPlayback_ || !playback_ ||
             playback_->tnrdVersion() != QStringLiteral("TNRD_V6") ||
@@ -495,6 +571,8 @@ MainWindow::MainWindow(QWidget* parent)
     vbox->addWidget(stack);
     // Covers the pages only, so the playback bar stays usable during a seek.
     seekOverlay_ = new SeekLoadingOverlay(stack);
+    dropOverlay_ = new RecordingDropOverlay(stack);
+    setAcceptDrops(true);
     vbox->addWidget(playback_->separator());
     vbox->addWidget(playback_->bar());
     setCentralWidget(container_);
@@ -602,6 +680,12 @@ MainWindow::MainWindow(QWidget* parent)
         rememberDialogDirectory(path);
         offerRecordingFile(path);
     });
+    connect(toolbar_, &AppToolbar::fileMenuAboutToShow, this, &MainWindow::fillFileMenu);
+    connect(secondaryFile_, &SecondaryFile::stateChanged, this, &MainWindow::refreshFileButton);
+    connect(new QShortcut(QKeySequence::Open, this), &QShortcut::activated,
+            toolbar_, &AppToolbar::openRecordingRequested);
+    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), this), &QShortcut::activated,
+            this, &MainWindow::compareWithRecording);
 
     connect(playback_, &PlaybackController::loadingStarted, this, [this] {
         loadingOverlay_->setGeometry(container_->rect());
@@ -610,6 +694,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(playback_, &PlaybackController::loadFailed, this, [this](const QString& reason) {
+        pendingSecondaryPath_.clear();
         qWarning("[open] load failed — surfacing 'Load Failed' dialog (see [player]/[tnrd] logs above)");
         loadingOverlay_->hide();
         QMessageBox::critical(
@@ -680,6 +765,15 @@ MainWindow::MainWindow(QWidget* parent)
             ? QStringLiteral("Unknown") : QString::fromStdString(hdr.session_name);
         titleSessionType_ = -1;   // the recording's own session rows take over
         updateWindowTitle();
+        // File B stays open across a new file A; its circuit is checked against A.
+        secondaryFile_->setPrimary(hdr.track_id, QString::fromStdString(hdr.track_name));
+        secondaryFile_->rememberRecent(playback_->loadedPath());
+        if (!pendingSecondaryPath_.isEmpty()) {
+            const QString swapped = pendingSecondaryPath_;
+            pendingSecondaryPath_.clear();
+            secondaryFile_->open(swapped);
+        }
+        refreshFileButton();
     });
 
     connect(playback_, &PlaybackController::lapCatalogInstalled,
@@ -767,6 +861,10 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(playback_, &PlaybackController::exited, this, [this] {
         inPlayback_ = false;
+        // File B goes with file A (a swap keeps its path to reopen).
+        secondaryFile_->setPrimary(-1, {});
+        secondaryFile_->close();
+        refreshFileButton();
         TrackMapService::instance().clearPlaybackSession();
         // Electron's resetSession(): no session, no events until live rows arrive.
         streamedEvents_.clear();
@@ -927,6 +1025,7 @@ bool MainWindow::tyreGraphLifeMode() const {
 void MainWindow::setTyreGraphLifeMode(bool life) {
     if (overviewPage_) overviewPage_->setTyreGraphLifeMode(life);
     if (trendsPage_) trendsPage_->setTyreLifeMode(life);
+    if (trendsPageB_) trendsPageB_->setTyreLifeMode(life);
 }
 
 MainWindow::~MainWindow() {
@@ -1204,6 +1303,7 @@ QString MainWindow::trendsChartLayout() const {
 
 void MainWindow::setTrendsChartLayout(const QString& layout) {
     if (trendsPage_) trendsPage_->setChartLayout(trendsChartLayoutFromKey(layout));
+    if (trendsPageB_) trendsPageB_->setChartLayout(trendsChartLayoutFromKey(layout));
 }
 
 bool MainWindow::miscSplitLayout(bool gForce) const {
@@ -2196,6 +2296,7 @@ QString MainWindow::recreateEngine() {
         engine_ = std::make_unique<tnrp::Engine>(cfg, engineSink_);
         engine_->setDiagnosticsEnabled(additionalLoggingEnabled());
         if (playback_) playback_->setEngine(engine_.get());
+        applyMergedTimeline();
         TrackMapService::instance().setEngine(engine_.get());
         updatePlaybackDataRequirements();
         if (engine_->startUdp()) return {};
@@ -2937,6 +3038,16 @@ void MainWindow::flushUiRefresh() {
             if (dirtyTyres_)     { updateTyreCards();        dirtyTyres_     = false; }
             break;
         case Standings:
+            if (standingsPage_->shownFile() == 1 && secondaryPlayback_->isOpen()) {
+                // File B's tab: its tower and panel from B's stream.
+                const SecondaryPlayback* b = secondaryPlayback_;
+                auto ptr = [](const auto& row) { return row ? &*row : nullptr; };
+                if (dirtyTiming_) standingsPage_->updateTimingTable(ptr(b->timing()), ptr(b->participants()), ptr(b->allStatus()));
+                if (dirtyRacePanel_) standingsPage_->updateRacePanel(ptr(b->timing()), ptr(b->participants()), ptr(b->lap()),
+                                                                   ptr(b->status()), ptr(b->allStatus()), true, nullptr);
+                dirtyTiming_ = dirtyRacePanel_ = false;
+                break;
+            }
             if (dirtyTiming_)    { standingsPage_->updateTimingTable(optPtr(lastTimingData), optPtr(lastParticipantsData), optPtr(lastAllStatusData)); dirtyTiming_ = false; }
             if (dirtyRacePanel_) { standingsPage_->updateRacePanel(optPtr(lastTimingData), optPtr(lastParticipantsData), optPtr(lastPlayerLapData), optPtr(lastPlayerStatusData), optPtr(lastAllStatusData), playerStatusDrsAvailable_, &allStatusDrsAvailable_); dirtyRacePanel_ = false; }
             break;
@@ -3236,6 +3347,8 @@ void MainWindow::updatePlaybackDataRequirements() {
     if (sawStint) addTypes({13, 15}, true);
     playback_->setDataRequirements(stream, history, windowSeconds,
                                    std::move(v6Types), std::move(v6HistoryTypes));
+    // File B's half shows the same windows, so its flushes reach as far back.
+    if (secondaryPlayback_) secondaryPlayback_->setHistory(history, windowSeconds < 0.0f ? -1.0f : windowSeconds);
 
     if (!inPlayback_) return;
     if (playbackSparseRebuildPending_) {
@@ -3274,4 +3387,251 @@ void MainWindow::updatePlaybackDataRequirements() {
         const uint32_t missing = model_->missingPlaybackLapMask(lap, lapMask);
         if (missing) playback_->requestLapData(lap, missing);
     }
+}
+
+// ── Second recording (file B) ───────────────────────────────────────────────
+
+// Open File's menu (Load 1): Open, Compare With / Replace File B, and with two
+// files open each file, Swap and Close File B (Files 9); then recent recordings.
+void MainWindow::fillFileMenu(QMenu* menu) {
+    const QString pathA = inPlayback_ && playback_ ? playback_->loadedPath() : QString();
+    const bool twoFiles = secondaryFile_->isOpen();
+    auto dot = [this](const QColor& color) {
+        const qreal dpr = devicePixelRatioF();
+        QPixmap pixmap(QSize(qCeil(10 * dpr), qCeil(10 * dpr)));
+        pixmap.setDevicePixelRatio(dpr);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawEllipse(QRectF(1, 1, 8, 8));
+        return QIcon(pixmap);
+    };
+    if (twoFiles) {
+        const auto [dateA, dateB] = tnrp::fileDateLabels(QFileInfo(pathA).fileName().toStdString(),
+                                                         secondaryFile_->filename().toStdString());
+        auto describe = [](const std::string& date, const QString& track, const QString& file) {
+            QStringList parts;
+            if (!date.empty()) parts << QString::fromStdString(date);
+            if (!track.isEmpty()) parts << track;
+            const std::string session = tnrp::recordingSessionLabel(file.toStdString());
+            if (!session.empty()) parts << QString::fromStdString(session);
+            return parts.isEmpty() ? file : parts.join(QStringLiteral(" · "));
+        };
+        menu->addSection(dot(tnr::themed("#5794F2", "#0B57D0")),
+                         describe(dateA, playbackTrackName_, QFileInfo(pathA).fileName()));
+        const auto catalog = secondaryFile_->catalog();
+        menu->addSection(dot(tnr::themed("#f29a2e", "#b45309")),
+                         describe(dateB, catalog ? catalog->trackName : QString(), secondaryFile_->filename()));
+        menu->addAction(QIcon::fromTheme(QStringLiteral("exchange-positions")), QStringLiteral("Swap A and B"),
+                        this, &MainWindow::swapFiles);
+    }
+    menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), QStringLiteral("Open Recording…\tCtrl+O"),
+                    toolbar_, &AppToolbar::openRecordingRequested);
+    QAction* compare = menu->addAction(QIcon::fromTheme(QStringLiteral("view-split-left-right")),
+                                       twoFiles ? QStringLiteral("Replace File B…\tCtrl+Shift+O")
+                                                : QStringLiteral("Compare With Recording…\tCtrl+Shift+O"),
+                                       this, &MainWindow::compareWithRecording);
+    compare->setEnabled(!pathA.isEmpty() && !secondaryFile_->isLoading());
+    if (twoFiles)
+        menu->addAction(QIcon::fromTheme(QStringLiteral("window-close")), QStringLiteral("Close File B"),
+                        secondaryFile_, &SecondaryFile::close);
+
+    if (pathA.isEmpty()) return;
+    const QString pathB = secondaryFile_->path();
+    QStringList recent;
+    for (const QString& path : secondaryFile_->recentFiles())
+        if (QFileInfo(path) != QFileInfo(pathA) && (pathB.isEmpty() || QFileInfo(path) != QFileInfo(pathB)))
+            recent << path;
+    if (recent.isEmpty()) return;
+    menu->addSection(QStringLiteral("Compare with a recent recording"));
+    for (const QString& path : recent) {
+        const std::string name = QFileInfo(path).fileName().toStdString();
+        QStringList parts;
+        const std::string date = tnrp::recordingDateLabel(name), time = tnrp::recordingTimeLabel(name);
+        const std::string session = tnrp::recordingSessionLabel(name);
+        if (!date.empty()) parts << QString::fromStdString(time.empty() ? date : date + ' ' + time);
+        if (!session.empty()) parts << QString::fromStdString(session);
+        QAction* action = menu->addAction(parts.isEmpty() ? QFileInfo(path).fileName() : parts.join(QStringLiteral(" · ")),
+                                          this, [this, path] { secondaryFile_->open(path); });
+        action->setToolTip(path);
+        action->setEnabled(!secondaryFile_->isLoading());
+    }
+    menu->setToolTipsVisible(true);
+}
+
+void MainWindow::compareWithRecording() {
+    if (!inPlayback_ || secondaryFile_->isLoading()) return;
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Compare With Recording"),
+                                                      lastDialogDirectory(),
+                                                      QStringLiteral("TNRD Recordings (*.tnrd *.trnd)"));
+    if (path.isEmpty()) return;
+    rememberDialogDirectory(path);
+    secondaryFile_->open(path);
+}
+
+// File B becomes file A and A becomes B: B is reopened as the playback file,
+// then A is opened as the second file once it is in (see entered).
+void MainWindow::swapFiles() {
+    if (!inPlayback_ || !playback_ || !secondaryFile_->isOpen()) return;
+    const QString pathA = playback_->loadedPath();
+    const QString pathB = secondaryFile_->path();
+    if (pathA.isEmpty() || pathB.isEmpty()) return;
+    pendingSecondaryPath_ = pathA;
+    secondaryFile_->close();
+    playback_->load(pathB);
+}
+
+void MainWindow::refreshFileButton() {
+    if (!toolbar_) return;
+    const QString nameA = inPlayback_ && playback_ ? QFileInfo(playback_->loadedPath()).fileName() : QString();
+    if (!secondaryFile_ || !secondaryFile_->isOpen()) {
+        toolbar_->setFileDates({}, {}, secondaryFile_ && secondaryFile_->isLoading()
+                                           ? QStringLiteral("Loading the second file…") : QString());
+        return;
+    }
+    const auto [dateA, dateB] = tnrp::fileDateLabels(nameA.toStdString(), secondaryFile_->filename().toStdString());
+    toolbar_->setFileDates(QString::fromStdString(dateA),
+                           dateB.empty() ? secondaryFile_->filename() : QString::fromStdString(dateB),
+                           nameA + QLatin1Char('\n') + secondaryFile_->filename());
+}
+
+QString MainWindow::droppedRecording(const QMimeData* mime) {
+    if (!mime || !mime->hasUrls() || mime->urls().size() != 1) return {};
+    const QString path = mime->urls().first().toLocalFile();
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return QFileInfo(path).isFile() && (suffix == QLatin1String("tnrd") || suffix == QLatin1String("trnd"))
+        ? path : QString();
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
+    const QString path = droppedRecording(e->mimeData());
+    if (path.isEmpty()) return QMainWindow::dragEnterEvent(e);
+    const QString openName = inPlayback_ && playback_
+        ? QStringLiteral("%1 %2").arg(playbackTrackName_, playbackSessionName_) : QString();
+    dropOverlay_->begin(QFileInfo(path).fileName(), openName);
+    dropOverlay_->hover(dropOverlay_->mapFrom(this, e->position().toPoint()));
+    e->acceptProposedAction();
+}
+
+void MainWindow::dragMoveEvent(QDragMoveEvent* e) {
+    if (!dropOverlay_->isVisible()) return QMainWindow::dragMoveEvent(e);
+    const QPoint at = dropOverlay_->mapFrom(this, e->position().toPoint());
+    dropOverlay_->hover(at);
+    if (dropOverlay_->targetAt(at) == RecordingDropOverlay::Target::None) e->ignore();
+    else e->acceptProposedAction();
+}
+
+void MainWindow::dragLeaveEvent(QDragLeaveEvent* e) {
+    dropOverlay_->end();
+    QMainWindow::dragLeaveEvent(e);
+}
+
+void MainWindow::dropEvent(QDropEvent* e) {
+    const QString path = droppedRecording(e->mimeData());
+    const auto target = dropOverlay_->isVisible()
+        ? dropOverlay_->targetAt(dropOverlay_->mapFrom(this, e->position().toPoint()))
+        : RecordingDropOverlay::Target::None;
+    dropOverlay_->end();
+    if (path.isEmpty() || target == RecordingDropOverlay::Target::None) return QMainWindow::dropEvent(e);
+    e->acceptProposedAction();
+    // After the drop returns, so the dialogs do not run inside the drag loop.
+    QTimer::singleShot(0, this, [this, path, target] {
+        if (target == RecordingDropOverlay::Target::Compare && inPlayback_) secondaryFile_->open(path);
+        else offerRecordingFile(path);
+    });
+}
+
+// Lap-synced playback (Playback 1): with file B open, the engine plays both
+// files on one merged lap timeline (tnrp/MergedLapTimeline.h) and places B's
+// stream from its clock; without B, file A alone.
+void MainWindow::applyMergedTimeline() {
+    if (!playback_ || !secondaryPlayback_) return;
+    const auto catalog = secondaryFile_ ? secondaryFile_->catalog() : nullptr;
+    std::optional<tnrp::MergedLapTimelineRow> timeline;
+    if (inPlayback_ && catalog) {
+        auto laps = [](const std::vector<tnrp::LapBlockMeta>& blocks) {
+            std::vector<tnrp::TimelineLap> out;
+            for (const tnrp::LapBlockMeta& block : blocks)
+                if (block.lapNum >= 1 && block.endSessionTime > block.startSessionTime)
+                    out.push_back({block.lapNum, block.startSessionTime, block.endSessionTime});
+            return out;
+        };
+        tnrp::TimelineFile a;
+        a.laps = laps(playback_->playbackLapCatalog().blocks);
+        if (playback_->displayTotal() > 0.0f) {
+            const float start = playback_->currentTime() - playback_->displayTime();
+            a.recording_start = start;
+            a.recording_end = start + playback_->displayTotal();
+        }
+        tnrp::TimelineFile b;
+        b.laps = laps(catalog->laps.blocks);
+        if (!a.laps.empty() && !b.laps.empty()) {
+            auto built = tnrp::buildMergedLapTimeline(a, b);
+            if (!built.segments.empty()) timeline = std::move(built);
+        }
+    }
+    if (engine_) {
+        if (timeline)
+            engine_->setMergedPlayheadCallback([stream = secondaryPlayback_->stream()](float secondTime) {
+                stream->setTarget(secondTime);
+            });
+        else
+            engine_->setMergedPlayheadCallback({});
+    }
+    const bool had = playback_->mergedTimeline().has_value();
+    if (!timeline && !had) return;
+    playback_->setMergedTimeline(timeline);
+    secondaryPlayback_->setEnabled(timeline.has_value());
+    // Charts 1: every telemetry chart gets file B's half while both play.
+    SessionModel* modelB = timeline ? secondaryPlayback_->model() : nullptr;
+    if (modelB) modelB->copyChartConfiguration(*model_);
+    if (overviewPage_) {
+        overviewPage_->setSecondaryModel(modelB);
+        overviewPage_->setSecondaryCardsShown(modelB != nullptr);
+    }
+    if (sessionPage_) sessionPage_->setSecondaryShown(modelB != nullptr);
+    if (damagePage_) damagePage_->setSecondaryShown(modelB != nullptr);
+    if (modelB && !trendsPageB_) {
+        trendsPageB_ = new TrendsPage(modelB);
+        trendsPageB_->setChartLayout(trendsPage_->chartLayout());
+        trendsPageB_->setPlaybackMode(true, secondaryPlayback_->time());
+        trendsHost_->setSecondary(trendsPageB_);
+    } else if (!modelB && trendsPageB_) {
+        trendsPageB_ = nullptr;
+        trendsHost_->setSecondary(nullptr);
+    }
+    if (standingsPage_) {
+        QString labelA, labelB;
+        if (modelB) {
+            const QString nameA = QFileInfo(playback_->loadedPath()).fileName();
+            const auto [dateA, dateB] = tnrp::fileDateLabels(nameA.toStdString(), secondaryFile_->filename().toStdString());
+            const auto label = [](const std::string& date, const QString& file) {
+                const std::string session = tnrp::recordingSessionLabel(file.toStdString());
+                QString text = date.empty() ? file : QString::fromStdString(date);
+                if (!session.empty()) text += QStringLiteral(" · ") + QString::fromStdString(session);
+                return text;
+            };
+            labelA = label(dateA, nameA);
+            labelB = label(dateB, secondaryFile_->filename());
+        }
+        standingsPage_->setFileTabs(labelA, labelB);
+    }
+    if (tyresPage_) {
+        if (modelB) {
+            const auto [dateA, dateB] = tnrp::fileDateLabels(QFileInfo(playback_->loadedPath()).fileName().toStdString(),
+                                                             secondaryFile_->filename().toStdString());
+            tyresPage_->setSecondaryShown(true, QString::fromStdString(dateA), QString::fromStdString(dateB));
+        } else {
+            tyresPage_->setSecondaryShown(false);
+        }
+    }
+    if (inputPage_) inputPage_->setSecondaryModel(modelB);
+    if (powerPage_) {
+        powerPage_->setSecondaryModel(modelB);
+        powerPage_->setSecondaryCardsShown(modelB != nullptr);
+    }
+    if (miscPage_) miscPage_->setSecondaryModel(modelB);
+    if (tyresPage_) tyresPage_->setSecondaryModel(modelB);
 }

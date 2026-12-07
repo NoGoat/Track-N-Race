@@ -21,6 +21,7 @@
 #include "tnrp/Sink.h"
 #include "tnrp/TnrdReader.h"
 #include "tnrp/Updates.h"
+#include "tnrp/RecordingNames.h"
 
 namespace {
 
@@ -810,6 +811,12 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeUpdateCompareVersions(JNIEnv* e
                                                                         jstring right) {
     const auto order = tnrp::compareVersions(utf8(env, left), utf8(env, right));
     return order ? *order : 2;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeRecordingFileLabelsJson(JNIEnv* env, jclass, jstring fileA,
+                                                                          jstring fileB) {
+    return javaString(env, tnrp::recordingFileLabelsJson(utf8(env, fileA), utf8(env, fileB)));
 }
 
 extern "C" JNIEXPORT jstring JNICALL

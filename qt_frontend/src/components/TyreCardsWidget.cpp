@@ -57,6 +57,7 @@ void TyreCardsWidget::buildCards() {
     for (int i = 0; i < 4; ++i) {
         cards_[i] = nullptr;
         surfaceTemp_[i] = innerTemp_[i] = brakeTemp_[i] = wearLabel_[i] = nullptr;
+        surfaceTempB_[i] = innerTempB_[i] = brakeTempB_[i] = wearLabelB_[i] = nullptr;
         wear_[i] = nullptr;
         compactCorner_[i].clear();
         // clearLayout() above deleted the cards (and any table/stack children); drop
@@ -72,7 +73,7 @@ void TyreCardsWidget::buildCards() {
     if (level_ == UltraCompact2)  { buildOneLine(outer, /*abbrev*/ false, /*showLabels*/ false); return; }
     if (level_ == UltraCompact3)  { buildOneLine(outer, /*abbrev*/ true,  /*showLabels*/ true);  return; }
 
-    auto makeRow = [&](const QString& label, QLabel*& valueOut) {
+    auto makeRow = [&](const QString& label, QLabel*& valueOut, QLabel** secondaryOut = nullptr) {
         const bool spacious = level_ == Spacious;
         QWidget* row = new QWidget;
         QHBoxLayout* h = new QHBoxLayout(row);
@@ -86,7 +87,21 @@ void TyreCardsWidget::buildCards() {
         valueOut->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         h->addWidget(lbl);
         h->addStretch();
-        h->addWidget(valueOut);
+        if (secondary_ && secondaryOut) {
+            // File B's value a size smaller under file A's.
+            auto* column = new QVBoxLayout;
+            column->setContentsMargins(0, 0, 0, 0);
+            column->setSpacing(0);
+            column->addWidget(valueOut, 0, Qt::AlignRight);
+            *secondaryOut = new QLabel("—");
+            QFont bf; bf.setPointSize(spacious ? 9 : 7); bf.setBold(true);
+            (*secondaryOut)->setFont(bf);
+            (*secondaryOut)->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            column->addWidget(*secondaryOut, 0, Qt::AlignRight);
+            h->addLayout(column);
+        } else {
+            h->addWidget(valueOut);
+        }
         return row;
     };
 
@@ -97,15 +112,15 @@ void TyreCardsWidget::buildCards() {
     auto buildBody = [&](int i, QVBoxLayout* bl) {
         const bool spacious = level_ == Spacious;
         const bool compactColumn = level_ == CompactColumn;
-        bl->addWidget(makeRow(spacious ? "Surface Temp" : "Surface", surfaceTemp_[i]));
-        bl->addWidget(makeRow(spacious ? "Inner Temp" : "Inner",     innerTemp_[i]));
+        bl->addWidget(makeRow(spacious ? "Surface Temp" : "Surface", surfaceTemp_[i], &surfaceTempB_[i]));
+        bl->addWidget(makeRow(spacious ? "Inner Temp" : "Inner",     innerTemp_[i], &innerTempB_[i]));
         if (!compactColumn) {
             QFrame* rule = new QFrame;
             rule->setFrameShape(QFrame::HLine);
             rule->setFrameShadow(QFrame::Sunken);
             bl->addWidget(rule);
         }
-        bl->addWidget(makeRow(spacious ? "Brake Temp" : "Brake", brakeTemp_[i]));
+        bl->addWidget(makeRow(spacious ? "Brake Temp" : "Brake", brakeTemp_[i], &brakeTempB_[i]));
 
         wearLabel_[i] = new QLabel("—");
         QFont wf; wf.setPointSize(spacious ? 8 : 7); wf.setBold(spacious || compactColumn);
@@ -122,6 +137,12 @@ void TyreCardsWidget::buildCards() {
             h->addWidget(lbl);
             h->addStretch();
             h->addWidget(wearLabel_[i]);
+            if (secondary_) {
+                wearLabelB_[i] = new QLabel("—");
+                QFont bf = wf; bf.setBold(true);
+                wearLabelB_[i]->setFont(bf);
+                h->addWidget(wearLabelB_[i]);
+            }
             bl->addWidget(header);
         }
 
@@ -567,6 +588,47 @@ void TyreCardsWidget::update(const TelemetryRow* telemetry, const DamageRow* dam
                 ).arg(wearCol) : QString();
                 if (wear_[i]->styleSheet() != wearStyle) wear_[i]->setStyleSheet(wearStyle);
             }
+        }
+    }
+}
+
+void TyreCardsWidget::setSecondaryShown(bool on) {
+    if (secondary_ == on) return;
+    secondary_ = on;
+    buildCards();
+}
+
+void TyreCardsWidget::updateSecondary(const TelemetryRow* telemetry, const DamageRow* damage) {
+    if (!secondary_) return;
+    auto set = [](QLabel* label, int value) {
+        if (!label) return;
+        const bool have = value != std::numeric_limits<int>::min();
+        const QString text = have ? QString::number(value) + "°C" : QStringLiteral("—");
+        const QString style = have ? "color: " + tyreTempColor(value).name() + ";" : QString();
+        if (label->text() != text) label->setText(text);
+        if (label->styleSheet() != style) label->setStyleSheet(style);
+    };
+    for (int i = 0; i < 4; ++i) {
+        const int surface[4] = { telemetry ? telemetry->tyre_temp_surface_fl : std::numeric_limits<int>::min(),
+                                 telemetry ? telemetry->tyre_temp_surface_fr : std::numeric_limits<int>::min(),
+                                 telemetry ? telemetry->tyre_temp_surface_rl : std::numeric_limits<int>::min(),
+                                 telemetry ? telemetry->tyre_temp_surface_rr : std::numeric_limits<int>::min() };
+        const int inner[4] = { telemetry ? telemetry->tyre_temp_inner_fl : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->tyre_temp_inner_fr : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->tyre_temp_inner_rl : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->tyre_temp_inner_rr : std::numeric_limits<int>::min() };
+        const int brake[4] = { telemetry ? telemetry->brake_temp_fl : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->brake_temp_fr : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->brake_temp_rl : std::numeric_limits<int>::min(),
+                               telemetry ? telemetry->brake_temp_rr : std::numeric_limits<int>::min() };
+        set(surfaceTempB_[i], surface[i]);
+        set(innerTempB_[i], inner[i]);
+        set(brakeTempB_[i], brake[i]);
+        if (QLabel* w = wearLabelB_[i]) {
+            const double wear[4] = { damage ? damage->tyre_wear_fl : NAN, damage ? damage->tyre_wear_fr : NAN,
+                                     damage ? damage->tyre_wear_rl : NAN, damage ? damage->tyre_wear_rr : NAN };
+            const QString text = std::isfinite(wear[i]) ? QString::number(wear[i], 'f', 1) + "%" : QStringLiteral("—");
+            if (w->text() != text) w->setText(text);
         }
     }
 }

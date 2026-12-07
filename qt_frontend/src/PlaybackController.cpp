@@ -4,6 +4,7 @@
 #include "EngineSink.h"
 #include "IconUtils.h"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFrame>
@@ -16,8 +17,11 @@
 #include <QStyle>
 #include <QWheelEvent>
 #include <QFont>
+#include <QPainter>
+#include <QPainterPath>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 
 namespace {
@@ -113,6 +117,92 @@ QString fmtTime(float s) {
 
 } // namespace
 
+// The lap-synced timeline (Electron's MergedLapTrack): one segment per merged
+// lap, hatched where only one file has the lap; the played part tinted in file
+// A's colour; the playhead a dot. Clicking or dragging seeks the merged clock.
+class MergedTimelineBar : public QWidget {
+public:
+    explicit MergedTimelineBar(QWidget* parent) : QWidget(parent) {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(18);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+    }
+    std::function<void(double)> onSeek;
+
+    void setTimeline(const tnrp::MergedLapTimelineRow* timeline) { timeline_ = timeline; update(); }
+    void setTime(double time) {
+        if (time == time_) return;
+        time_ = time;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!timeline_ || timeline_->total <= 0.0) return;
+        QPainter p(this);
+        const double pad = 8.0, inner = std::max(1.0, width() - 2 * pad);
+        const double total = timeline_->total;
+        const QColor fileA = QColor(isDark() ? "#5794F2" : "#0B57D0");
+        const QColor panel = palette().color(QPalette::Window);
+        auto mix = [&](const QColor& a, const QColor& b, double t) {
+            return QColor::fromRgbF(a.redF() * t + b.redF() * (1 - t), a.greenF() * t + b.greenF() * (1 - t),
+                                    a.blueF() * t + b.blueF() * (1 - t));
+        };
+        const QColor upcoming = mix(fileA, panel, 0.14), played = mix(fileA, panel, 0.30);
+        QBrush hatch(mix(palette().color(QPalette::PlaceholderText), panel, 0.45), Qt::BDiagPattern);
+        const double playheadX = pad + std::clamp(time_ / total, 0.0, 1.0) * inner;
+        const int y = height() / 2 - 3;
+        for (const tnrp::MergedSegment& segment : timeline_->segments) {
+            const double x0 = pad + segment.start / total * inner;
+            const double x1 = pad + (segment.start + segment.duration) / total * inner - 2.0;
+            if (x1 <= x0) continue;
+            const QRectF box(x0, y, x1 - x0, 6);
+            if (!segment.a || !segment.b) {
+                p.fillRect(box, hatch);
+                continue;
+            }
+            p.fillRect(box, upcoming);
+            if (playheadX > x0) p.fillRect(QRectF(x0, y, std::min(x1, playheadX) - x0, 6), played);
+        }
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fileA);
+        p.drawEllipse(QPointF(playheadX, height() / 2.0), 6, 6);
+    }
+    void mousePressEvent(QMouseEvent* e) override { seekAt(e->position().x()); }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (e->buttons() & Qt::LeftButton) seekAt(e->position().x());
+        if (timeline_ && timeline_->total > 0.0) {
+            const double t = std::clamp((e->position().x() - 8.0) / std::max(1.0, width() - 16.0), 0.0, 1.0) * timeline_->total;
+            const auto position = tnrp::mergedPositionAt(*timeline_, t);
+            const tnrp::MergedSegment& segment = timeline_->segments[position.segment];
+            QString tip = segment.kind == "lap" ? QStringLiteral("Lap %1").arg(segment.lap_num)
+                          : segment.kind == "pre" ? QStringLiteral("Before lap 1") : QStringLiteral("After the race");
+            if (segment.kind == "lap" && !segment.b) tip += QStringLiteral(" · not in file B");
+            else if (segment.kind == "lap" && !segment.a) tip += QStringLiteral(" · not in file A");
+            setToolTip(tip);
+        }
+    }
+
+private:
+    static bool isDark() { return QApplication::palette().color(QPalette::Window).lightness() < 128; }
+    void seekAt(double x) {
+        if (!timeline_ || !onSeek || timeline_->total <= 0.0) return;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - lastSeekMs_ < 50) return;   // Electron's 20 Hz scrub cadence
+        lastSeekMs_ = now;
+        onSeek(std::clamp((x - 8.0) / std::max(1.0, width() - 16.0), 0.0, 1.0) * timeline_->total);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        lastSeekMs_ = 0;
+        seekAt(e->position().x());
+    }
+    const tnrp::MergedLapTimelineRow* timeline_ = nullptr;
+    double time_ = 0.0;
+    qint64 lastSeekMs_ = 0;
+};
+
 PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine, QWidget* barParent)
     : QObject(barParent), model_(model)
 {
@@ -165,6 +255,10 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
     slider_->setRange(0, 1000);
     slider_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     pbLayout->addWidget(slider_);
+    mergedBar_ = new MergedTimelineBar(bar_);
+    mergedBar_->hide();
+    mergedBar_->onSeek = [this](double t) { if (player_) player_->seekMerged(t); };
+    pbLayout->addWidget(mergedBar_);
 
     totalLabel_ = new QLabel(fmtTime(0), bar_);
     totalLabel_->setForegroundRole(QPalette::PlaceholderText);
@@ -257,17 +351,7 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
             playbackDriverMetadataReady_ = true;
         }
         if (model_) model_->setPlaybackCatalog(blocks);
-        if (lapCombo_) {
-            lapCombo_->blockSignals(true);
-            lapCombo_->clear();
-            lapCombo_->addItem(QString::fromUtf8("—"), -1.0f);
-            if (model_)
-                for (const LapBlock& lap : model_->data().laps)
-                    if (lap.lapNum > 0)   // lap 0 is the formation lap
-                        lapCombo_->addItem(QString::number(lap.lapNum), lap.startSessionTime);
-            lapCombo_->setCurrentIndex(0);
-            lapCombo_->blockSignals(false);
-        }
+        rebuildLapCombo();
         lastActiveLapNum_ = -1;
         emit playbackDriverCatalogChanged();
         emit lapCatalogInstalled();
@@ -315,6 +399,10 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
         if (playing != lastPlaying_) {
             playBtn_->setIcon(playPauseIcon(playing, bar_, bar_->palette().color(QPalette::Text)));
             lastPlaying_ = playing;
+        }
+        if (mergedTimeline_) {
+            refreshMergedTransport();
+            return;
         }
         if (total > 0.0f) {
             seekerUpdating_ = true;
@@ -371,6 +459,7 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
     });
 
     connect(seekBackBtn_, &QPushButton::clicked, this, [this] {
+        if (mergedTimeline_) return stepMergedLap(-1);
         player_->seekToTime(player_->currentTime() - 5.0f);
     });
 
@@ -380,6 +469,7 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
     });
 
     connect(seekFwdBtn_, &QPushButton::clicked, this, [this] {
+        if (mergedTimeline_) return stepMergedLap(1);
         player_->seekToTime(player_->currentTime() + 5.0f);
     });
 
@@ -409,6 +499,10 @@ PlaybackController::PlaybackController(SessionModel* model, tnrp::Engine* engine
     });
 
     connect(lapCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (idx > 0 && mergedTimeline_) {
+            player_->seekMerged(lapCombo_->itemData(idx).toDouble());
+            return;
+        }
         if (idx > 0) {
             float targetTime = lapCombo_->itemData(idx).toFloat();
             if (targetTime >= 0) {
@@ -577,4 +671,75 @@ void PlaybackController::quiesce() {
 
 void PlaybackController::shutdown() {
     if (player_) player_->shutdown();
+}
+
+// ── Lap-synced playback (second file) ──────────────────────────────────────
+
+void PlaybackController::rebuildLapCombo() {
+    if (!lapCombo_) return;
+    lapCombo_->blockSignals(true);
+    lapCombo_->clear();
+    lapCombo_->addItem(QString::fromUtf8("—"), -1.0f);
+    if (mergedTimeline_) {
+        // One entry per merged lap; its data is the lap's merged start.
+        for (const tnrp::MergedSegment& segment : mergedTimeline_->segments)
+            if (segment.kind == "lap")
+                lapCombo_->addItem(QStringLiteral("Lap %1").arg(segment.lap_num), segment.start);
+    } else if (model_) {
+        for (const LapBlock& lap : model_->data().laps)
+            if (lap.lapNum > 0)   // lap 0 is the formation lap
+                lapCombo_->addItem(QString::number(lap.lapNum), lap.startSessionTime);
+    }
+    lapCombo_->setCurrentIndex(0);
+    lapCombo_->blockSignals(false);
+}
+
+void PlaybackController::setMergedTimeline(std::optional<tnrp::MergedLapTimelineRow> timeline) {
+    if (timeline && timeline->segments.empty()) timeline.reset();
+    mergedTimeline_ = timeline;
+    if (player_) player_->setMergedTimeline(std::move(timeline));
+    const bool merged = mergedTimeline_.has_value();
+    slider_->setVisible(!merged);
+    totalLabel_->setVisible(!merged);
+    mergedBar_->setVisible(merged);
+    mergedBar_->setTimeline(merged ? &*mergedTimeline_ : nullptr);
+    seekBackBtn_->setToolTip(merged ? QStringLiteral("Previous lap") : QStringLiteral("Skip Backward 5s"));
+    seekFwdBtn_->setToolTip(merged ? QStringLiteral("Next lap") : QStringLiteral("Skip Forward 5s"));
+    rebuildLapCombo();
+    if (merged) refreshMergedTransport();
+}
+
+std::optional<double> PlaybackController::mergedTime() const {
+    if (!mergedTimeline_ || !player_) return std::nullopt;
+    if (auto t = player_->mergedTime()) return t;
+    return tnrp::mergedTimeForA(*mergedTimeline_, player_->currentTime());
+}
+
+void PlaybackController::refreshMergedTransport() {
+    if (!mergedTimeline_) return;
+    const double t = mergedTime().value_or(0.0);
+    mergedBar_->setTime(t);
+    const auto position = tnrp::mergedPositionAt(*mergedTimeline_, t);
+    // Time into the merged lap, as Electron's readout ("0:09.0").
+    const int tenths = qMax(0, qRound(position.offset * 10.0));
+    timeLabel_->setText(QStringLiteral("%1:%2.%3").arg(tenths / 600).arg((tenths / 10) % 60, 2, 10, QChar('0')).arg(tenths % 10));
+    const tnrp::MergedSegment& segment = mergedTimeline_->segments[position.segment];
+    int index = 0;
+    if (segment.kind == "lap") index = lapCombo_->findData(segment.start);
+    if (index >= 0 && lapCombo_->currentIndex() != index) {
+        lapCombo_->blockSignals(true);
+        lapCombo_->setCurrentIndex(index);
+        lapCombo_->blockSignals(false);
+    }
+}
+
+void PlaybackController::stepMergedLap(int direction) {
+    if (!mergedTimeline_ || !player_) return;
+    const auto position = tnrp::mergedPositionAt(*mergedTimeline_, mergedTime().value_or(0.0));
+    long index = long(position.segment);
+    // Back: to this lap's start, or the previous lap's when already near it.
+    if (direction < 0) index = position.offset > 2.0 ? index : index - 1;
+    else index += 1;
+    index = std::clamp(index, 0L, long(mergedTimeline_->segments.size()) - 1);
+    player_->seekMerged(mergedTimeline_->segments[size_t(index)].start);
 }

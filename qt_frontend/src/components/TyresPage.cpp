@@ -1,4 +1,7 @@
 #include "TyresPage.h"
+#include "SplitChartHost.h"
+#include "TyreRackWidget.h"
+#include "CardColors.h"
 #include "PageUiHelpers.h"
 #include "TyreCardsWidget.h"
 #include "TyreChartsWidget.h"
@@ -84,7 +87,11 @@ TyresPage::TyresPage(SessionModel* model, QWidget* parent)
 
     wetSetsTable_->setMinimumHeight(0);
 
-    hbox->addWidget(leftWidget, 1);
+    allocationStack_ = new QStackedWidget;
+    allocationStack_->addWidget(leftWidget);
+    rack_ = new TyreRackWidget;
+    allocationStack_->addWidget(rack_);
+    hbox->addWidget(allocationStack_, 1);
 
     // Vertical divider
     hbox->addWidget(tnrui::vline());
@@ -137,14 +144,8 @@ TyresPage::TyresPage(SessionModel* model, QWidget* parent)
     // ── Graphs view: the Overview's tyre charts (2×2 here) under their own header ─
     tyreCharts_ = new TyreChartsWidget(/*grid=*/true);
     tyreCharts_->setModel(model);
-    {
-        QSettings s{ "TrackNRace", "NativeRecorder" };
-        tyreCharts_->setTyreLifeMode(s.value("ui/tyreWearMode", "life").toString() != "wear");
-        tyreCharts_->setVerticalLayout(s.value("pageLayouts/tyres", "grid").toString() == "vertical");
-        for (int i = 0; i < 4; ++i)
-            tyreCharts_->setChartSectionVisible(i,
-                s.value(QStringLiteral("tyresLayout/charts/") + kChartKeys[i], true).toBool());
-    }
+    configureTyreCharts(tyreCharts_);
+    tyreChartHost_ = new SplitChartHost(tyreCharts_);
     QWidget* graphsView = new QWidget;
     QVBoxLayout* gv = new QVBoxLayout(graphsView);
     gv->setContentsMargins(0, 0, 0, 0);
@@ -166,7 +167,7 @@ TyresPage::TyresPage(SessionModel* model, QWidget* parent)
         gv->addWidget(hdr);
         gv->addWidget(tnrui::hline());
     }
-    gv->addWidget(tyreCharts_, 1);
+    gv->addWidget(tyreChartHost_, 1);
 
     stack_ = new QStackedWidget;
     stack_->addWidget(allocWidget);   // page 0 — allocation
@@ -184,6 +185,7 @@ void TyresPage::setVerticalLayout(bool vertical) {
     QSettings settings("TrackNRace", "NativeRecorder");
     settings.setValue("pageLayouts/tyres", vertical ? "vertical" : "grid");
     tyreCharts_->setVerticalLayout(vertical);
+    if (tyreChartsB_) tyreChartsB_->setVerticalLayout(vertical);
 }
 
 void TyresPage::showLayoutEditor() {
@@ -206,6 +208,7 @@ void TyresPage::showLayoutEditor() {
             QSettings settings("TrackNRace", "NativeRecorder");
             settings.setValue(key, on);
             tyreCharts_->setChartSectionVisible(i, on);
+            if (tyreChartsB_) tyreChartsB_->setChartSectionVisible(i, on);
         });
         grid->addWidget(toggle, vertical ? i : i / 2, vertical ? 0 : i % 2);
     }
@@ -245,7 +248,9 @@ void TyresPage::setCurrentTime(float t) {
 }
 
 void TyresPage::setWindowSeconds(float secs) {
+    windowSeconds_ = secs;
     if (tyreCharts_) tyreCharts_->setWindowSeconds(secs);
+    if (tyreChartsB_) tyreChartsB_->setWindowSeconds(secs);
     if (tyreCards_)  tyreCards_->setWindowSeconds(secs);
 }
 
@@ -269,6 +274,8 @@ void TyresPage::updateTyreCards(const TelemetryRow* telemetry, const DamageRow* 
 // ── Tyre sets table updater ───────────────────────────────────────────────
 
 void TyresPage::updateTyreSets(const tnrp::TyreSetsRow* tyreSets) {
+    if (tyreSets) setsA_ = *tyreSets;
+    if (allocationStack_ && allocationStack_->currentWidget() == rack_) refreshRack();
     if (!drySetsTable_ || !wetSetsTable_ || !tyreSets) return;
     if (tyreSets->sets.empty()) {
         drySetsTable_->setRowCount(0);
@@ -433,4 +440,54 @@ void TyresPage::updateTyreSets(const tnrp::TyreSetsRow* tyreSets) {
         totalH += drySetsTable_->rowHeight(r);
     }
     drySetsTable_->setMaximumHeight(totalH);
+}
+
+// The tyre graphs' saved options: wear or life, grid or vertical, and which graphs show.
+void TyresPage::configureTyreCharts(TyreChartsWidget* charts) {
+    QSettings s{ "TrackNRace", "NativeRecorder" };
+    charts->setTyreLifeMode(s.value("ui/tyreWearMode", "life").toString() != "wear");
+    charts->setVerticalLayout(s.value("pageLayouts/tyres", "grid").toString() == "vertical");
+    for (int i = 0; i < 4; ++i)
+        charts->setChartSectionVisible(i,
+            s.value(QStringLiteral("tyresLayout/charts/") + kChartKeys[i], true).toBool());
+}
+
+void TyresPage::setSecondaryModel(SessionModel* model) {
+    if (!model) {
+        tyreChartsB_ = nullptr;
+        tyreChartHost_->setSecondary(nullptr);
+        return;
+    }
+    if (tyreChartsB_) return;
+    tyreChartsB_ = new TyreChartsWidget(/*grid=*/true);
+    tyreChartsB_->setModel(model);
+    configureTyreCharts(tyreChartsB_);
+    tyreChartsB_->setPlaybackMode(true);
+    tyreChartsB_->setWindowSeconds(windowSeconds_);
+    tyreChartHost_->setSecondary(tyreChartsB_);
+}
+
+void TyresPage::setSecondaryTime(float t) {
+    if (tyreChartsB_) tyreChartsB_->setCurrentTime(t);
+}
+
+void TyresPage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB) {
+    dateA_ = dateA;
+    dateB_ = dateB;
+    if (!on) setsB_.reset();
+    allocationStack_->setCurrentIndex(on ? 1 : 0);
+    tyreCards_->setSecondaryShown(on);
+    if (on) refreshRack();
+}
+
+void TyresPage::updateSecondary(const tnrp::TyreSetsRow* tyreSets, const TelemetryRow* telemetry, const DamageRow* damage) {
+    if (allocationStack_->currentWidget() != rack_) return;
+    if (tyreSets) setsB_ = *tyreSets;
+    tyreCards_->updateSecondary(telemetry, damage);
+    refreshRack();
+}
+
+void TyresPage::refreshRack() {
+    rack_->setShelves({ { dateA_, tnr::themed("#5794F2", "#0B57D0"), setsA_ },
+                        { dateB_, tnr::themed("#f29a2e", "#b45309"), setsB_ } });
 }

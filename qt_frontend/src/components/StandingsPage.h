@@ -47,6 +47,11 @@ public:
     int fastestLapCarIdx() const { return fastestLapCarIdx_; }
     bool noteSessionHistoryFastest(int carIdx, int bestMs);
     void resetForNewSession();
+    // Second file (Standings 12): a row of file tabs (coloured date and followed
+    // driver) over the tower; the owner then feeds the selected file's rows.
+    // Empty labels remove the tabs.
+    void setFileTabs(const QString& labelA, const QString& labelB);
+    int shownFile() const { return shownFile_; }   // 0 = file A, 1 = file B
     void showLayoutEditor();
     // What the layout editor sets, in one call (screenshot tour): timing tower,
     // the three sidebar cards (Timing, Energy Recovery, Strategy) and the
@@ -67,6 +72,7 @@ signals:
     // A row click changed the selection; the owner re-feeds the cached rows
     // through the update methods above.
     void refreshRequested();
+    void shownFileChanged(int file);
     // A row was double-clicked: show that car's lap times.
     void driverLapsRequested(int carIdx);
 
@@ -84,6 +90,9 @@ private:
     };
     static void trackSectors(SectorTrack& t, int lapNum, int sector, int s1, int s2,
                              int lastLapMs, qint64 now);
+    class UnderlineTabBar* fileTabs_ = nullptr;
+    QWidget* towerColumn_ = nullptr;
+    int shownFile_ = 0;
     void showPlaceholderRows();   // Electron's P1–P20 skeleton before timing arrives
 
     float contrastThreshold() const { return settings_.value("ui/contrastThreshold", 1.75f).toFloat(); }

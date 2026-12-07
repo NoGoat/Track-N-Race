@@ -66,6 +66,15 @@ public:
     void setPlaybackMode(bool on, float currentTime = 0.0f);
     void setCurrentTime(float t);
     void setWindowSeconds(float secs);
+    // Second file (Charts 1): the Speed + RPM + ERS chart and the tyre graphs
+    // again, drawing file B's model beside file A's; null removes them.
+    void setSecondaryModel(SessionModel* model);
+    void setSecondaryTime(float t);
+    // Cards 1: each stat and damage card gains file B's value a size smaller
+    // under file A's; setSecondaryRows feeds B's newest rows.
+    void setSecondaryCardsShown(bool on);
+    void setSecondaryRows(const TelemetryRow* telemetry, const StatusRow* status,
+                          const LapRow* lap, const DamageRow* damage);
 
     // Per-graph Chart/Table toggles (driven by the Settings "Graphs" tab via
     // MainWindow). The tyre strip shares the Tyres page's tyre-graph settings.
@@ -126,6 +135,12 @@ private:
         int tyreAgeLaps = missingInt; int fuelMix = missingInt;
         int pos = missingInt; int lapNum = missingInt;
     } cache_;
+    OvCache cacheB_;                         // file B's, while a second file is open
+    std::optional<DamageRow> lastDamageB_;
+    bool haveTelemetryB_ = false;
+    bool secondaryCards_ = false;
+    QHash<QString, QLabel*> cardValueB_;     // each stat card's file B line
+    void refreshCardSet(const OvCache& cache, bool haveTelemetry, bool secondary);
     std::optional<DamageRow> lastDamage_;   // last damage row, replayed after a compact rebuild
     // Electron's "connected" state: a telemetry row has arrived since the last
     // reset. Until then every stat card reads "-" and damage cards read "—".
@@ -137,6 +152,8 @@ private:
     int  tyresLevel_    = 0;       // TyreCardsWidget::Level (0 Full … 3 Ultra Compact 2)
 
     TelemetryChart* chart_       = nullptr;
+    TelemetryChart* chartB_      = nullptr;   // file B's, while a second file is open
+    class SplitChartHost* chartHost_ = nullptr;
     GraphTable*     telemetryTable_ = nullptr;   // shares chart_'s grid cell (toggled)
     bool            telemetryTableMode_ = false;
     QPointer<SessionModel> model_;            // for the telemetry table's raw values
@@ -158,6 +175,8 @@ private:
     QFrame*           tyreSep_    = nullptr;
     TyreCardsWidget*  tyreCards_  = nullptr;
     TyreChartsWidget* tyreCharts_ = nullptr;
+    TyreChartsWidget* tyreChartsB_ = nullptr;
+    class SplitChartHost* tyreChartHost_ = nullptr;
     QFrame*         statCardFrame_[OverviewLayout::StatCardCount] = {};
     // Separator preceding each stat card (index 0 has none). Tracked so a hidden
     // card's flanking separators can be hidden too — otherwise they stack into a
@@ -169,6 +188,7 @@ private:
     QLabel*         dmgValue_[OverviewLayout::DmgCardCount]       = {};
     QLabel*         dmgUnit_[OverviewLayout::DmgCardCount]        = {};
     QLabel*         dmgStatus_[OverviewLayout::DmgCardCount]      = {};   // Spacious only
+    QLabel*         dmgValueB_[OverviewLayout::DmgCardCount]      = {};   // file B's line
     QVector<QFrame*> dmgSeps_;
 
     QSettings settings_{ "TrackNRace", "NativeRecorder" };

@@ -321,7 +321,12 @@ SessionPage::SessionPage(QWidget* parent)
 
     // Live track map fills the central area.
     trackMap_ = new TrackMapWidget;
-    lv->addWidget(trackMap_, 1);
+    mapRow_ = new QWidget;
+    auto* mapRowLayout = new QHBoxLayout(mapRow_);
+    mapRowLayout->setContentsMargins(0, 0, 0, 0);
+    mapRowLayout->setSpacing(0);
+    mapRowLayout->addWidget(trackMap_, 1);
+    lv->addWidget(mapRow_, 1);
     connect(trackMap_, &TrackMapWidget::fullscreenToggled, this,
             [this]{ setMapFullscreen(!mapFullscreen_); });
     // Enlarge/Restore Map button label follows the global toolbar-labels setting.
@@ -598,10 +603,12 @@ void SessionPage::buildSessionCards() {
     QHBoxLayout* sh = qobject_cast<QHBoxLayout*>(spStatsRow_->layout());
     clearLayout(sh);
     spCardValue_.clear();
+    spCardValueB_.clear();
     spCardUnit_.clear();
     for (int i = 0; i < SessionLayout::StatCardCount; ++i) sp_statCardFrames_[i] = nullptr;
     for (int i = 0; i < SessionLayout::StatCardCount - 1; ++i) sp_statCardDivs_[i] = nullptr;
-    spStatsRow_->setFixedHeight(cardsCompact_ ? 34 : cardsSpacious_ ? 100 : 68);
+    spStatsRow_->setFixedHeight((cardsCompact_ ? 34 : cardsSpacious_ ? 100 : 68) +
+                                (secondary_ ? (cardsCompact_ ? 16 : 18) : 0));
     // Compact cards carry their own 12px left margin, so the row's extra left inset
     // would over-indent the first card ("TOTAL LAPS") relative to the rest — drop it
     // in compact mode; the full two-line layout keeps its original inset.
@@ -643,6 +650,14 @@ void SessionPage::buildSessionCards() {
             if (c.isValid()) out->setStyleSheet("color:" + c.name() + ";");
         }
         spCardValue_[key] = out;
+        // Second file (Session 1): file B's value a size smaller under A's.
+        QLabel* outB = nullptr;
+        if (secondary_) {
+            outB = new QLabel("—");
+            QFont bf; bf.setPointSize(compact ? 8 : cardsSpacious_ ? 13 : 9); bf.setBold(true);
+            outB->setFont(bf);
+            spCardValueB_[key] = outB;
+        }
         if (compact) {
             // Two-value card: label left, value (+ unit) pinned right.
             QHBoxLayout* cl = new QHBoxLayout(card);
@@ -650,8 +665,22 @@ void SessionPage::buildSessionCards() {
             cl->setSpacing(4);
             cl->addWidget(capLbl);
             cl->addStretch();
-            cl->addWidget(out);
-            if (unitLbl) cl->addWidget(unitLbl, 0, Qt::AlignBottom);
+            QHBoxLayout* valueRow = new QHBoxLayout;
+            valueRow->setContentsMargins(0, 0, 0, 0);
+            valueRow->setSpacing(4);
+            valueRow->addWidget(out);
+            if (unitLbl) valueRow->addWidget(unitLbl, 0, Qt::AlignBottom);
+            if (outB) {
+                // File B's value stacked under file A's.
+                QVBoxLayout* stack = new QVBoxLayout;
+                stack->setContentsMargins(0, 0, 0, 0);
+                stack->setSpacing(0);
+                stack->addLayout(valueRow);
+                stack->addWidget(outB, 0, Qt::AlignRight);
+                cl->addLayout(stack);
+            } else {
+                cl->addLayout(valueRow);
+            }
         } else {
             QVBoxLayout* v = new QVBoxLayout(card);
             v->setContentsMargins(12, 6, 12, 6);
@@ -673,6 +702,7 @@ void SessionPage::buildSessionCards() {
                 v->addWidget(out);
                 if (unitLbl) v->addWidget(unitLbl);
             }
+            if (outB) v->addWidget(outB);
             v->addStretch();
         }
         return card;
@@ -1465,4 +1495,71 @@ void SessionPage::applyLayout(const SessionLayout& L) {
 void SessionPage::applyAndSaveLayout(const SessionLayout& L) {
     applyLayout(L);
     saveLayout(L);
+}
+
+// ── Second file ────────────────────────────────────────────────────────────
+
+void SessionPage::setSecondaryShown(bool on) {
+    if (secondary_ == on) return;
+    secondary_ = on;
+    buildSessionCards();
+    if (on && !trackMapB_) {
+        mapDividerB_ = new QFrame(mapRow_);
+        mapDividerB_->setFrameShape(QFrame::VLine);
+        mapDividerB_->setFrameShadow(QFrame::Plain);
+        mapDividerB_->setForegroundRole(QPalette::Mid);
+        trackMapB_ = new TrackMapWidget(mapRow_);
+        trackMapB_->setDark(QApplication::palette().color(QPalette::Window).lightness() < 128);
+        auto* row = static_cast<QHBoxLayout*>(mapRow_->layout());
+        row->addWidget(mapDividerB_);
+        row->addWidget(trackMapB_, 1);
+        mapTrackIdB_ = -1;
+    } else if (!on && trackMapB_) {
+        trackMapB_->deleteLater();
+        mapDividerB_->deleteLater();
+        trackMapB_ = nullptr;
+        mapDividerB_ = nullptr;
+    }
+}
+
+void SessionPage::updateSecondary(const tnrp::SessionRow* session, const TimingRow* timing,
+                                  const tnrp::ParticipantsRow* participants, const PositionsRow* positions) {
+    if (!secondary_) return;
+    auto set = [this](const QString& key, const QString& text, const QColor& color = QColor()) {
+        if (QLabel* label = spCardValueB_.value(key)) {
+            setLabelText(label, text);
+            label->setStyleSheet(color.isValid() ? "color:" + color.name() + ";" : QString());
+        }
+    };
+    if (session) {
+        const int totalLaps = session->total_laps;
+        set("totalLaps", totalLaps > 0 ? QString::number(totalLaps) : "—");
+        set("pitSpeed", QString::number(session->pit_speed_limit) + " km/h", tnr::cardColor("session.pitSpeed"));
+        set("pitWindow", session->pit_stop_window_ideal_lap > 0 && session->pit_stop_window_latest_lap > 0
+            ? QString("L%1–%2").arg(session->pit_stop_window_ideal_lap).arg(session->pit_stop_window_latest_lap) : "—",
+            tnr::cardColor("session.pitWindow"));
+        set("rejoin", session->pit_stop_rejoin_position > 0 ? QString("P%1").arg(session->pit_stop_rejoin_position) : "—",
+            tnr::cardColor("session.rejoin"));
+        set("trackTemp", QString::number(session->track_temp) + "°C", tnr::cardColor("session.trackTemp", session->track_temp));
+        set("airTemp", QString::number(session->air_temp) + "°C", tnr::cardColor("session.airTemp", session->air_temp));
+        set("trackLen", session->track_length_m > 0 ? QString::number(session->track_length_m / 1000.0, 'f', 3) + " km" : "—");
+        const int tod = int(session->time_of_day), h24 = (tod / 60) % 24, h12 = (h24 % 12) ? (h24 % 12) : 12;
+        set("timeOfDay", QString("%1:%2 %3").arg(h12).arg(tod % 60, 2, 10, QChar('0')).arg(h24 >= 12 ? "PM" : "AM"));
+        QString remaining = QStringLiteral("—");
+        if (timing)
+            for (const TimingCar& car : timing->cars)
+                if (car.idx == timing->player_idx) {
+                    if (totalLaps > 0 && car.lap_num > 0) remaining = QString::number(std::max(totalLaps - car.lap_num + 1, 0));
+                    break;
+                }
+        set("remaining", remaining);
+        if (trackMapB_ && session->track_id >= 0 && session->track_id != mapTrackIdB_) {
+            trackMapB_->setTrack(session->track_id);
+            mapTrackIdB_ = session->track_id;
+        }
+    }
+    if (trackMapB_) {
+        if (participants) trackMapB_->setParticipants(*participants);
+        if (positions) trackMapB_->setPositions(*positions);
+    }
 }

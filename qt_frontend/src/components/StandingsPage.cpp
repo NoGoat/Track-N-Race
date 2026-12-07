@@ -1,4 +1,5 @@
 #include "StandingsPage.h"
+#include "UnderlineTabBar.h"
 #include "../Labels.h"
 #include "PageUiHelpers.h"
 #include "TyreHelpers.h"
@@ -324,7 +325,12 @@ StandingsPage::StandingsPage(QWidget* parent)
         emit driverLapsRequested(car);
     });
 
-    hbox->addWidget(timingTable_, 1);
+    towerColumn_ = new QWidget;
+    auto* towerLayout = new QVBoxLayout(towerColumn_);
+    towerLayout->setContentsMargins(0, 0, 0, 0);
+    towerLayout->setSpacing(0);
+    towerLayout->addWidget(timingTable_, 1);
+    hbox->addWidget(towerColumn_, 1);
 
     hbox->addWidget(sidebarDivider_ = tnrui::vline());
     hbox->addWidget(sidebar_ = buildRacePanel());
@@ -1167,4 +1173,28 @@ void StandingsPage::rebuildRacePanel() {
     sidebar_ = buildRacePanel();
     layout->addWidget(sidebar_);
     applyLayout();
+}
+
+void StandingsPage::setFileTabs(const QString& labelA, const QString& labelB) {
+    if (fileTabs_) {
+        fileTabs_->deleteLater();
+        fileTabs_ = nullptr;
+    }
+    const int previous = shownFile_;
+    if (labelB.isEmpty()) {
+        shownFile_ = 0;
+        if (previous != 0) emit shownFileChanged(0);
+        return;
+    }
+    fileTabs_ = new UnderlineTabBar(towerColumn_);
+    fileTabs_->addTab(labelA);
+    fileTabs_->addTab(labelB);
+    fileTabs_->setBottomBorder(true);
+    fileTabs_->setCurrentIndex(shownFile_);
+    static_cast<QVBoxLayout*>(towerColumn_->layout())->insertWidget(0, fileTabs_);
+    connect(fileTabs_, &UnderlineTabBar::tabClicked, this, [this](int index) {
+        if (index == shownFile_) return;
+        shownFile_ = index;
+        emit shownFileChanged(index);
+    });
 }

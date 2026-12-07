@@ -1,5 +1,6 @@
 #include "MiscPage.h"
 #include "MiscChartsWidget.h"
+#include "SplitChartHost.h"
 
 #include <QVBoxLayout>
 
@@ -14,7 +15,8 @@ MiscPage::MiscPage(SessionModel* model, QWidget* parent)
     // / OpenGL context / replot) — see MiscChartsWidget.
     charts_ = new MiscChartsWidget;
     charts_->setModel(model);
-    vbox->addWidget(charts_, 1);
+    chartHost_ = new SplitChartHost(charts_);
+    vbox->addWidget(chartHost_, 1);
 
     applyLayout(loadLayout());
 }
@@ -47,14 +49,15 @@ void MiscPage::saveLayout(const MiscLayout& L)
 
 void MiscPage::applyLayout(const MiscLayout& L)
 {
-    if (!charts_) return;
     const bool g = splitLayout(true), ride = splitLayout(false);
-    charts_->setSectionVisible(0, !g && L.showGForce);
-    charts_->setSectionVisible(1, !ride && L.showRideHeight);
-    charts_->setSectionVisible(2, g && L.showGLateral);
-    charts_->setSectionVisible(3, g && L.showGLongitudinal);
-    charts_->setSectionVisible(4, ride && L.showRideFront);
-    charts_->setSectionVisible(5, ride && L.showRideRear);
+    eachChart([&](MiscChartsWidget* charts) {
+        charts->setSectionVisible(0, !g && L.showGForce);
+        charts->setSectionVisible(1, !ride && L.showRideHeight);
+        charts->setSectionVisible(2, g && L.showGLateral);
+        charts->setSectionVisible(3, g && L.showGLongitudinal);
+        charts->setSectionVisible(4, ride && L.showRideFront);
+        charts->setSectionVisible(5, ride && L.showRideRear);
+    });
 }
 
 void MiscPage::applyAndSaveLayout(const MiscLayout& L)
@@ -103,10 +106,32 @@ void MiscPage::setCurrentTime(float t)
 
 void MiscPage::setWindowSeconds(float secs)
 {
-    if (charts_) charts_->setWindowSeconds(secs);
+    windowSeconds_ = secs;
+    eachChart([&](MiscChartsWidget* charts) { charts->setWindowSeconds(secs); });
 }
 
 void MiscPage::setGraphSectionTable(int section, bool table)
 {
     if (charts_) charts_->setSectionViewMode(section, table);
+}
+
+void MiscPage::setSecondaryModel(SessionModel* model)
+{
+    if (!model) {
+        chartsB_ = nullptr;
+        chartHost_->setSecondary(nullptr);
+        return;
+    }
+    if (chartsB_) return;
+    chartsB_ = new MiscChartsWidget;
+    chartsB_->setModel(model);
+    chartsB_->setPlaybackMode(true);
+    chartsB_->setWindowSeconds(windowSeconds_);
+    chartHost_->setSecondary(chartsB_);
+    applyLayout(loadLayout());
+}
+
+void MiscPage::setSecondaryTime(float t)
+{
+    if (chartsB_) chartsB_->setCurrentTime(t);
 }

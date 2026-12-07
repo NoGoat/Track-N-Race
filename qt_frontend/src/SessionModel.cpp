@@ -873,16 +873,15 @@ ChartWindow SessionModel::effectiveChartWindow(tnr::GraphSection section) const 
 void SessionModel::setGlobalChartWindow(ChartWindow window) {
     bool changed = globalWindow_ != window;
     globalWindow_ = window;
-    QSettings settings("TrackNRace", "NativeRecorder");
-    settings.setValue("ui/chartWindow/global", chartWindowKey(window));
+    saveSetting("ui/chartWindow/global", chartWindowKey(window));
     for (int i = 0; i < windowOverrides_.size(); ++i) {
         const auto section = static_cast<tnr::GraphSection>(i);
         if (windowOverrides_[i] >= 0) changed = true;
         if (referenceLaps_[i] > 0) changed = true;
         windowOverrides_[i] = -1;
         referenceLaps_[i] = 0;
-        settings.remove(chartWindowOverrideKey(section));
-        settings.remove(chartReferenceLapKey(section));
+        removeSetting(chartWindowOverrideKey(section));
+        removeSetting(chartReferenceLapKey(section));
     }
     if (changed) emit chartConfigurationChanged();
 }
@@ -893,9 +892,8 @@ void SessionModel::setChartWindow(tnr::GraphSection section, ChartWindow window)
     const int value = window == globalWindow_ ? -1 : static_cast<int>(window);
     if (windowOverrides_[i] == value) return;
     windowOverrides_[i] = value;
-    QSettings s("TrackNRace", "NativeRecorder");
-    if (value < 0) s.remove(chartWindowOverrideKey(section));
-    else s.setValue(chartWindowOverrideKey(section), chartWindowKey(window));
+    if (value < 0) removeSetting(chartWindowOverrideKey(section));
+    else saveSetting(chartWindowOverrideKey(section), chartWindowKey(window));
     emit chartConfigurationChanged();
 }
 
@@ -908,12 +906,11 @@ int SessionModel::referenceLap(tnr::GraphSection section) const {
 void SessionModel::setGlobalReferenceLap(int lapNum) {
     bool changed = globalReferenceLap_ != lapNum;
     globalReferenceLap_ = lapNum;
-    QSettings settings("TrackNRace", "NativeRecorder");
-    settings.setValue("ui/chartReferenceLap/global", lapNum);
+    saveSetting("ui/chartReferenceLap/global", lapNum);
     for (int i = 0; i < referenceLaps_.size(); ++i) {
         if (referenceLaps_[i] > 0) changed = true;
         referenceLaps_[i] = 0;
-        settings.remove(chartReferenceLapKey(static_cast<tnr::GraphSection>(i)));
+        removeSetting(chartReferenceLapKey(static_cast<tnr::GraphSection>(i)));
     }
     if (changed) emit chartConfigurationChanged();
 }
@@ -924,9 +921,8 @@ void SessionModel::setReferenceLap(tnr::GraphSection section, int lapNum) {
     const int value = lapNum == globalReferenceLap_ ? 0 : lapNum;
     if (referenceLaps_[i] == value) return;
     referenceLaps_[i] = value;
-    QSettings settings("TrackNRace", "NativeRecorder");
-    if (value > 0) settings.setValue(chartReferenceLapKey(section), value);
-    else settings.remove(chartReferenceLapKey(section));
+    if (value > 0) saveSetting(chartReferenceLapKey(section), value);
+    else removeSetting(chartReferenceLapKey(section));
     emit chartConfigurationChanged();
 }
 
@@ -955,14 +951,13 @@ bool SessionModel::lapCoordinatesAvailable() const {
 
 bool SessionModel::discardUnavailableChartOverrides() {
     bool changed = false;
-    QSettings settings("TrackNRace", "NativeRecorder");
     const bool coordinates = lapCoordinatesAvailable();
     for (int i = 0; i < windowOverrides_.size(); ++i) {
         const auto section = static_cast<tnr::GraphSection>(i);
         if (windowOverrides_[i] >= 0 && !chartWindowIsAvailable(
                 static_cast<ChartWindow>(windowOverrides_[i]), coordinates, playbackMode_)) {
             windowOverrides_[i] = -1;
-            settings.remove(chartWindowOverrideKey(section));
+            removeSetting(chartWindowOverrideKey(section));
             changed = true;
         }
         const ChartWindow effective = windowOverrides_[i] >= 0
@@ -971,7 +966,7 @@ bool SessionModel::discardUnavailableChartOverrides() {
             (effective != ChartWindow::SelectedLap ||
              !chartWindowIsAvailable(effective, coordinates, playbackMode_))) {
             referenceLaps_[i] = 0;
-            settings.remove(chartReferenceLapKey(section));
+            removeSetting(chartReferenceLapKey(section));
             changed = true;
         }
     }
@@ -981,23 +976,22 @@ bool SessionModel::discardUnavailableChartOverrides() {
 void SessionModel::setSectorBoundaries(bool on) {
     if (sectorBoundaries_ == on) return;
     sectorBoundaries_ = on;
-    QSettings("TrackNRace", "NativeRecorder").setValue("ui/chartSectorBoundaries", on);
+    saveSetting("ui/chartSectorBoundaries", on);
     emit chartConfigurationChanged();
 }
 
 void SessionModel::setCursorSync(bool on) {
     if (cursorSync_ == on) return;
     cursorSync_ = on;
-    QSettings("TrackNRace", "NativeRecorder").setValue("ui/chartCursorSync", on);
+    saveSetting("ui/chartCursorSync", on);
     emit chartConfigurationChanged();
 }
 
 void SessionModel::setSecondaryCrosshairs(bool vertical, bool horizontal) {
     secondaryVertical_ = vertical;
     secondaryHorizontal_ = horizontal;
-    QSettings s("TrackNRace", "NativeRecorder");
-    s.setValue("ui/chartSecondaryVertical", vertical);
-    s.setValue("ui/chartSecondaryHorizontal", horizontal);
+    saveSetting("ui/chartSecondaryVertical", vertical);
+    saveSetting("ui/chartSecondaryHorizontal", horizontal);
     emit chartConfigurationChanged();
 }
 
@@ -1010,7 +1004,7 @@ void SessionModel::setDynamicYAxis(tnr::GraphSection section, bool dynamic) {
     const int i = static_cast<int>(section);
     if (i < 0 || i >= dynamicYAxes_.size() || dynamicYAxes_[i] == dynamic) return;
     dynamicYAxes_[i] = dynamic;
-    QSettings("TrackNRace", "NativeRecorder").setValue(chartYAxisKey(section), dynamic);
+    saveSetting(chartYAxisKey(section), dynamic);
     emit chartConfigurationChanged();
 }
 
@@ -1018,8 +1012,7 @@ void SessionModel::setAnalysisDynamicYAxis(const QString& scaleKey, bool dynamic
     if (scaleKey.isEmpty() || analysisDynamicYAxes_.contains(scaleKey) == dynamic) return;
     if (dynamic) analysisDynamicYAxes_.insert(scaleKey);
     else analysisDynamicYAxes_.remove(scaleKey);
-    QSettings("TrackNRace", "NativeRecorder")
-        .setValue(QStringLiteral("ui/chartYAxis/analysis/") + scaleKey, dynamic);
+    saveSetting(QStringLiteral("ui/chartYAxis/analysis/") + scaleKey, dynamic);
     emit chartConfigurationChanged();
 }
 
@@ -1148,16 +1141,15 @@ void SessionModel::setPlaybackCatalog(const tnrp::PlaybackLapBlocksRow& catalog)
     };
     const int defaultLap = catalogHasLap(1) ? 1 : (d_.laps.isEmpty() ? 0 : d_.laps.first().lapNum);
     bool referenceChanged = false;
-    QSettings settings("TrackNRace", "NativeRecorder");
     if (!catalogHasLap(globalReferenceLap_)) {
         globalReferenceLap_ = defaultLap;
-        settings.setValue("ui/chartReferenceLap/global", globalReferenceLap_);
+        saveSetting("ui/chartReferenceLap/global", globalReferenceLap_);
         referenceChanged = true;
     }
     for (int i = 0; i < referenceLaps_.size(); ++i) {
         if (referenceLaps_[i] <= 0 || catalogHasLap(referenceLaps_[i])) continue;
         referenceLaps_[i] = 0;
-        settings.remove(chartReferenceLapKey(static_cast<tnr::GraphSection>(i)));
+        removeSetting(chartReferenceLapKey(static_cast<tnr::GraphSection>(i)));
         referenceChanged = true;
     }
 
@@ -1417,4 +1409,28 @@ const LapBlock* SessionModel::chartReferenceLap(ChartWindow window, int selected
     else if (window == ChartWindow::SelectedLap) lapNum = selectedLap;
     if (lapNum <= 0) return nullptr;
     return playbackMode_ ? playbackLapData(lapNum) : d_.lapByNum(lapNum);
+}
+
+void SessionModel::copyChartConfiguration(const SessionModel& other) {
+    globalWindow_ = other.globalWindow_;
+    windowOverrides_ = other.windowOverrides_;
+    referenceLaps_ = other.referenceLaps_;
+    globalReferenceLap_ = other.globalReferenceLap_;
+    dynamicYAxes_ = other.dynamicYAxes_;
+    analysisDynamicYAxes_ = other.analysisDynamicYAxes_;
+    sectorBoundaries_ = other.sectorBoundaries_;
+    cursorSync_ = other.cursorSync_;
+    secondaryVertical_ = other.secondaryVertical_;
+    secondaryHorizontal_ = other.secondaryHorizontal_;
+    emit chartConfigurationChanged();
+}
+
+// The second file's model follows the primary one's configuration and never
+// writes it, so nothing done on file B changes the saved chart settings.
+void SessionModel::saveSetting(const QString& key, const QVariant& value) const {
+    if (persistent_) QSettings("TrackNRace", "NativeRecorder").setValue(key, value);
+}
+
+void SessionModel::removeSetting(const QString& key) const {
+    if (persistent_) QSettings("TrackNRace", "NativeRecorder").remove(key);
 }

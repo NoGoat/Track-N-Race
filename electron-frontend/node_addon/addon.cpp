@@ -11,6 +11,8 @@
 #include <tnrp/NetworkSetup.h>
 #include <tnrp/RowPairing.h>
 #include <tnrp/Updates.h>
+#include <tnrp/RecordingNames.h>
+#include <tnrp/SecondaryStream.h>
 #include <tnrp/TnrdReader.h>
 #include <tnrp/TeamColors.h>
 #include <tnrp/TrackMaps.h>
@@ -301,140 +303,28 @@ private:
     std::vector<uint8_t> v6HistoryTypes_;
 };
 
-// File B's rows at its moment on the lap-synced playhead, streamed the way the
-// engine streams file A's (Engine::playbackLoop). The engine's merged clock
-// sets where B is (Engine::setMergedPlayheadCallback); this keeps a playback
-// cursor on its own handle on B's file, reads forward to there with
-// pullUntilSplit() every 16 ms, and pushes what it read as one batch per tick.
-//
-// Like A's seek, a jump (backwards, more than a second ahead, a new driver, a
-// restart, a longer history wanted) first sends a flush: the followed car's
-// history to the new time as column blocks (the seek flush's format) and the
-// newest row of every family at that time; the stream then carries on from
-// there. The history starts at the followed car's lap, or, for the families
-// B's longer windows show (time windows, Stint and All Laps, Trends), as far
-// back as those need, as A's history covers its widest visible window.
-// Rows: session, timing, participants and positions for every car; the
-// followed car's telemetry, status, damage, lap, motion and tyre sets; and its
-// completed laps with their ERS and fuel (lap_trends), at each new lap, as the
-// engine pushes A's lap history.
+// File B's rows at its moment on the lap-synced playhead (tnrp::SecondaryStream,
+// shared with the other frontends), handed to the renderer through a
+// thread-safe function as one message per batch.
 class SecondaryStream {
 public:
-    struct Batch {
-        std::string json;                 // newline-joined rows
-        std::vector<uint8_t> binary;      // packed hot rows (decodeBinaryBatch)
-        // The followed car's lap at the batch's end, and where it started.
-        int lapNum = 0;
-        float lapStart = 0.0f;
-        float time = 0.0f;
-        // A flush: the lap's history from lapStart to `time`, and the longer
-        // families' from longFrom; the stream's rows carry on after it.
-        bool flush = false;
-        std::vector<uint8_t> history;     // column blocks; empty without V6 history
-        std::vector<uint8_t> longHistory;
-        float longFrom = 0.0f;
-        // A recording without column history (before V6) flushes as A's seek
-        // does for those: packed hot rows and the rest as JSON, both spans.
-        std::vector<uint8_t> historyBinary;
-        std::string historyJson;
-    };
-
-    SecondaryStream() : thread_([this] { loop(); }) {}
+    SecondaryStream() {
+        stream_.setBatchCallback([this](std::unique_ptr<tnrp::SecondaryStreamBatch> batch) { deliver(std::move(batch)); });
+    }
     ~SecondaryStream() {
-        run_.store(false);
-        if (thread_.joinable()) thread_.join();
+        stream_.setBatchCallback({});   // waits for a batch being delivered
         std::lock_guard<std::mutex> lock(callbackMutex_);
         if (hasCallback_) callback_.Release();
     }
 
-    // On the load worker's thread, with B's analysis reader.
-    void open(const std::string& path) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        history_.reset();
-        reader_.close();
-        // Loaded as the engine loads file A in Electron (binaryPlayback and
-        // sparseV6Playback), so pullUntilSplit() hands out the same rows A's
-        // playback does: packed hot rows, sparse per-car patches.
-        reader_.setBinaryPlayback(true);
-        reader_.setSparseV6Playback(true);
-        reader_.setPlaybackRowMask(kRowMask, 0.0f);
-        tnrp::HeaderRow header;
-        loaded_ = reader_.load(path, header);
-        hasMguh_ = loaded_ && tnrp::hasMguh(tnrp::presentationFormat(
-            header.protocol >= 2024 ? static_cast<uint16_t>(header.protocol) : 2025,
-            header.regulations_2026, header.formula));
-        if (!loaded_) {
-            std::fprintf(stderr, "[analysis] second file stream did not open: %s\n", reader_.lastError().c_str());
-        } else {
-            std::string error;
-            history_ = reader_.openHistoryReader(&error);
-            if (!history_ && !error.empty())
-                std::fprintf(stderr, "[analysis] second file stream has no column history: %s\n", error.c_str());
-            if (driver_ >= 0) reader_.setPlaybackDriver(driver_, false, reader_.startTime());
-        }
-        cursor_ = NAN;
-        trendsLap_ = -1;
-        lastLapHistoryJson_.clear();
-        lapHistoryForce_ = true;
-        // A load starts with no focus car; the one selected is applied again.
-        focusPending_ = true;
-    }
-
-    void close() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        history_.reset();
-        reader_.close();
-        loaded_ = false;
-        cursor_ = NAN;
-        target_.store(NAN);
-    }
-
-    // B's session time at the playhead (the engine's merged clock).
-    void setTarget(float t) { target_.store(std::isfinite(t) ? t : NAN); }
-
-    // Whether a page shows B's streamed rows; the car followed in B (-1: its
-    // recorded player); and the families B's longer windows show (row type
-    // bits) with how far back (seconds; -1 the whole race; 0 none). Turning
-    // it on, another car or another history starts with a flush.
+    void open(const std::string& path) { stream_.open(path); }
+    void close() { stream_.close(); }
+    void setTarget(float t) { stream_.setTarget(t); }
     void configure(bool enabled, int driver, uint32_t longMask, float longSeconds) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        longMask &= kHistoryMask;
-        if (longMask == 0 || longSeconds == 0.0f) { longMask = 0; longSeconds = 0.0f; }
-        if (driver != driver_) {
-            driver_ = driver;
-            if (loaded_) reader_.setPlaybackDriver(driver, false, std::isfinite(cursor_) ? cursor_ : reader_.startTime());
-            cursor_ = NAN;
-            trendsLap_ = -1;
-        }
-        if (longMask != longMask_ || longSeconds != longSeconds_) {
-            longMask_ = longMask;
-            longSeconds_ = longSeconds;
-            cursor_ = NAN;
-        }
-        if (enabled && !enabled_) cursor_ = NAN;
-        enabled_ = enabled;
+        stream_.configure(enabled, driver, longMask, longSeconds);
     }
-
-    // The car selected in B's Standings tower (-1 when none), as
-    // Engine::playerSetFocusDriver for A: V6 playback reads a car's private
-    // status (ERS, fuel, DRS, brake bias) only for the focus car; the rest of
-    // the grid streams lap timing and tyres.
-    void setFocusDriver(int driverIndex) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (driverIndex == focusDriver_) return;
-        focusDriver_ = driverIndex;
-        focusPending_ = true;
-    }
-
-    // The car whose lap-times view is open on B (-1 when none), as
-    // Engine::setLapHistoryCar for A: its driver_lap_history row is pushed now
-    // and again only when it changes.
-    void setLapHistoryCar(int carIdx) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        lapHistoryCar_ = carIdx >= 0 && carIdx < kCarSlots ? carIdx : -1;
-        lastLapHistoryJson_.clear();
-        lapHistoryForce_ = true;
-    }
+    void setFocusDriver(int driverIndex) { stream_.setFocusDriver(driverIndex); }
+    void setLapHistoryCar(int carIdx) { stream_.setLapHistoryCar(carIdx); }
 
     void setCallback(Napi::Env env, Napi::Function fn) {
         std::lock_guard<std::mutex> lock(callbackMutex_);
@@ -445,202 +335,49 @@ public:
     }
 
 private:
-    // Row type bits (Engine.cpp rowTypeOf). The followed car's chart families
-    // (telemetry, status, damage, lap, motion, motion_ex), flushed as history
-    // on a jump:
-    static constexpr uint32_t kHistoryMask = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 11) | (1u << 12);
-    // ...and session, timing, participants, every car's status (the
-    // Standings tower's tyres), tyre sets, positions and each car's lap
-    // history (session_history_fastest: the fastest-lap holder in recordings
-    // without fastest_lap rows, as A's store finds it).
-    static constexpr uint32_t kRowMask = kHistoryMask | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 13) | (1u << 14);
-    // Car slots read for the lap-times view, as the engine's (Engine::liveLapHistoryRows_).
-    static constexpr int kCarSlots = 24;
+    using Batch = tnrp::SecondaryStreamBatch;
 
-    // Under mutex_: the followed car's history of `mask` over [from, to] as column blocks.
-    void readHistory(float from, float to, uint32_t mask, std::vector<uint8_t>& out) {
-        tnrp::TnrdReader::HistoryRequest request;
-        if (!history_ || mask == 0 || !reader_.rangeHistoryRequest(from, to, mask, driver_, {}, request)) return;
-        std::string error;
-        if (!history_->read(request, out, &error, {})) {
-            std::fprintf(stderr, "[analysis] second file flush read failed: %s\n", error.c_str());
-            out.clear();
-        }
-    }
-
-    // Under mutex_: a span's rows for a recording without column history, as
-    // the seek flush A's playback uses for those formats.
-    void readFlush(float target, float lapStart, uint32_t mask, bool all, float windowSeconds, Batch& out) {
-        if (mask == 0) return;
-        const auto flush = reader_.seekFlush(target, lapStart, all, mask, windowSeconds, false);
-        if (flush.binaryStore && flush.binaryEnd > flush.binaryBegin)
-            out.historyBinary.insert(out.historyBinary.end(), flush.binaryStore->begin() + flush.binaryBegin,
-                                     flush.binaryStore->begin() + flush.binaryEnd);
-        out.historyJson += flush.coldJson;
-        if (!out.historyJson.empty() && out.historyJson.back() != '\n') out.historyJson.push_back('\n');
-    }
-
-    // Under mutex_: the flush for a jump to `target`.
-    void flushTo(float target, Batch& out) {
-        out.flush = true;
-        const uint32_t lapMask = kHistoryMask & ~longMask_;
-        if (longMask_)
-            out.longFrom = longSeconds_ < 0.0f ? reader_.startTime()
-                : std::max(reader_.startTime(), std::min(out.lapStart, target - longSeconds_));
-        if (history_) {
-            readHistory(out.lapStart, target, lapMask, out.history);
-            if (longMask_) readHistory(out.longFrom, target, longMask_, out.longHistory);
-        } else {
-            readFlush(target, out.lapStart, lapMask, false, 0.0f, out);
-            if (longMask_) readFlush(target, out.lapStart, longMask_, longSeconds_ < 0.0f,
-                                     longSeconds_ > 0.0f ? target - out.longFrom : 0.0f, out);
-        }
-        std::vector<uint8_t> types;
-        for (uint8_t type = 1; type < 16; ++type)
-            if (kRowMask & (1u << type)) types.push_back(type);
-        for (auto& [type, line] : reader_.latestOfTypesTagged(target, types)) {
-            out.json += line;
-            out.json.push_back('\n');
-        }
-        reader_.setCursor(target);
-    }
-
-    void loop() {
-        while (run_.load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            const float target = target_.load();
-            if (!std::isfinite(target)) continue;
-            auto batch = std::make_unique<Batch>();
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (!loaded_ || !enabled_) continue;
-                // A new focus car: its private families join the playback lanes
-                // from where the stream is, and its status is sent at once, as
-                // Engine::playerSetFocusDriver does (v6FocusStatusSnapshot).
-                const bool focusChanged = focusPending_;
-                if (focusPending_) {
-                    focusPending_ = false;
-                    reader_.setV6FocusDriver(focusDriver_, std::isfinite(cursor_) ? cursor_ : target);
-                }
-                const bool jump = !std::isfinite(cursor_) || target < cursor_ || target > cursor_ + 1.0f;
-                batch->time = target;
-                batch->lapStart = target;
-                reader_.currentLapAt(target, batch->lapStart, batch->lapNum);
-                if (jump) {
-                    flushTo(target, *batch);
-                } else if (target > cursor_) {
-                    uint32_t seen = 0;
-                    reader_.pullUntilSplit(target, batch->json, batch->binary, seen);
-                }
-                cursor_ = target;
-                if (focusChanged) {
-                    for (auto& row : reader_.v6FocusStatusSnapshot(target)) {
-                        batch->json += row;
-                        batch->json.push_back('\n');
+    void deliver(std::unique_ptr<Batch> batch) {
+        std::lock_guard<std::mutex> lock(callbackMutex_);
+        if (!hasCallback_) return;
+        Batch* data = batch.release();
+        const auto status = callback_.NonBlockingCall(data, [](Napi::Env env, Napi::Function cb, Batch* d) {
+            if (env != nullptr && cb != nullptr) {
+                try {
+                    Napi::Object message = Napi::Object::New(env);
+                    message.Set("json", Napi::String::New(env, d->json));
+                    message.Set("time", d->time);
+                    message.Set("lapNum", d->lapNum);
+                    message.Set("lapStart", d->lapStart);
+                    if (!d->binary.empty())
+                        message.Set("binary", Napi::Buffer<uint8_t>::Copy(env, d->binary.data(), d->binary.size()));
+                    if (d->flush) {
+                        message.Set("flush", true);
+                        if (!d->history.empty())
+                            message.Set("history", Napi::Buffer<uint8_t>::Copy(env, d->history.data(), d->history.size()));
+                        if (!d->longHistory.empty()) {
+                            message.Set("longHistory", Napi::Buffer<uint8_t>::Copy(env, d->longHistory.data(), d->longHistory.size()));
+                            message.Set("longFrom", d->longFrom);
+                        }
+                        if (!d->historyBinary.empty())
+                            message.Set("historyBinary", Napi::Buffer<uint8_t>::Copy(env, d->historyBinary.data(), d->historyBinary.size()));
+                        if (!d->historyJson.empty())
+                            message.Set("historyJson", Napi::String::New(env, d->historyJson));
                     }
-                }
-                // The fastest-lap holder, which V6 recordings derive from their
-                // lap summaries, as the engine sends A's
-                // (Engine::playbackFastestLapRowLocked): on a flush and when it
-                // changes. Other formats find it from session_history_fastest.
-                tnrp::FastestLapRow fastest;
-                if (reader_.v6FastestLapAt(target, fastest) && (jump || fastest.car_idx != fastestCar_)) {
-                    fastestCar_ = fastest.car_idx;
-                    std::string row;
-                    (void)glz::write_json(fastest, row);
-                    batch->json += row;
-                    batch->json.push_back('\n');
-                }
-                // The lap-times view's car: its driver_lap_history row, as the
-                // engine pushes A's (Engine::lapHistoryRowLocked): when claimed or
-                // on a jump, and when the cursor passes a lap end if it changed.
-                if (lapHistoryCar_ >= 0 && (jump || lapHistoryForce_ || target >= nextLapHistoryCheck_)) {
-                    const bool force = jump || lapHistoryForce_;
-                    lapHistoryForce_ = false;
-                    nextLapHistoryCheck_ = reader_.v6NextLapEndAfter(target);
-                    const auto history = tnrp::buildDriverLapHistory(lapHistoryCar_, kCarSlots,
-                        [&](int car, int* stintStartLap) {
-                            auto row = reader_.driverLapHistory(car, target);
-                            if (stintStartLap) *stintStartLap = row.stint_start_lap;
-                            return std::move(row.laps);
-                        });
-                    std::string row;
-                    (void)glz::write_json(history, row);
-                    if (force || row != lastLapHistoryJson_) {
-                        lastLapHistoryJson_ = row;
-                        batch->json += row;
-                        batch->json.push_back('\n');
-                    }
-                }
-                // The followed car's completed laps, on a flush and at each new lap.
-                if (jump || batch->lapNum != trendsLap_) {
-                    trendsLap_ = batch->lapNum;
-                    batch->json += reader_.lapTrendsMessage(driver_, target, hasMguh_);
-                    batch->json.push_back('\n');
+                    cb.Call({ message });
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "[addon] second file stream callback failed: %s\n", e.what());
                 }
             }
-            if (!batch->flush && batch->json.empty() && batch->binary.empty()) continue;
-            std::lock_guard<std::mutex> lock(callbackMutex_);
-            if (!hasCallback_) continue;
-            Batch* data = batch.release();
-            const auto status = callback_.NonBlockingCall(data, [](Napi::Env env, Napi::Function cb, Batch* d) {
-                if (env != nullptr && cb != nullptr) {
-                    try {
-                        Napi::Object message = Napi::Object::New(env);
-                        message.Set("json", Napi::String::New(env, d->json));
-                        message.Set("time", d->time);
-                        message.Set("lapNum", d->lapNum);
-                        message.Set("lapStart", d->lapStart);
-                        if (!d->binary.empty())
-                            message.Set("binary", Napi::Buffer<uint8_t>::Copy(env, d->binary.data(), d->binary.size()));
-                        if (d->flush) {
-                            message.Set("flush", true);
-                            if (!d->history.empty())
-                                message.Set("history", Napi::Buffer<uint8_t>::Copy(env, d->history.data(), d->history.size()));
-                            if (!d->longHistory.empty()) {
-                                message.Set("longHistory", Napi::Buffer<uint8_t>::Copy(env, d->longHistory.data(), d->longHistory.size()));
-                                message.Set("longFrom", d->longFrom);
-                            }
-                            if (!d->historyBinary.empty())
-                                message.Set("historyBinary", Napi::Buffer<uint8_t>::Copy(env, d->historyBinary.data(), d->historyBinary.size()));
-                            if (!d->historyJson.empty())
-                                message.Set("historyJson", Napi::String::New(env, d->historyJson));
-                        }
-                        cb.Call({ message });
-                    } catch (const std::exception& e) {
-                        std::fprintf(stderr, "[addon] second file stream callback failed: %s\n", e.what());
-                    }
-                }
-                delete d;
-            });
-            if (status != napi_ok) delete data;
-        }
+            delete d;
+        });
+        if (status != napi_ok) delete data;
     }
 
-    std::mutex mutex_;
-    tnrp::TnrdReader reader_;
-    std::unique_ptr<tnrp::TnrdReader::HistoryReader> history_;
-    bool loaded_ = false;
-    bool enabled_ = false;
-    bool hasMguh_ = false;
-    int driver_ = -1;
-    uint32_t longMask_ = 0;
-    float longSeconds_ = 0.0f;
-    int trendsLap_ = -1;          // the lap the last lap_trends was sent at
-    int fastestCar_ = -2;         // the fastest-lap holder last sent (-2: none)
-    int lapHistoryCar_ = -1;      // the lap-times view's car (-1: none)
-    int focusDriver_ = -1;        // the car selected in B's tower (-1: none)
-    bool focusPending_ = false;   // apply focusDriver_ on the next tick
-    bool lapHistoryForce_ = false;  // send its row on the next tick
-    float nextLapHistoryCheck_ = std::numeric_limits<float>::infinity();
-    std::string lastLapHistoryJson_;
-    float cursor_ = NAN;         // the time the stream has delivered through
-    std::atomic<float> target_{NAN};
-    std::atomic<bool> run_{true};
     std::mutex callbackMutex_;
     Napi::ThreadSafeFunction callback_;
     bool hasCallback_ = false;
-    std::thread thread_;          // last: starts once everything above exists
+    tnrp::SecondaryStream stream_;   // last: its thread stops before the callback goes
 };
 
 struct AnalysisReaderState {
@@ -3070,6 +2807,11 @@ Napi::Value UpdateCompareVersions(const Napi::CallbackInfo& info) {
     return order ? Napi::Number::New(info.Env(), *order) : info.Env().Null();
 }
 
+// recordingFileLabelsJson(fileA, fileB) -> string JSON {dateA, dateB, sessionA, sessionB}
+Napi::Value RecordingFileLabelsJson(const Napi::CallbackInfo& info) {
+    return Napi::String::New(info.Env(), tnrp::recordingFileLabelsJson(StringArg(info, 0), StringArg(info, 1)));
+}
+
 // updateVerifyFile(path, sha512, size) -> Promise<string>: "" when it matches.
 Napi::Value UpdateVerifyFile(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
@@ -3103,6 +2845,7 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
     exports.Set("updateInstallPath", Napi::Function::New(env, UpdateInstallPath));
     exports.Set("updateEvaluateJson", Napi::Function::New(env, UpdateEvaluateJson));
     exports.Set("updateCompareVersions", Napi::Function::New(env, UpdateCompareVersions));
+    exports.Set("recordingFileLabelsJson", Napi::Function::New(env, RecordingFileLabelsJson));
     exports.Set("updateVerifyFile", Napi::Function::New(env, UpdateVerifyFile));
     return exports;
 }

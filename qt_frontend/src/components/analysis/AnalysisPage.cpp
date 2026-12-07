@@ -15,6 +15,7 @@
 #include "../UnderlineTabBar.h"
 #include "../TyreHelpers.h"
 #include "../../AnalysisFileReader.h"
+#include "../../SecondaryFile.h"
 #include "../../IconUtils.h"
 #include "../../SessionModel.h"
 #include "../../TnrdPlayer.h"
@@ -116,7 +117,6 @@ AnalysisLapChoice lapChoiceFor(const LapBlock& lap, int fastestLapNum) {
 AnalysisPage::AnalysisPage(SessionModel* model, QWidget* parent)
     : QWidget(parent), model_(model) {
     seriesModel_ = new AnalysisSeriesModel(this);
-    secondaryReader_ = new AnalysisFileReader(this);
 
     buildToolBar();
 
@@ -208,23 +208,6 @@ AnalysisPage::AnalysisPage(SessionModel* model, QWidget* parent)
     for (AnalysisLapSlot* slot : {compareSlot_, lapBSlot_})
         connect(slot, &AnalysisLapSlot::colorPicked, this, &AnalysisPage::setComparisonColor);
 
-    connect(openSecondary_, &QAction::triggered, this, [this] { loadSecondaryFile(); });
-    connect(removeSecondary_, &QAction::triggered, this, [this] { clearSecondaryFile(true); });
-    connect(secondaryReader_, &AnalysisFileReader::catalogLoaded, this,
-            &AnalysisPage::onSecondaryCatalog);
-    connect(secondaryReader_, &AnalysisFileReader::loadFailed, this, [this](const QString& reason) {
-        secondaryLoading_ = false;
-        clearSecondaryFile(false);
-        showMessage(reason.isEmpty() ? QStringLiteral("The recording could not be opened.")
-                                     : reason);
-    });
-    connect(secondaryReader_, &AnalysisFileReader::lapDataReady, this,
-            [this](uint64_t generation, int driverIndex, int lapNum, uint32_t mask,
-                   const std::shared_ptr<PlaybackHistoryBatch>& batch) {
-                if (secondary_ && secondary_->generation == generation)
-                    installLap(*secondary_, driverIndex, lapNum, mask, batch);
-            });
-
     connect(chart_, &ChartView::inspectionRequested, this,
             [this](double coordinate, bool distance) { inspectMap(coordinate, distance); });
     connect(map_, &AnalysisMapView::cursorElapsedChanged, chart_, &AnalyzeChart::setMapCursorElapsed);
@@ -247,7 +230,6 @@ AnalysisPage::AnalysisPage(SessionModel* model, QWidget* parent)
     connect(model_, &SessionModel::lapsChanged, this, &AnalysisPage::refreshLapChoices);
     connect(model_, &SessionModel::chartConfigurationChanged, this, &AnalysisPage::applyState);
 
-    refreshSecondaryRow();
     refreshMetricActions();
     refreshDriverChoices();
     refreshLapChoices();
@@ -713,7 +695,6 @@ void AnalysisPage::buildDocks() {
     // than two collapsed laps and would leave a gap under them.
     lapScroll_->setMinimumHeight(1);
     lapsPanelLayout->addWidget(lapScroll_, 1);
-    lapsPanelLayout->addWidget(buildRecordingGroup());
 
     lapsDock_ = makeDock(QStringLiteral("Laps"), QStringLiteral("analysisLapsDock"), lapsPanel);
     metricsDock_ = makeDock(QStringLiteral("Metrics"), QStringLiteral("analysisMetricsDock"),
@@ -831,62 +812,6 @@ void AnalysisPage::applyPanelLock() {
         ? QDockWidget::DockWidgetClosable
         : QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable;
     for (QDockWidget* dock : {lapsDock_, metricsDock_, zonesDock_}) dock->setFeatures(features);
-}
-
-QWidget* AnalysisPage::buildRecordingGroup() {
-    recordingGroup_ = new QWidget(this);
-    auto* outer = new QVBoxLayout(recordingGroup_);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(0);
-    auto* divider = new QFrame(recordingGroup_);
-    divider->setFrameShape(QFrame::HLine);
-    divider->setFrameShadow(QFrame::Sunken);
-    outer->addWidget(divider);
-    auto* layout = new QVBoxLayout;
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(6);
-    outer->addLayout(layout);
-
-    // A read-only field with its browse and close actions inside it.
-    secondaryField_ = new QLineEdit(recordingGroup_);
-    secondaryField_->setReadOnly(true);
-    secondaryField_->setPlaceholderText(QStringLiteral("No second recording"));
-    secondaryField_->setAccessibleName(QStringLiteral("Second recording"));
-    // Trailing actions stack leftwards, so the one added first sits at the edge.
-    removeSecondary_ = secondaryField_->addAction(
-        themed(this, {"window-close", "dialog-close"}, QStyle::SP_DialogCloseButton), QLineEdit::TrailingPosition);
-    removeSecondary_->setToolTip(QStringLiteral("Close the second recording"));
-    openSecondary_ = secondaryField_->addAction(
-        themed(this, {"folder-open", "document-open"}, QStyle::SP_DirOpenIcon), QLineEdit::TrailingPosition);
-    layout->addWidget(secondaryField_);
-
-    // Inline error, in the spirit of KMessageWidget: stays until dismissed or resolved.
-    messageBar_ = new QFrame(recordingGroup_);
-    messageBar_->setFrameShape(QFrame::StyledPanel);
-    auto* messageLayout = new QHBoxLayout(messageBar_);
-    messageLayout->setContentsMargins(6, 4, 2, 4);
-    messageLayout->setSpacing(6);
-    auto* messageIcon = new QLabel(messageBar_);
-    const int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, this);
-    messageIcon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxWarning)
-                               .pixmap(iconSize, iconSize));
-    messageIcon->setAlignment(Qt::AlignTop);
-    messageText_ = new QLabel(messageBar_);
-    messageText_->setWordWrap(true);
-    messageText_->setTextFormat(Qt::PlainText);
-    auto* dismiss = new QToolButton(messageBar_);
-    dismiss->setAutoRaise(true);
-    dismiss->setIcon(themed(this, {"window-close", "dialog-close"}, QStyle::SP_DialogCloseButton));
-    dismiss->setToolTip(QStringLiteral("Dismiss"));
-    messageLayout->addWidget(messageIcon, 0, Qt::AlignTop);
-    messageLayout->addWidget(messageText_, 1);
-    messageLayout->addWidget(dismiss, 0, Qt::AlignTop);
-    messageBar_->hide();
-    layout->addWidget(messageBar_);
-    connect(dismiss, &QToolButton::clicked, messageBar_, &QWidget::hide);
-    connect(dismiss, &QToolButton::clicked, this, &AnalysisPage::fitLapPanel);
-
-    return recordingGroup_;
 }
 
 QWidget* AnalysisPage::buildModeTabs() {
@@ -1334,22 +1259,6 @@ void AnalysisPage::refreshFollowedSlot() {
     currentSlot_->setFollowed(driverName, choice, running);
 }
 
-void AnalysisPage::refreshSecondaryRow() {
-    const QString fileText = secondaryLoading_ ? QStringLiteral("Loading…")
-                             : secondary_ ? secondary_->filename : QString();
-    if (secondaryField_->text() != fileText) {
-        secondaryField_->setText(fileText);
-        secondaryField_->setCursorPosition(0);
-    }
-    secondaryField_->setToolTip(secondary_ && !secondaryLoading_ ? secondary_->path : QString());
-    openSecondary_->setToolTip(secondary_ ? QStringLiteral("Replace the second recording")
-                                          : QStringLiteral("Open a second recording to compare against"));
-    openSecondary_->setEnabled(playback_ && !secondaryLoading_);
-    removeSecondary_->setVisible(secondary_ != nullptr);
-    removeSecondary_->setEnabled(!secondaryLoading_);
-    recordingGroup_->setEnabled(playback_);
-}
-
 void AnalysisPage::refreshMetricActions() {
     const int row = currentSeriesRow();
     const int rows = seriesModel_->rowCount();
@@ -1427,7 +1336,6 @@ void AnalysisPage::applyState() {
         slot->setLapSelectable(playback_);
     }
     seriesModel_->setDeltaSupported(!playback_ || distance);
-    refreshSecondaryRow();
     refreshFollowedSlot();
 
     // ── Resolve the two laps ──
@@ -1532,7 +1440,9 @@ void AnalysisPage::requestMapLayers() {
             .arg(recording ? recording->generation : 0).arg(ref.driver.driverIndex).arg(ref.lapNum);
     };
     const auto access = [this](const AnalysisLapRef& ref) {
-        return ref.driver.secondary ? secondaryReader_->recordingAccess() : primaryAccess_;
+        return ref.driver.secondary
+            ? (secondaryFile_ ? secondaryFile_->reader()->recordingAccess() : tnrp::RecordingAccess{})
+            : primaryAccess_;
     };
     const auto issue = [&](const QString& mode, QString& key, bool braking) {
         if (mode.isEmpty()) {
@@ -1742,12 +1652,6 @@ void AnalysisPage::chooseSeriesColor(int row, const QString& part) {
     else seriesModel_->setColor(row, color, negative);
 }
 
-void AnalysisPage::showMessage(const QString& text) {
-    messageText_->setText(text);
-    messageBar_->setVisible(!text.isEmpty());
-    fitLapPanel();
-}
-
 // ── Public API ──────────────────────────────────────────────────────────────
 
 void AnalysisPage::setPrimaryRecording(int trackId, const QString& trackName) {
@@ -1802,7 +1706,7 @@ void AnalysisPage::setPlaybackMode(bool on, float currentTime) {
     chart_->setCurrentTime(currentTime);
     map_->setCurrentTime(currentTime);
     if (!on) {
-        clearSecondaryFile(true);
+        clearSecondary();
         primary_.reset();
         primaryCatalogReady_ = false;
         currentDriverIndex_ = -1;
@@ -1861,45 +1765,25 @@ void AnalysisPage::resetZoom() { chart_->resetZoom(); }
 
 // ── Second recording ────────────────────────────────────────────────────────
 
-void AnalysisPage::loadSecondaryFile() {
-    const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Open Second Recording"),
-        settings_.value("outputDirectory").toString(),
-        QStringLiteral("Track N Race Recordings (*.tnrd *.trnd)"));
-    if (path.isEmpty()) return;
-    secondaryLoading_ = true;
-    showMessage({});
-    refreshSecondaryRow();
-    secondaryReader_->load(path);
+void AnalysisPage::setSecondaryFile(SecondaryFile* file) {
+    if (secondaryFile_ == file) return;
+    if (secondaryFile_) secondaryFile_->disconnect(this);
+    secondaryFile_ = file;
+    clearSecondary();
+    if (!file) return;
+    connect(file, &SecondaryFile::opened, this, &AnalysisPage::installSecondary);
+    connect(file, &SecondaryFile::closed, this, &AnalysisPage::clearSecondary);
+    connect(file->reader(), &AnalysisFileReader::lapDataReady, this,
+            [this](uint64_t generation, int driverIndex, int lapNum, uint32_t mask,
+                   const std::shared_ptr<PlaybackHistoryBatch>& batch) {
+                if (secondary_ && secondary_->generation == generation)
+                    installLap(*secondary_, driverIndex, lapNum, mask, batch);
+            });
+    if (file->catalog()) installSecondary(file->catalog());
 }
 
-void AnalysisPage::onSecondaryCatalog(const std::shared_ptr<AnalysisFileCatalog>& catalog) {
-    secondaryLoading_ = false;
-    if (primaryTrackId_ >= 0 && catalog->trackId >= 0 && catalog->trackId != primaryTrackId_) {
-        QMessageBox warning(QMessageBox::Warning, QStringLiteral("Different Circuit"),
-                            QStringLiteral("The second recording was made on a different circuit."),
-                            QMessageBox::NoButton, this);
-        const QString loaded = primaryTrackName_.isEmpty()
-            ? QStringLiteral("Circuit %1").arg(primaryTrackId_) : primaryTrackName_;
-        const QString selected = catalog->trackName.isEmpty()
-            ? QStringLiteral("Circuit %1").arg(catalog->trackId) : catalog->trackName;
-        warning.setInformativeText(
-            QStringLiteral("Laps will not line up, so only Graphs are available and sector "
-                           "figures are hidden.\n\nThis recording: %1\nSecond recording: %2")
-                .arg(loaded, selected));
-        QPushButton* loadAnyway = warning.addButton(QStringLiteral("Load Anyway"),
-                                                    QMessageBox::AcceptRole);
-        warning.addButton(QMessageBox::Cancel);
-        warning.setDefaultButton(QMessageBox::Cancel);
-        warning.exec();
-        if (warning.clickedButton() != loadAnyway) {
-            secondaryReader_->rejectLoaded(catalog->generation);
-            refreshSecondaryRow();
-            return;
-        }
-    }
-    secondaryReader_->acceptLoaded(catalog->generation);
-
+void AnalysisPage::installSecondary(const std::shared_ptr<const AnalysisFileCatalog>& catalog) {
+    if (!catalog) return;
     resetSecondarySelections();
     auto recording = std::make_unique<AnalysisRecording>();
     recording->filename = catalog->filename;
@@ -1909,17 +1793,13 @@ void AnalysisPage::onSecondaryCatalog(const std::shared_ptr<AnalysisFileCatalog>
     recording->generation = catalog->generation;
     recording->setCatalog(catalog->laps);
     secondary_ = std::move(recording);
-    showMessage({});
     refreshDriverChoices();
     refreshLapChoices();
 }
 
-void AnalysisPage::clearSecondaryFile(bool clearMessage) {
+void AnalysisPage::clearSecondary() {
     resetSecondarySelections();
     secondary_.reset();
-    secondaryReader_->close();
-    secondaryLoading_ = false;
-    if (clearMessage) showMessage({});
     refreshDriverChoices();
     refreshLapChoices();
 }
@@ -1948,11 +1828,11 @@ void AnalysisPage::requestAnalysisLaps() {
         if (!ref.isValid() || requested.contains(ref)) continue;
         requested.push_back(ref);
         AnalysisRecording* recording = recordingFor(ref.driver);
-        if (!recording || (ref.driver.secondary && secondaryLoading_)) continue;
+        if (!recording) continue;
         const uint32_t missing = recording->claimMissingRows(ref.driver.driverIndex, ref.lapNum, rows);
         if (!missing) continue;
         if (ref.driver.secondary)
-            secondaryReader_->requestLapData(ref.driver.driverIndex, ref.lapNum, missing);
+            secondaryFile_->reader()->requestLapData(ref.driver.driverIndex, ref.lapNum, missing);
         else
             emit primaryLapDataRequested(primaryGeneration_, ref.driver.driverIndex, ref.lapNum,
                                          missing);
@@ -2046,7 +1926,8 @@ void AnalysisPage::showControlsHelp() {
         QStringLiteral("Pick both laps yourself. Graphs can then be zoomed and panned, and the map "
                        "gets its own replay controls."));
     row(laps, {}, QStringLiteral("Second Recording"),
-        QStringLiteral("Adds the drivers of another recording to the driver lists."));
+        QStringLiteral("A recording opened to compare (Open File ▸ Compare With Recording…) adds "
+                       "its drivers to the driver lists."));
 
     QFormLayout* chart = section(QStringLiteral("Graph Interactions"));
     row(chart, {}, QStringLiteral("Zoom"), QStringLiteral("Ctrl + mouse wheel (fixed laps)."));

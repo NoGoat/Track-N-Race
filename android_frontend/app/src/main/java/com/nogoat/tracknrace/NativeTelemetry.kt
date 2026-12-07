@@ -66,6 +66,10 @@ internal class NativeTelemetry(
         @JvmStatic
         external fun nativeUpdateCompareVersions(left: String, right: String): Int
 
+        /** {"dateA","dateB","sessionA","sessionB"} read from two recordings' file names; fileB may be "". */
+        @JvmStatic
+        external fun nativeRecordingFileLabelsJson(fileA: String, fileB: String): String
+
         /** "" when the file matches the signed size and SHA-512. Reads the whole file: call off the main thread. */
         @JvmStatic
         external fun nativeUpdateVerifyFile(path: String, sha512: String, size: Long): String

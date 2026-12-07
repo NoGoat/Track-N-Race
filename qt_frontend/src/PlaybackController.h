@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+#include <tnrp/MergedLapTimeline.h>
+
 #include <QObject>
 #include <QByteArray>
 #include <QString>
@@ -18,6 +21,7 @@ class QPushButton;
 class QSlider;
 class QWidget;
 class SessionModel;
+class MergedTimelineBar;
 class TnrdPlayer;
 struct EngineSeekFlush;
 struct PlaybackHistoryBatch;
@@ -82,6 +86,13 @@ public:
     // Follows the toolbar's "Show button labels" option: icon-only vs a labelled
     // "Close File" button (kept in sync from MainWindow::setToolbarLabels).
     void setShowLabels(bool on);
+    // Lap-synced playback with a second file (Playback 1): the scrubber gives
+    // way to the merged lap timeline, ‹ › step a lap, the time is the time into
+    // the lap and the lap combo picks the lap for both files. nullopt: file A alone.
+    void setMergedTimeline(std::optional<tnrp::MergedLapTimelineRow> timeline);
+    const std::optional<tnrp::MergedLapTimelineRow>& mergedTimeline() const { return mergedTimeline_; }
+    // The merged clock now (nullopt without a timeline).
+    std::optional<double> mergedTime() const;
     void setDensityMode(tnr::DensityMode mode);
 
 signals:
@@ -134,6 +145,11 @@ private:
     QLabel*      totalLabel_  = nullptr;   // total time, right of the slider
     QComboBox*   speedCombo_  = nullptr;
     QComboBox*   lapCombo_    = nullptr;
+    MergedTimelineBar* mergedBar_ = nullptr;
+    std::optional<tnrp::MergedLapTimelineRow> mergedTimeline_;
+    void refreshMergedTransport();
+    void rebuildLapCombo();
+    void stepMergedLap(int direction);
     QPushButton* exportBtn_   = nullptr;
     QPushButton* closeRecBtn_ = nullptr;
     tnr::DensityMode density_ = tnr::DensityMode::Normal;

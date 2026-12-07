@@ -67,6 +67,9 @@ public:
     // Red "UDP ERROR" beside the page dropdown with the full error as its tooltip;
     // clicking it requests Settings on its Connection page. An empty string hides it.
     void setUdpError(const QString& error);
+    // The Open File split button. With a second file open it shows both files'
+    // dates in their colours (`dateB` empty: the plain Open File icon).
+    void setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip);
 
 signals:
     void pageSelected(int index);
@@ -75,6 +78,8 @@ signals:
     void sectorBoundariesChanged(bool enabled);
     void cursorSyncChanged(bool enabled);
     void openRecordingRequested();
+    // The Open File button's menu is about to open; the owner fills it.
+    void fileMenuAboutToShow(QMenu* menu);
     void editLayoutRequested();
     void settingsRequested();
     void connectionSettingsRequested();   // the UDP ERROR button
@@ -101,6 +106,7 @@ private:
     void rebuildChartWindowOptions();  // omit modes unavailable in the current session
     void refreshThemedIcons();
     void setDeltaShown(bool shown);    // animated reveal/collapse, as Electron's delta slot
+    void refreshFileButton();          // Open File's face: icon, or both files' dates
 
     QComboBox*    pageBtn_      = nullptr;   // compact page-navigation dropdown
     QToolButton*  udpErrorBtn_  = nullptr;   // "UDP ERROR", hidden while the listener is fine
@@ -134,7 +140,12 @@ private:
     bool          lapCoordinatesAvailable_ = true;
     bool          analyzeVisible_ = false;
 
-    QAction*  openAct_       = nullptr;
+    QAction*  openAct_       = nullptr;   // the Open File button's toolbar slot
+    QToolButton* openBtn_    = nullptr;   // split button: click opens, arrow shows fileMenu_
+    QAction*  openRecordingAct_ = nullptr;
+    QMenu*    fileMenu_      = nullptr;
+    QString   fileDateA_, fileDateB_;
+    bool      showLabels_    = false;
     QAction*  editLayoutAct_ = nullptr;
     QAction*  settingsAct_   = nullptr;
 

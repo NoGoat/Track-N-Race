@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <vector>
 
+class QFrame;
 class QLabel;
 class QListWidget;
 class TrackMapWidget;
@@ -50,6 +51,12 @@ public:
 
     // The Settings dialog's map setters push live values through this.
     TrackMapWidget* trackMap() const { return trackMap_; }
+
+    // Second file (Session 1): each card gains file B's value a size smaller
+    // under file A's, and file B's map sits beside A's with B's cars.
+    void setSecondaryShown(bool on);
+    void updateSecondary(const tnrp::SessionRow* session, const TimingRow* timing,
+                         const tnrp::ParticipantsRow* participants, const PositionsRow* positions);
 
     // Per-section compact density (each rebuilds its part in place; MainWindow
     // re-feeds the latest session row to repaint). Driven independently by Settings.
@@ -116,6 +123,12 @@ private:
     std::size_t renderedEventCount_ = 0; // append new rows; do not rebuild the whole log per event
 
     TrackMapWidget* trackMap_   = nullptr;
+    TrackMapWidget* trackMapB_  = nullptr;   // file B's, while a second file is open
+    QWidget*        mapRow_     = nullptr;   // the map, or A's | B's
+    QFrame*         mapDividerB_ = nullptr;
+    int             mapTrackIdB_ = -1;
+    bool            secondary_  = false;
+    QHash<QString, QLabel*> spCardValueB_;   // each card's file B line
     int             mapTrackId_ = -1;   // last track loaded into the map widget
 
     SessionLayout layout_;

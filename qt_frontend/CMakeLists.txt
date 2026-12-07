@@ -89,6 +89,10 @@ set(SOURCES
     src/TnrdPlayer.h
     src/AnalysisFileReader.cpp
     src/AnalysisFileReader.h
+    src/SecondaryFile.cpp
+    src/SecondaryFile.h
+    src/SecondaryPlayback.cpp
+    src/SecondaryPlayback.h
     src/SessionModel.cpp
     src/ChartCoordinates.cpp
     src/SessionModel.h
@@ -157,6 +161,11 @@ set(SOURCES
     src/components/FirstTimeSetup.cpp
     src/components/SegmentedControl.h
     src/components/PcAddressList.h
+    src/components/RecordingDropOverlay.cpp
+    src/components/RecordingDropOverlay.h
+    src/components/TyreRackWidget.cpp
+    src/components/TyreRackWidget.h
+    src/components/SplitChartHost.h
     src/components/PcAddressList.cpp
     src/components/ConnectionCheck.h
     src/components/ConnectionCheck.cpp

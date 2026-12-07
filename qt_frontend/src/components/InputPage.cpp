@@ -1,5 +1,6 @@
 #include "InputPage.h"
 #include "InputChartsWidget.h"
+#include "SplitChartHost.h"
 
 #include <QVBoxLayout>
 
@@ -14,7 +15,8 @@ InputPage::InputPage(SessionModel* model, QWidget* parent)
     // QRhi render target / repaint) — see InputChartsWidget.
     charts_ = new InputChartsWidget;
     charts_->setModel(model);
-    vbox->addWidget(charts_, 1);
+    chartHost_ = new SplitChartHost(charts_);
+    vbox->addWidget(chartHost_, 1);
 
     charts_->setPageLayout(pageLayout());
     charts_->setPedalLayout(pedalLayout());
@@ -46,17 +48,18 @@ void InputPage::saveLayout(const InputLayout& L)
 
 void InputPage::applyLayout(const InputLayout& L)
 {
-    if (!charts_) return;
     const InputPedalLayout pedals = pedalLayout();
-    charts_->setPedalVisibility(L.showAccelerator, L.showBrake);
-    charts_->setSectionVisible(0, L.showGear);
-    charts_->setSectionVisible(1, pedals == InputPedalLayout::Combined &&
-                                   (L.showAccelerator || L.showBrake));
-    charts_->setSectionVisible(2, L.showSteering);
-    charts_->setSectionVisible(3, pedals == InputPedalLayout::Combined2 &&
-                                   (L.showAccelerator || L.showBrake));
-    charts_->setSectionVisible(4, pedals == InputPedalLayout::Split && L.showAccelerator);
-    charts_->setSectionVisible(5, pedals == InputPedalLayout::Split && L.showBrake);
+    eachChart([&](InputChartsWidget* charts) {
+        charts->setPedalVisibility(L.showAccelerator, L.showBrake);
+        charts->setSectionVisible(0, L.showGear);
+        charts->setSectionVisible(1, pedals == InputPedalLayout::Combined &&
+                                      (L.showAccelerator || L.showBrake));
+        charts->setSectionVisible(2, L.showSteering);
+        charts->setSectionVisible(3, pedals == InputPedalLayout::Combined2 &&
+                                      (L.showAccelerator || L.showBrake));
+        charts->setSectionVisible(4, pedals == InputPedalLayout::Split && L.showAccelerator);
+        charts->setSectionVisible(5, pedals == InputPedalLayout::Split && L.showBrake);
+    });
 }
 
 void InputPage::applyAndSaveLayout(const InputLayout& L)
@@ -84,7 +87,8 @@ void InputPage::setPageLayout(InputPageLayout layout)
 {
     settings_.setValue("pageLayouts/input",
                        layout == InputPageLayout::Vertical ? "vertical" : "grid");
-    if (charts_) charts_->setPageLayout(layout);
+    // Two files: always the vertical layout, as Electron's Inputs 5.
+    eachChart([&](InputChartsWidget* charts) { charts->setPageLayout(chartsB_ ? InputPageLayout::Vertical : layout); });
     emit layoutChanged();
 }
 
@@ -93,7 +97,7 @@ void InputPage::setPedalLayout(InputPedalLayout layout)
     const char* value = layout == InputPedalLayout::Split ? "split"
         : layout == InputPedalLayout::Combined2 ? "combined2" : "combined";
     settings_.setValue("pageLayouts/inputPedals", value);
-    if (charts_) charts_->setPedalLayout(layout);
+    eachChart([&](InputChartsWidget* charts) { charts->setPedalLayout(layout); });
     applyLayout(loadLayout());
     emit layoutChanged();
 }
@@ -128,10 +132,35 @@ void InputPage::setCurrentTime(float t)
 
 void InputPage::setWindowSeconds(float secs)
 {
-    if (charts_) charts_->setWindowSeconds(secs);
+    windowSeconds_ = secs;
+    eachChart([&](InputChartsWidget* charts) { charts->setWindowSeconds(secs); });
 }
 
 void InputPage::setGraphSectionTable(int section, bool table)
 {
     if (charts_) charts_->setSectionViewMode(section, table);
+}
+
+void InputPage::setSecondaryModel(SessionModel* model)
+{
+    if (!model) {
+        chartsB_ = nullptr;
+        chartHost_->setSecondary(nullptr);
+        if (charts_) charts_->setPageLayout(pageLayout());
+        return;
+    }
+    if (chartsB_) return;
+    chartsB_ = new InputChartsWidget;
+    chartsB_->setModel(model);
+    chartsB_->setPlaybackMode(true);
+    chartsB_->setWindowSeconds(windowSeconds_);
+    chartsB_->setPedalLayout(pedalLayout());
+    chartHost_->setSecondary(chartsB_);
+    eachChart([](InputChartsWidget* charts) { charts->setPageLayout(InputPageLayout::Vertical); });
+    applyLayout(loadLayout());
+}
+
+void InputPage::setSecondaryTime(float t)
+{
+    if (chartsB_) chartsB_->setCurrentTime(t);
 }

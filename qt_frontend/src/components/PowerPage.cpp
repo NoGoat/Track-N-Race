@@ -1,4 +1,5 @@
 #include "PowerPage.h"
+#include "SplitChartHost.h"
 #include "../CompactSettings.h"
 #include "PageUiHelpers.h"
 #include "PowerChartsWidget.h"
@@ -28,7 +29,7 @@ namespace {
     // compact collapses the card to one line — label left, value+unit centred —
     // instead of the two-line label-over-value block.
     QWidget* makeStatCard(const QString& labelTxt, QLabel** valPtr, const QString& unitTxt,
-                          const QColor& color, tnr::DensityMode density) {
+                          const QColor& color, tnr::DensityMode density, QLabel** secondaryOut = nullptr) {
         QWidget* w = new QWidget;
         const bool compact = density == tnr::DensityMode::Compact;
         const bool spacious = density == tnr::DensityMode::Spacious;
@@ -47,6 +48,13 @@ namespace {
             (*valPtr)->setPalette(p);
         }
 
+        // Second file (Cards 1): file B's value a size smaller under file A's.
+        if (secondaryOut) {
+            *secondaryOut = new QLabel("—");
+            QFont bf; bf.setPointSize(compact ? 9 : spacious ? 14 : 11); bf.setBold(true);
+            (*secondaryOut)->setFont(bf);
+        }
+
         QLabel* unit = new QLabel(unitTxt);
         QFont uf; uf.setPointSize(compact ? 8 : spacious ? 11 : 9);
         unit->setFont(uf);
@@ -59,8 +67,22 @@ namespace {
             cl->setSpacing(4);
             cl->addWidget(label);
             cl->addStretch();
-            cl->addWidget(*valPtr);
-            if (!unitTxt.isEmpty()) cl->addWidget(unit);
+            QHBoxLayout* valueRow = new QHBoxLayout;
+            valueRow->setContentsMargins(0, 0, 0, 0);
+            valueRow->setSpacing(4);
+            valueRow->addWidget(*valPtr);
+            if (!unitTxt.isEmpty()) valueRow->addWidget(unit);
+            if (secondaryOut) {
+                // File B's value stacked under file A's.
+                QVBoxLayout* stack = new QVBoxLayout;
+                stack->setContentsMargins(0, 0, 0, 0);
+                stack->setSpacing(0);
+                stack->addLayout(valueRow);
+                stack->addWidget(*secondaryOut, 0, Qt::AlignRight);
+                cl->addLayout(stack);
+            } else {
+                cl->addLayout(valueRow);
+            }
             return w;
         }
 
@@ -80,6 +102,7 @@ namespace {
 
         l->addWidget(label);
         l->addWidget(valRow);
+        if (secondaryOut) l->addWidget(*secondaryOut);
         l->addStretch();
         return w;
     }
@@ -112,7 +135,8 @@ PowerPage::PowerPage(SessionModel* model, QWidget* parent)
     charts_ = new PowerChartsWidget;
     charts_->setVerticalLayout(verticalLayout());
     charts_->setModel(model);
-    vbox->addWidget(charts_, 1);
+    chartHost_ = new SplitChartHost(charts_);
+    vbox->addWidget(chartHost_, 1);
 
     applyLayout(loadLayout());
 }
@@ -124,6 +148,7 @@ void PowerPage::buildCards() {
     QHBoxLayout* topLay = qobject_cast<QHBoxLayout*>(topBar_->layout());
     clearLayout(topLay);
     cardValue_.clear();
+    cardValueB_.clear();
     for (int i = 0; i < PowerLayout::CardCount; ++i)     cardFrames_[i] = nullptr;
     for (int i = 0; i < PowerLayout::CardCount - 1; ++i) cardDivs_[i]   = nullptr;
 
@@ -139,8 +164,11 @@ void PowerPage::buildCards() {
     const int n = (int)(sizeof(defs) / sizeof(defs[0]));
     for (int i = 0; i < n; ++i) {
         QLabel* val = nullptr;
-        topLay->addWidget(cardFrames_[i] = makeStatCard(defs[i].label, &val, defs[i].unit, QColor(), density_), 1);
+        QLabel* valB = nullptr;
+        topLay->addWidget(cardFrames_[i] = makeStatCard(defs[i].label, &val, defs[i].unit, QColor(), density_,
+                                                        secondaryCards_ ? &valB : nullptr), 1);
         cardValue_[defs[i].key] = val;
+        if (valB) cardValueB_[defs[i].key] = valB;
         if (i < n - 1) {
             cardDivs_[i] = tnrui::vline();
             topLay->addWidget(cardDivs_[i]);
@@ -168,7 +196,7 @@ bool PowerPage::verticalLayout() const {
 
 void PowerPage::setVerticalLayout(bool vertical) {
     settings_.setValue("pageLayouts/power", vertical ? "vertical" : "grid");
-    charts_->setVerticalLayout(vertical);
+    eachChart([&](PowerChartsWidget* charts) { charts->setVerticalLayout(vertical); });
 }
 
 PowerLayout PowerPage::loadLayout()
@@ -225,12 +253,12 @@ void PowerPage::applyLayout(const PowerLayout& L)
     if (topBar_) topBar_->setVisible(anyCard);
 
     // Chart sections are panels of the combined widget; it reflows internally.
-    if (charts_) {
-        charts_->setSectionVisible(0, L.showSplit);     // SPLIT
-        charts_->setSectionVisible(1, L.showHarvest);   // HARVEST
-        charts_->setSectionVisible(2, L.showStore);     // STORE
-        charts_->setSectionVisible(3, L.showFuel);      // FUEL
-    }
+    eachChart([&](PowerChartsWidget* charts) {
+        charts->setSectionVisible(0, L.showSplit);     // SPLIT
+        charts->setSectionVisible(1, L.showHarvest);   // HARVEST
+        charts->setSectionVisible(2, L.showStore);     // STORE
+        charts->setSectionVisible(3, L.showFuel);      // FUEL
+    });
 
     const bool anyChart = L.showSplit || L.showHarvest || L.showStore || L.showFuel;
     if (hdiv_) hdiv_->setVisible(anyCard && anyChart);   // divider below the cards
@@ -243,6 +271,21 @@ void PowerPage::applyAndSaveLayout(const PowerLayout& L)
 }
 
 void PowerPage::update(const StatusRow* status) {
+    fillCards(status, cardValue_);
+}
+
+void PowerPage::setSecondaryCardsShown(bool on) {
+    if (secondaryCards_ == on) return;
+    secondaryCards_ = on;
+    buildCards();
+    applyLayout(loadLayout());
+}
+
+void PowerPage::updateSecondary(const StatusRow* status) {
+    if (secondaryCards_) fillCards(status, cardValueB_);
+}
+
+void PowerPage::fillCards(const StatusRow* status, const QHash<QString, QLabel*>& labels) {
     if (!status) return;
 
     float iceKw  = (float)status->engine_power_ice_kw;
@@ -277,7 +320,7 @@ void PowerPage::update(const StatusRow* status) {
         { "fuel",     number(fuelKg, 1), "power.fuel", NAN, std::isfinite(fuelKg) },
     };
     for (const PCard& pc : cards) {
-        QLabel* l = cardValue_.value(pc.key);
+        QLabel* l = labels.value(pc.key);
         if (!l) continue;
         if (l->text() != pc.value) l->setText(pc.value);
         const QColor c = pc.available ? tnr::cardColor(pc.colorSpec, pc.self) : QColor();
@@ -292,12 +335,14 @@ void PowerPage::update(const StatusRow* status) {
 
 void PowerPage::applyHarvestScale(uint16_t format)
 {
-    if (charts_) charts_->applyHarvestScale(format);
+    harvestFormat_ = format;
+    eachChart([&](PowerChartsWidget* charts) { charts->applyHarvestScale(format); });
 }
 
 void PowerPage::setMguhVisible(bool visible)
 {
-    if (charts_) charts_->setMguhVisible(visible);
+    mguhVisible_ = visible;
+    eachChart([&](PowerChartsWidget* charts) { charts->setMguhVisible(visible); });
 }
 
 void PowerPage::setPlaybackMode(bool on, float currentTime)
@@ -313,10 +358,35 @@ void PowerPage::setCurrentTime(float t)
 
 void PowerPage::setWindowSeconds(float secs)
 {
-    if (charts_) charts_->setWindowSeconds(secs);
+    windowSeconds_ = secs;
+    eachChart([&](PowerChartsWidget* charts) { charts->setWindowSeconds(secs); });
 }
 
 void PowerPage::setGraphSectionTable(int section, bool table)
 {
     if (charts_) charts_->setSectionViewMode(section, table);
+}
+
+void PowerPage::setSecondaryModel(SessionModel* model)
+{
+    if (!model) {
+        chartsB_ = nullptr;
+        chartHost_->setSecondary(nullptr);
+        return;
+    }
+    if (chartsB_) return;
+    chartsB_ = new PowerChartsWidget;
+    chartsB_->setVerticalLayout(verticalLayout());
+    chartsB_->setModel(model);
+    chartsB_->setPlaybackMode(true);
+    chartsB_->setWindowSeconds(windowSeconds_);
+    if (harvestFormat_) chartsB_->applyHarvestScale(harvestFormat_);
+    chartsB_->setMguhVisible(mguhVisible_);
+    chartHost_->setSecondary(chartsB_);
+    applyLayout(loadLayout());
+}
+
+void PowerPage::setSecondaryTime(float t)
+{
+    if (chartsB_) chartsB_->setCurrentTime(t);
 }

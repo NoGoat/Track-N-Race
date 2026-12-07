@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QSet>
 #include <QJsonObject>
+#include <QVariant>
 #include <climits>
 #include <cstdint>
 #include <limits>
@@ -275,6 +276,12 @@ public:
     // Analysis value axes, one per AnalyzeScale key (see analyzeScales()).
     bool analysisDynamicYAxis(const QString& scaleKey) const { return analysisDynamicYAxes_.contains(scaleKey); }
     void setAnalysisDynamicYAxis(const QString& scaleKey, bool dynamic);
+    // Takes another model's chart configuration (windows, reference laps,
+    // sectors, sync, crosshairs, Y axes) without saving it: the second file's
+    // model follows the primary one's.
+    void copyChartConfiguration(const SessionModel& other);
+    // False: chart configuration changes are kept in memory only (file B's model).
+    void setPersistent(bool persistent) { persistent_ = persistent; }
 
 signals:
     void telemetryAppended();   // coalesced per event-loop pass — default/current-lap views refresh
@@ -323,4 +330,7 @@ private:
     bool cursorSync_ = false;
     bool secondaryVertical_ = true;
     bool secondaryHorizontal_ = false;
+    bool persistent_ = true;
+    void saveSetting(const QString& key, const QVariant& value) const;
+    void removeSetting(const QString& key) const;
 };

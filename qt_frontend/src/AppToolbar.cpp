@@ -2,6 +2,7 @@
 #include "ChartWindowCombo.h"
 #include "IconUtils.h"
 #include "components/SegmentedControl.h"
+#include "components/CardColors.h"
 
 #include <QApplication>
 #include <QAction>
@@ -12,6 +13,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
+#include <QtMath>
 #include <QPropertyAnimation>
 #include <QProxyStyle>
 #include <QResizeEvent>
@@ -245,8 +248,21 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
     windowToolsLayout->addWidget(syncBtn_);
     windowAct_ = addWidget(windowTools);
 
-    openAct_ = addAction(openRecordingIcon(this), "Open File");
-    connect(openAct_, &QAction::triggered, this, &AppToolbar::openRecordingRequested);
+    // Open File: a click opens a recording; the arrow lists Open, Compare
+    // With and the recent recordings (filled by the owner as it opens).
+    openRecordingAct_ = new QAction(openRecordingIcon(this), "Open File", this);
+    connect(openRecordingAct_, &QAction::triggered, this, &AppToolbar::openRecordingRequested);
+    openBtn_ = new QToolButton(this);
+    openBtn_->setDefaultAction(openRecordingAct_);
+    openBtn_->setAutoRaise(true);
+    openBtn_->setPopupMode(QToolButton::MenuButtonPopup);
+    fileMenu_ = new QMenu(openBtn_);
+    openBtn_->setMenu(fileMenu_);
+    connect(fileMenu_, &QMenu::aboutToShow, this, [this] {
+        fileMenu_->clear();
+        emit fileMenuAboutToShow(fileMenu_);
+    });
+    openAct_ = addWidget(openBtn_);
     editLayoutAct_ = addAction(editLayoutIcon(this), "Edit Layout");
     editLayoutAct_->setEnabled(true); // Default is the Overview page (0)
     connect(editLayoutAct_, &QAction::triggered, this, &AppToolbar::editLayoutRequested);
@@ -344,6 +360,8 @@ void AppToolbar::setAnalyzeControlsEnabled(bool on) {
 
 void AppToolbar::setShowLabels(bool on) {
     setToolButtonStyle(on ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    showLabels_ = on;
+    refreshFileButton();
     relayout();   // text-beside-icon changes the icon-action widths
 }
 
@@ -518,7 +536,7 @@ bool AppToolbar::eventFilter(QObject* obj, QEvent* e) {
 void AppToolbar::refreshThemedIcons() {
     // The theme icons are tinted to the palette foreground (on Windows), so
     // rebuild them whenever the palette changes to re-tint for the new mode.
-    if (openAct_)       openAct_->setIcon(openRecordingIcon(this));
+    refreshFileButton();
     if (editLayoutAct_) editLayoutAct_->setIcon(editLayoutIcon(this));
     if (settingsAct_)   settingsAct_->setIcon(settingsIcon(this));
     if (overflowBtn_)   overflowBtn_->setIcon(overflowIcon(this));
@@ -785,12 +803,71 @@ void AppToolbar::relayout() {
     }
     if (!iconsIn) {
         overflowMenu_->addSeparator();
-        QAction* mo = overflowMenu_->addAction(openRecordingIcon(this), "Open File");
-        connect(mo, &QAction::triggered, openAct_, &QAction::trigger);
+        QAction* mo = overflowMenu_->addMenu(fileMenu_);
+        mo->setIcon(openRecordingIcon(this));
+        mo->setText("Open File");
         QAction* me = overflowMenu_->addAction(editLayoutIcon(this), "Edit Layout");
         me->setEnabled(editLayoutAct_ && editLayoutAct_->isEnabled());
         connect(me, &QAction::triggered, editLayoutAct_, &QAction::trigger);
         QAction* ms = overflowMenu_->addAction(settingsIcon(this), "Settings");
         connect(ms, &QAction::triggered, settingsAct_, &QAction::trigger);
     }
+}
+
+void AppToolbar::setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip) {
+    fileDateA_ = dateA;
+    fileDateB_ = dateB;
+    if (openRecordingAct_) openRecordingAct_->setToolTip(toolTip.isEmpty() ? QStringLiteral("Open File") : toolTip);
+    refreshFileButton();
+}
+
+// One file: the Open File icon (with its label when labels are on). Two: the
+// icon, then each file's dot and date in its file colour (Files 9).
+void AppToolbar::refreshFileButton() {
+    if (!openBtn_ || !openRecordingAct_) return;
+    const QIcon folder = openRecordingIcon(this);
+    if (fileDateB_.isEmpty()) {
+        openRecordingAct_->setIcon(folder);
+        openRecordingAct_->setText(QStringLiteral("Open File"));
+        openBtn_->setIconSize(iconSize());
+        openBtn_->setToolButtonStyle(showLabels_ ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+        relayout();
+        return;
+    }
+    QFont font = openBtn_->font();
+    font.setBold(true);
+    const QFontMetrics metrics(font);
+    constexpr int kFolder = 18, kDot = 8, kDotGap = 5, kGap = 12, kLead = 8;
+    const QString a = fileDateA_.isEmpty() ? QStringLiteral("File A") : fileDateA_;
+    const QString b = fileDateB_;
+    const int height = qMax(kFolder, metrics.height()) + 4;
+    const int width = kFolder + kLead + kDot + kDotGap + metrics.horizontalAdvance(a) + kGap +
+                      kDot + kDotGap + metrics.horizontalAdvance(b);
+    const qreal dpr = devicePixelRatioF();
+    QPixmap face(QSize(qCeil(width * dpr), qCeil(height * dpr)));
+    face.setDevicePixelRatio(dpr);
+    face.fill(Qt::transparent);
+    {
+        QPainter p(&face);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.drawPixmap(0, (height - kFolder) / 2, folder.pixmap(QSize(kFolder, kFolder), dpr));
+        p.setFont(font);
+        int x = kFolder + kLead;
+        auto file = [&](const QString& text, const QColor& color) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(color);
+            p.drawEllipse(QRectF(x, (height - kDot) / 2.0, kDot, kDot));
+            x += kDot + kDotGap;
+            p.setPen(color);
+            p.drawText(QRect(x, 0, metrics.horizontalAdvance(text) + 1, height), Qt::AlignLeft | Qt::AlignVCenter, text);
+            x += metrics.horizontalAdvance(text) + kGap;
+        };
+        file(a, tnr::themed("#5794F2", "#0B57D0"));
+        file(b, tnr::themed("#f29a2e", "#b45309"));
+    }
+    openRecordingAct_->setIcon(QIcon(face));
+    openRecordingAct_->setText(QStringLiteral("Files"));
+    openBtn_->setIconSize(QSize(width, height));
+    openBtn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    relayout();
 }

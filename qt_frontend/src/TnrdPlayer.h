@@ -17,6 +17,10 @@
 
 #include <tnrp/control_rows.h>
 
+#include <optional>
+
+#include <tnrp/MergedLapTimeline.h>
+
 #include "EngineSink.h"
 #include "SessionModel.h"
 
@@ -66,6 +70,14 @@ public:
     void close();
     void seek(float pct);
     void seekToTime(float absoluteTime);
+    // Lap-synced playback with a second file (tnrp/MergedLapTimeline.h): with a
+    // timeline the engine's clock is the merged one, and seekMerged() places
+    // file A wherever it is at that merged time. nullopt: file A alone.
+    void setMergedTimeline(std::optional<tnrp::MergedLapTimelineRow> timeline);
+    void seekMerged(double mergedTime);
+    // The engine's merged clock from the latest playback state; nullopt
+    // without a timeline.
+    std::optional<double> mergedTime() const { return mergedTime_; }
     void setSpeed(float mult);
     // Selects a TNRD V6 driver and rebuilds the current playback cursor through
     // the same generation-safe seek path used by the scrubber.
@@ -93,6 +105,11 @@ public:
     // Shared by the independent Analysis reader: both playback sources return
     // the same playback_lap_data payload and should take the same decode path.
     static std::shared_ptr<PlaybackHistoryBatch> decodeLapData(const QByteArray& json);
+    // A seek flush's history, decoded as the playback file's is; the second
+    // file's stream flushes in the same format.
+    static std::shared_ptr<PlaybackHistoryBatch>
+        decodeHistory(const std::shared_ptr<EngineSeekFlush>& flush,
+                      const QVector<PlaybackLapRange>& lapRanges);
 
 signals:
     void loadingStarted();
@@ -131,9 +148,6 @@ private:
 
     void post(WorkKind kind, std::function<void()> work, bool replacePending);
     void workerLoop(int lane);
-    static std::shared_ptr<PlaybackHistoryBatch>
-        decodeHistory(const std::shared_ptr<EngineSeekFlush>& flush,
-                      const QVector<PlaybackLapRange>& lapRanges);
     std::atomic<tnrp::Engine*> engine_{nullptr};
     std::mutex workMutex_;
     std::condition_variable workCv_;
@@ -142,6 +156,7 @@ private:
     bool stopping_ = false;
 
     float startTime_ = 0.0f;
+    std::optional<double> mergedTime_;
     float totalTime_ = 0.0f;
     float currentTime_ = 0.0f;
     float speed_ = 1.0f;

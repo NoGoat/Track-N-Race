@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <QWidget>
 
 #include <tnrp/rows.h>
@@ -37,6 +39,14 @@ public:
     // Per-graph Chart/Table toggle (section: surface=0, inner=1, brake=2, wear=3).
     void setGraphSectionTable(int section, bool table);
 
+    // Second file (Charts 1): file B's tyre graphs beside file A's; null removes them.
+    void setSecondaryModel(SessionModel* model);
+    void setSecondaryTime(float t);
+    // Two files (Tyres, Electron's): Allocation is the tyre rack, file A's
+    // shelf over file B's, and the Conditions cards show B a size smaller.
+    void setSecondaryShown(bool on, const QString& dateA = {}, const QString& dateB = {});
+    void updateSecondary(const tnrp::TyreSetsRow* tyreSets, const TelemetryRow* telemetry, const DamageRow* damage);
+
     // Per-corner tyre-card Card/Table toggle (corner: FL=0, FR=1, RL=2, RR=3),
     // driven from the Settings "Graphs" tab like every other graph section.
     void setCardTable(int corner, bool table);
@@ -61,7 +71,16 @@ private:
     QTableWidget*     drySetsTable_ = nullptr;
     QTableWidget*     wetSetsTable_ = nullptr;
     TyreChartsWidget* tyreCharts_   = nullptr;
+    TyreChartsWidget* tyreChartsB_  = nullptr;   // file B's, while a second file is open
+    class SplitChartHost* tyreChartHost_ = nullptr;
+    float             windowSeconds_ = 30.0f;
+    void configureTyreCharts(TyreChartsWidget* charts);
     QStackedWidget*   stack_        = nullptr;
+    QStackedWidget*   allocationStack_ = nullptr;   // the set lists, or the rack with two files
+    class TyreRackWidget* rack_     = nullptr;
+    std::optional<tnrp::TyreSetsRow> setsA_, setsB_;
+    QString           dateA_, dateB_;
+    void refreshRack();
     QLabel*           graphsFitted_ = nullptr;   // fitted-tyre summary in the graphs header
     bool              graphsShown_  = false;
 };
