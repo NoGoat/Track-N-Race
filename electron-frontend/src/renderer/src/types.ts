@@ -112,6 +112,16 @@ export interface LapProgressPoint {
   s2_ms?: number
 }
 
+/**
+ * A lap's map as libtnrp builds it (tnrp/LapProgress.h): one entry per point,
+ * point 0 the lap's origin. Lap payloads carry it beside their rows.
+ */
+export interface LapProgressMapPayload {
+  t: ArrayLike<number>
+  elapsedMs: ArrayLike<number>
+  distance: ArrayLike<number>
+}
+
 export interface AnalyzeDeltaSample {
   lap_distance_m: number
   delta_seconds: number
@@ -501,6 +511,8 @@ export interface AnalyzeLapData {
   statusHistory: ColumnView<StatusRow>
   damageHistory: ColumnView<DamageRow>
   lapProgress: ColumnView<LapProgressPoint>
+  /** The lap's map from the engine; absent for laps the renderer assembles itself. */
+  progressMap?: LapProgressMapPayload
   playerPositions: PlayerPositionPoint[]
   rowTypeMask?: number
   /**
@@ -531,6 +543,7 @@ export interface PlaybackLapDataMsg {
   positionsHistory?: PositionsMsg[]
   participantsHistory?: ParticipantsMsg[]
   lapProgress: LapProgressPoint[]
+  progressMap?: LapProgressMapPayload
   playerPositions: PlayerPositionPoint[]
   rowTypeMask?: number
 }
@@ -567,6 +580,7 @@ export interface LiveFastestLapDataMsg {
   // The lap's chart families from the engine's live V6 store: a V6H1 payload
   // (lib/columnStore.ts decodeV6History), delivered beside the JSON header.
   history: Uint8Array
+  progressMap?: LapProgressMapPayload
 }
 
 // One of the player's laps from the engine's live V6 store (getLiveLap).
@@ -753,6 +767,7 @@ export interface ProtocolStatusMsg {
   labels?:         Record<string, string>
   cardColors?:     Record<string, ColorSpec>
   aero_mode?:      'drs' | 'slm'   // overtaking-aid mode for the active format
+  rpm_axis_max?:   number          // top of the RPM axis: 16000, 20000 or 24000
 }
 
 export interface ProtocolWarningMsg {
@@ -978,7 +993,7 @@ declare global {
       onLoadFailed: (cb: (reason: string) => void) => () => void
     }
     analysisBridge: {
-      loadFile: (filePath: string) => Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string }>
+      loadFile: (filePath: string) => Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }>
       getLapData: (
         lapNum: number, rowTypeMask?: number,
         source?: 'file1' | 'file2', driverIndex?: number,
@@ -990,6 +1005,7 @@ declare global {
       onBatch: (callback: (message: SecondaryStreamMessage) => void) => () => void
       lapHistory: (lapNum: number, rowTypeMask: number, driverIndex: number, v6Types?: number[]) => Promise<{
         lapNum: number; startSessionTime: number; endSessionTime: number; rowTypeMask: number; history: Uint8Array
+        progressMap?: LapProgressMapPayload
       } | null>
       getLapDataJson: (
         lapNum: number, rowTypeMask?: number,

@@ -102,6 +102,7 @@ add_library(tnrp STATIC
     src/AnalysisMap.cpp
     src/AnalysisMapPaint.cpp
     src/LapDelta.cpp
+    src/LapProgress.cpp
     src/DriverLapHistory.cpp
     src/LapMeasures.cpp
     src/MergedLapTimeline.cpp

@@ -360,6 +360,10 @@ bool TnrdReader::getAnalysisInputSamples(int lapNum, std::vector<InputSample>& o
     return backend_ && backend_->getAnalysisInputSamples(lapNum, out, driverIndex);
 }
 
+float TnrdReader::peakRpm(int driverIndex) {
+    return backend_ ? backend_->peakRpm(driverIndex) : 0.0f;
+}
+
 bool TnrdReader::getAnalysisPositionSamples(int lapNum, std::vector<PlayerPositionPoint>& out,
                                             int driverIndex) const {
     return backend_ && backend_->getAnalysisPositionSamples(lapNum, out, driverIndex);

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import { useTelemetryStore } from '../../stores/telemetryStore'
+import { RPM_AXIS_DEFAULT } from '../../lib/rpmAxis'
 import { toSecondaryFileData, type AnalysisFilePayload, type PendingCircuitMismatch } from '../../lib/secondaryFile'
 
 /**
@@ -32,17 +33,18 @@ export function useSecondaryFile(
     const data = (result.data ?? {}) as AnalysisFilePayload
     const trackId = Number.isFinite(result.trackId) ? result.trackId! : null
     const trackName = result.trackName || null
+    const rpmAxisMax = result.rpmAxisMax && result.rpmAxisMax > 0 ? result.rpmAxisMax : RPM_AXIS_DEFAULT
     const primaryTrackId = useTelemetryStore.getState().playbackTrackId
     if (primaryTrackId !== null && trackId !== null && trackId !== primaryTrackId) {
-      setPendingMismatch({ filePath, data, trackId, trackName: trackName || `Circuit ${trackId}` })
+      setPendingMismatch({ filePath, data, trackId, trackName: trackName || `Circuit ${trackId}`, rpmAxisMax })
       return
     }
-    setFile(toSecondaryFileData(filePath, data, trackId, trackName))
+    setFile(toSecondaryFileData(filePath, data, trackId, trackName, rpmAxisMax))
   }, [setFile])
 
   const confirmMismatch = useCallback(() => {
     if (!pendingMismatch) return
-    setFile(toSecondaryFileData(pendingMismatch.filePath, pendingMismatch.data, pendingMismatch.trackId, pendingMismatch.trackName))
+    setFile(toSecondaryFileData(pendingMismatch.filePath, pendingMismatch.data, pendingMismatch.trackId, pendingMismatch.trackName, pendingMismatch.rpmAxisMax))
     setPendingMismatch(null)
   }, [pendingMismatch, setFile])
 

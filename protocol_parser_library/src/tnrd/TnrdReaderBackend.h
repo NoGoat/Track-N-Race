@@ -103,6 +103,19 @@ public:
                                          int driverIndex) const = 0;
     virtual bool getAnalysisPositionSamples(int lapNum, std::vector<PlayerPositionPoint>& out,
                                             int driverIndex) const = 0;
+    // A car's highest engine RPM across the recording (-1: the car playback
+    // follows), 0 when it has none. Reads every lap's input samples; a
+    // generation with a cheaper way to reach one column overrides it.
+    virtual float peakRpm(int driverIndex) {
+        float peak = 0.0f;
+        std::vector<InputSample> samples;
+        for (const int lap : analysisLapNumbers(driverIndex)) {
+            if (!getAnalysisInputSamples(lap, samples, driverIndex)) continue;
+            for (const auto& sample : samples)
+                if (sample.rpm > peak) peak = sample.rpm;
+        }
+        return peak;
+    }
     // Every race_event row in the recording, as its raw JSON line.
     virtual const std::vector<std::string>& raceEventLines() const = 0;
     virtual std::vector<TrackStatusChange> aeroTrackStatusTimeline() const = 0;

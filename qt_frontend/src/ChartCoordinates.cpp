@@ -54,10 +54,10 @@ ChartDomain resolveChartDomain(const SessionData& data, ChartWindow window,
     // Electron keeps the requested lap-relative coordinate mode even while a
     // previous/fastest/reference lap is not available yet. It simply omits the
     // comparison trace; it does not silently fall back to a 30-second chart.
-    out.comparison = chartWindowIsComparison(window) && out.reference && !out.reference->progress.isEmpty();
+    out.comparison = chartWindowIsComparison(window) && out.reference && !out.reference->progressCurve().isEmpty();
     const double length = qMax<double>(data.trackLengthM,
-        qMax(out.primary->progress.isEmpty() ? 0.0 : double(out.primary->progress.last().distanceM),
-             out.reference && !out.reference->progress.isEmpty() ? double(out.reference->progress.last().distanceM) : 0.0));
+        qMax(out.primary->progressCurve().isEmpty() ? 0.0 : double(out.primary->progressCurve().last().distanceM),
+             out.reference && !out.reference->progressCurve().isEmpty() ? double(out.reference->progressCurve().last().distanceM) : 0.0));
     out.lower = 0.0;
     out.upper = qMax(1.0, length);
     if (sectorBoundaries) {

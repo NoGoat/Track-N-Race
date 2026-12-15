@@ -2,6 +2,7 @@
 
 #include "tnrd/TNRD_V6.h"
 #include "tnrp/Strategy.h"
+#include "tnrp/control_rows.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -62,9 +63,12 @@ public:
     // Committed laps are decompressed from their chunks; a lap still inside
     // the write delay is read from its builders. Nothing is called back when
     // there is no such lap, or the timeline moved meanwhile.
+    // `progressMap` is the lap's map (tnrp/LapProgress.h) built from its Lap
+    // Data rows.
     void requestLap(int lapNumber,
                     std::function<void(int lapNum, int lapTimeMs, float start, float end,
-                                       std::shared_ptr<std::vector<uint8_t>> columnar)> done);
+                                       std::shared_ptr<std::vector<uint8_t>> columnar,
+                                       LapProgressMapRow progressMap)> done);
     // The Strategy reducer at `through`, replayed from the whole session as a
     // V6 recording's playback rebuild does. Blocks until the writer thread has
     // built an image. False when no session is held.

@@ -1526,15 +1526,15 @@ void AnalysisPage::refreshDelta() {
                             shownPrimary_.trackId == shownComparison_.trackId;
     const bool showSectors = !circuitsMismatched() && compatible;
 
-    if (primary && comparison && primaryData && !primary->progress.isEmpty() &&
-        !comparison->progress.isEmpty()) {
-        const double fullDistance = qMin<double>(primary->progress.last().distanceM,
-                                                 comparison->progress.last().distanceM);
+    if (primary && comparison && primaryData && !primary->progressCurve().isEmpty() &&
+        !comparison->progressCurve().isEmpty()) {
+        const double fullDistance = qMin<double>(primary->progressCurve().last().distanceM,
+                                                 comparison->progressCurve().last().distanceM);
         double cursorDistance = fullDistance;
         if (!shownFixed_) {
             // Playback: the delta so far, up to where the cursor is in this lap.
-            cursorDistance = currentTime_ < primary->progress.first().t ||
-                                     currentTime_ > primary->progress.last().t
+            cursorDistance = currentTime_ < primary->progressCurve().first().t ||
+                                     currentTime_ > primary->progressCurve().last().t
                 ? qQNaN()
                 : primaryData->distanceAtTime(primary, currentTime_);
         }

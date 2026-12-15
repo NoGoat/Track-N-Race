@@ -1,5 +1,6 @@
 #include "LiveV6Store.h"
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/TnrdReader.h"
 
 #include <algorithm>
@@ -14,8 +15,24 @@
 #include <thread>
 #include <utility>
 
+// The fields of a Lap Data row a lap's map reads. External linkage: glaze's
+// reflection takes the type's mangled name, which MSVC refuses for an
+// anonymous namespace (error C7631).
+namespace tnrp::detail::live_v6_store {
+struct LapRowFields {
+    int current_lap_ms{};
+    float lap_distance_m{};
+    int sector{};
+    int s1_ms{};
+    int s2_ms{};
+};
+constexpr glz::opts kLapRowRead{ .null_terminated = false, .error_on_unknown_keys = false };
+} // namespace tnrp::detail::live_v6_store
+
 namespace tnrp::detail {
 namespace {
+using live_v6_store::LapRowFields;
+using live_v6_store::kLapRowRead;
 
 // The legacy chart families the live renderer backfills.
 constexpr uint32_t kChartFamilies =
@@ -201,7 +218,8 @@ void LiveV6Store::requestHistory(const HistoryRequest& request,
 
 void LiveV6Store::requestLap(
     int lapNumber,
-    std::function<void(int, int, float, float, std::shared_ptr<std::vector<uint8_t>>)> done) {
+    std::function<void(int, int, float, float, std::shared_ptr<std::vector<uint8_t>>,
+                       LapProgressMapRow)> done) {
     const uint64_t generation = impl_->generation.load(std::memory_order_acquire);
     V6ImageFilter filter;
     filter.playerOnly = true;
@@ -236,9 +254,24 @@ void LiveV6Store::requestLap(
             auto payload = std::make_shared<std::vector<uint8_t>>();
             if (!archive.columnarHistory(*player, {}, kChartFamilies, best->startSessionTime, end,
                                          true, *payload, &error)) return;
+            // The lap's map, from the same Lap Data rows the payload carries.
+            std::vector<V4TimedRow> lapRows;
+            std::vector<LapProgressPoint> progress;
+            if (archive.readDriverLapTypes(*player, best->lapId,
+                                           {static_cast<uint8_t>(V6DataType::LapTiming)}, lapRows, &error)) {
+                progress.reserve(lapRows.size());
+                for (const auto& row : lapRows) {
+                    if (row.sessionTime < best->startSessionTime || row.sessionTime > end) continue;
+                    LapRowFields fields{};
+                    if (glz::read<kLapRowRead>(fields, row.json)) continue;
+                    progress.push_back({row.sessionTime, fields.current_lap_ms, fields.lap_distance_m,
+                                        fields.sector, fields.s1_ms, fields.s2_ms});
+                }
+            }
+            auto progressMap = lapProgressMapRow(buildLapProgressMap(progress, best->startSessionTime, end));
             if (impl.generation.load(std::memory_order_acquire) != generation || !done) return;
             done(static_cast<int>(best->lapNumber), static_cast<int>(best->lapTimeMs),
-                 best->startSessionTime, best->endSessionTime, std::move(payload));
+                 best->startSessionTime, best->endSessionTime, std::move(payload), std::move(progressMap));
         });
 }
 

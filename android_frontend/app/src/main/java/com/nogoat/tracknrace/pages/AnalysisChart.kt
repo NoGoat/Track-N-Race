@@ -138,7 +138,12 @@ internal data class AnalysisChartInput(
     val mapCursorColors: List<Color>?,
     /** The current and comparison laps' colours, for their values in the headers. */
     val lapColors: List<Color> = emptyList(),
+    /** Top of the RPM axis: 16000, 20000 or 24000 (desktop's protocol_status). */
+    val rpmAxisMax: Double = 16000.0,
 ) {
+    /** A metric's axis top in this chart. */
+    fun upperOf(metric: AnalysisMetric): Double = metric.upper(rpmAxisMax)
+
     /** Full x extent: the track length or longest lap in metres, else the longest lap in seconds. */
     val fullRange: Double
         get() = chartFullRange(current, comparison, distanceMode, trackLengthM)
@@ -580,7 +585,7 @@ private fun buildDecor(
         } else {
             val metric = AnalysisCatalog.scaleMetric(item.metricId)
             if (metric == null) { _ -> "" } else { t ->
-                metric.axisFormat(metric.min + t * (metric.max - metric.min))
+                metric.axisFormat(metric.min + t * (input.upperOf(metric) - metric.min))
             }
         }
     if (input.stacked) {
@@ -853,10 +858,11 @@ private fun headerRuns(input: AnalysisChartInput, item: AnalysisSeries, x: Doubl
     fun valueOf(lap: AnalysisLap?, memberId: String): Double? {
         lap ?: return null
         val metric = AnalysisCatalog.metricById[memberId] ?: return null
-        val plot = lap.plot(metric, input.distanceMode) ?: return null
+        val upper = input.upperOf(metric)
+        val plot = lap.plot(metric, input.distanceMode, upper) ?: return null
         val index = plot.nearestIndex(x)
         if (index < 0) return null
-        val value = metric.min + plot.y[index] * (metric.max - metric.min)
+        val value = metric.min + plot.y[index] * (upper - metric.min)
         return value.takeIf { it.isFinite() }
     }
     val members = AnalysisCatalog.memberIds(item)
@@ -970,7 +976,7 @@ private fun roundTicks(input: AnalysisChartInput, item: AnalysisSeries, count: I
         -range to range
     } else {
         val metric = AnalysisCatalog.scaleMetric(item.metricId) ?: return even
-        metric.min to metric.max
+        metric.min to input.upperOf(metric)
     }
     val span = high - low
     if (!span.isFinite() || span <= 0) return even
@@ -1065,14 +1071,14 @@ private suspend fun rasterizeTraces(
             for (memberId in AnalysisCatalog.memberIds(item)) {
                 val metric = AnalysisCatalog.metricById[memberId] ?: continue
                 val color = Color(AnalysisCatalog.lineColor(item, memberId))
-                if (pass == 0) input.comparison?.plot(metric, input.distanceMode)?.let { plot ->
+                if (pass == 0) input.comparison?.plot(metric, input.distanceMode, input.upperOf(metric))?.let { plot ->
                     // The line's own colour, see-through, so it reads as the same metric.
                     paint.strokeWidth = 1.25f * dp
                     paint.color = color.copy(alpha = 0.45f).toArgb()
                     comparisonCanvas.drawPath(tracePath(plot.x, plot.y, metric.step, geometry, panel), paint)
                 }
                 ensureActive()
-                if (pass == 1) input.current?.plot(metric, input.distanceMode)?.let { plot ->
+                if (pass == 1) input.current?.plot(metric, input.distanceMode, input.upperOf(metric))?.let { plot ->
                     paint.strokeWidth = 1.75f * dp
                     paint.color = color.toArgb()
                     currentCanvas.drawPath(tracePath(plot.x, plot.y, metric.step, geometry, panel), paint)

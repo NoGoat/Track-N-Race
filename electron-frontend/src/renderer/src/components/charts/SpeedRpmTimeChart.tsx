@@ -17,6 +17,7 @@ import { scheduleCooperativeTask } from '../../lib/cooperativeTask'
 import { subscribeAllLapsData } from '../../stores/telemetryStore'
 import { HISTORY_ROW } from '../../lib/historyDependencies'
 import { emptyView, type ColumnView } from '../../lib/columnStore'
+import { useRpmAxisMax } from '../../lib/rpmAxis'
 
 // Specialized WebGL leaf: incrementally joins dense telemetry with sparse ERS
 // status rows and owns buffers, axes, scrolling, comparison data, and drawing.
@@ -52,7 +53,6 @@ const RIGHT_LABELS_PADDING = 100
 
 const EMPTY_STATUSES = emptyView<StatusRow>('status')
 const SPEED_MAX = 380
-const RPM_MAX = 16000
 const ERS_MAX = 100
 const Y_TICKS = [0, 0.25, 0.5, 0.75, 1]
 
@@ -65,9 +65,9 @@ function blendComparisonColor(hex: string, isDark: boolean): string {
   return `#${rgb.map((channel, i) => Math.round(channel * 0.35 + bg[i] * 0.65).toString(16).padStart(2, '0')).join('')}`
 }
 
-function denormalize(source: number[], target: number[]): number[] {
+function denormalize(source: number[], target: number[], rpmMax: number): number[] {
   target[0] = source[0] * SPEED_MAX
-  target[1] = source[1] * RPM_MAX
+  target[1] = source[1] * rpmMax
   target[2] = source[2] * ERS_MAX
   return target
 }
@@ -153,6 +153,8 @@ interface SyncCursor {
   lastSessionTime: number
   statusFirstSessionTime: number
   statusLength: number
+  // The RPM axis the buffered points were scaled to.
+  rpmMax: number
 }
 
 function syncTelemetry(
@@ -163,8 +165,12 @@ function syncTelemetry(
   getX: (sessionTime: number) => number,
   cursor: SyncCursor,
   rebuild: boolean,
+  rpmMax: number,
   startSessionTime = -Infinity,
 ): boolean {
+  // A new RPM axis rescales every point already drawn.
+  if (cursor.rpmMax !== rpmMax) rebuild = true
+  cursor.rpmMax = rpmMax
   const statusFirstSessionTime = statuses.length ? statuses.time(0) : Infinity
   // Telemetry and status history can be restored by separate selective V4
   // backfills. If telemetry wins that race, the existing points are initially
@@ -206,7 +212,7 @@ function syncTelemetry(
     const sessionTime = telemetry.time(i)
     while (statusIndex + 1 < statuses.length && statuses.time(statusIndex + 1) <= sessionTime) statusIndex++
     values[0] = telemetry.num('speed_kph', i) / SPEED_MAX
-    values[1] = telemetry.num('rpm', i) / RPM_MAX
+    values[1] = telemetry.num('rpm', i) / rpmMax
     values[2] = statusIndex >= 0 ? statuses.num('ers_pct', statusIndex) / ERS_MAX : NaN
     const x = getX(sessionTime)
     if (!Number.isFinite(x)) break
@@ -226,6 +232,8 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
   const paddingLeft = leftLabels ? LEFT_LABELS_PADDING : UNLABELLED_PADDING
   const paddingRight = rightLabels ? RIGHT_LABELS_PADDING : UNLABELLED_PADDING
   const coordinates = useChartCoordinates()
+  const rpmMax = useRpmAxisMax()
+  const rpmMaxRef = useRef(rpmMax)
   const { ref: sizeRef, width, height } = useSize(120)
   const hostRef = useRef<HTMLDivElement>(null)
   const syncCrosshairRef = useRef<SVGLineElement>(null)
@@ -270,6 +278,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
     lastSessionTime: -Infinity,
     statusFirstSessionTime: Infinity,
     statusLength: 0,
+    rpmMax,
     lapRevision: coordinates.lapRevision,
     historyRevision: coordinates.historyRevision,
   })
@@ -277,6 +286,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
     lastSessionTime: -Infinity,
     statusFirstSessionTime: Infinity,
     statusLength: 0,
+    rpmMax,
   })
   const comparisonLapRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
@@ -303,6 +313,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
     tooltipFormatRef.current = tooltipFormat
     xFormatRef.current = xTickFormat
     getDeltaAtDistanceRef.current = coordinates.getDeltaAtDistance
+    rpmMaxRef.current = rpmMax
   })
 
   const historyStartIndex = coordinates.stintLapsMode
@@ -335,7 +346,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
       yTickFormat: v => leftLabels ? String(Math.round(v * SPEED_MAX)) : '',
       xGap: 2, yGap: 4, showYGrid: true,
       extraYAxes: rightLabels ? [
-        { side: 'right', offset: 4, color: colors.rpm, values: Y_TICKS, format: v => v === 0 ? '0' : `${Math.round(v * RPM_MAX / 1000)}k` },
+        { side: 'right', offset: 4, color: colors.rpm, values: Y_TICKS, format: v => v === 0 ? '0' : `${Math.round(v * rpmMaxRef.current / 1000)}k` },
         { side: 'right', offset: 54, color: colors.ers, values: Y_TICKS, format: v => `${Math.round(v * ERS_MAX)}%` },
       ] : [],
     } }
@@ -581,8 +592,8 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
       }
       const html = tooltipFormatRef.current(
         pointX,
-        denormalize(tooltipValues, displayTooltipValues),
-        comparisonValues ? denormalize(comparisonValues, displayComparisonTooltipValues) : undefined,
+        denormalize(tooltipValues, displayTooltipValues, rpmMaxRef.current),
+        comparisonValues ? denormalize(comparisonValues, displayComparisonTooltipValues, rpmMaxRef.current) : undefined,
       ).replace(/\bNaN(?:% [LR])?/g, '—') + formatChartDeltaTooltip(getDeltaAtDistanceRef.current(pointX))
       show(html, px, pointer.y + 4)
     })
@@ -616,7 +627,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
       gridColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.07)',
       borderColor: isDark ? '#1e2136' : '#afb1ae',
       extraYAxes: rightLabels ? [
-        { side: 'right', offset: 4, color: colors.rpm, values: Y_TICKS, format: v => v === 0 ? '0' : `${Math.round(v * RPM_MAX / 1000)}k` },
+        { side: 'right', offset: 4, color: colors.rpm, values: Y_TICKS, format: v => v === 0 ? '0' : `${Math.round(v * rpmMaxRef.current / 1000)}k` },
         { side: 'right', offset: 54, color: colors.ers, values: Y_TICKS, format: v => `${Math.round(v * ERS_MAX)}%` },
       ] : [],
     }
@@ -683,10 +694,10 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
     comparisonLapRef.current = comparisonLap
     const changed = syncTelemetry(
       buffer, comparisonTelemetry, comparisonStatuses ?? EMPTY_STATUSES, scratchRef.current,
-      coordinates.getComparisonX, comparisonSyncRef.current, rebuild,
+      coordinates.getComparisonX, comparisonSyncRef.current, rebuild, rpmMax,
     )
     if (changed) chart.model.requestRedraw()
-  }, [comparisonStatuses, comparisonTelemetry, coordinates.getComparisonX, coordinates.lapData?.lapNum, hasComparison])
+  }, [comparisonStatuses, comparisonTelemetry, coordinates.getComparisonX, coordinates.lapData?.lapNum, hasComparison, rpmMax])
 
   const syncRowsRef = useRef<() => void>(() => {})
   const syncTaskPendingRef = useRef(false)
@@ -729,7 +740,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
       syncRef.current.lapRevision = coordinates.lapRevision
       syncRef.current.historyRevision = coordinates.historyRevision
       if (!syncTelemetry(
-        buffer, telemetry, statuses, scratchRef.current, coordinates.getX, syncRef.current, rebuild,
+        buffer, telemetry, statuses, scratchRef.current, coordinates.getX, syncRef.current, rebuild, rpmMax,
         coordinates.stintLapsMode ? coordinates.historyStartTime : -Infinity,
       )) return
       if (telemetry.length > historyStartIndex) acceptDataRange(
@@ -757,7 +768,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
 
   useEffect(() => {
     scheduleRowsSync()
-  }, [coordinates, telemetry, statuses, wake])
+  }, [coordinates, telemetry, statuses, wake, rpmMax])
 
   useEffect(() => {
     // A different chart can put the shared store into in-place AL/SL

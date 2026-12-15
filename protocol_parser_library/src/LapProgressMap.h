@@ -3,13 +3,13 @@
 #include <vector>
 
 #include "tnrp/LapDelta.h"
+#include "tnrp/LapProgress.h"
 
 namespace tnrp::detail {
 
-// A lap's cleaned distance/elapsed-time curve: the timed lap only (any out-lap
-// prefix before a stale timer reset is dropped), anchored at its origin, with
-// time and distance never decreasing. Shared by the lap delta and the
-// Analysis map calculations so both read a lap the same way.
+// A lap's map (tnrp::LapProgressMap, built by tnrp::LapProgressBuilder) with
+// each point's elapsed time alongside, for the lap delta and the Analysis map
+// calculations.
 struct ProgressMap {
     std::vector<LapProgressPoint> points;
     // Elapsed time at each point, in ms: current_lap_ms, aligned with the lap's

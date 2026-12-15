@@ -2,6 +2,7 @@
 #include "../SessionModel.h"
 #include "../PresentationScheduler.h"
 #include "../Labels.h"
+#include "../RpmAxis.h"
 
 #include <QPalette>
 #include <QShowEvent>
@@ -45,7 +46,7 @@ int cornerIndexOf(const QString& key){const auto&corners=analyzeTyreCorners();fo
 float lapStart(const LapBlock& lap){if(!lap.tel.isEmpty())return lap.tel.first().t;if(!lap.sts.isEmpty())return lap.sts.first().t;return lap.startSessionTime;}
 float lapEnd(const LapBlock& lap){if(!lap.tel.isEmpty())return lap.tel.last().t;if(!lap.sts.isEmpty())return lap.sts.last().t;return lap.endSessionTime;}
 } // namespace
-double elapsedAtDistance(const LapBlock*lap,double distance){if(!lap||lap->progress.isEmpty())return qQNaN();const auto&p=lap->progress;auto it=std::lower_bound(p.cbegin(),p.cend(),distance,[](const auto&s,double d){return s.distanceM<d;});if(it==p.cbegin())return distance>=it->distanceM?it->currentLapMs/1000.0:qQNaN();if(it==p.cend())return distance<=p.last().distanceM?p.last().currentLapMs/1000.0:qQNaN();const auto&a=*(it-1);const auto&b=*it;const double span=b.distanceM-a.distanceM,r=span>0?(distance-a.distanceM)/span:1;return (a.currentLapMs+(b.currentLapMs-a.currentLapMs)*r)/1000.0;}
+double elapsedAtDistance(const LapBlock*lap,double distance){if(!lap||lap->progressCurve().isEmpty())return qQNaN();const auto&p=lap->progressCurve();auto it=std::lower_bound(p.cbegin(),p.cend(),distance,[](const auto&s,double d){return s.distanceM<d;});if(it==p.cbegin())return distance>=it->distanceM?it->currentLapMs/1000.0:qQNaN();if(it==p.cend())return distance<=p.last().distanceM?p.last().currentLapMs/1000.0:qQNaN();const auto&a=*(it-1);const auto&b=*it;const double span=b.distanceM-a.distanceM,r=span>0?(distance-a.distanceM)/span:1;return (a.currentLapMs+(b.currentLapMs-a.currentLapMs)*r)/1000.0;}
 namespace {
 QVector<LapProgressSample> resolvedSectorSplits(const SessionData*primaryData,const LapBlock*primary,const SessionData*comparisonData,const LapBlock*comparison){
     QVector<LapProgressSample> result(2);QVector<bool>found(2,false);
@@ -137,24 +138,24 @@ void AnalyzeChart::refresh(){
     if(!model_||!dirty_||!isVisible())return;dirty_=false;refreshing_=true;const SessionData&d=model_->data();
     const LapBlock*primary=nullptr,*compare=nullptr;const SessionData*primaryData=&d,*compareData=&d;float primaryEnd=0;
     if(fixed_){primary=selectedPrimary_;primaryData=selectedPrimaryData_;compare=selectedComparison_;compareData=selectedComparisonData_;if(primary)primaryEnd=lapEnd(*primary);}else{const float now=playback_?currentTime_:d.latestTime;primary=playback_?model_->chartPrimaryLap(now):(d.curLapNum>=0?&d.curLap:d.lapAtTime(now));primaryEnd=now;compare=selectedComparison_;if(selectedComparisonData_)compareData=selectedComparisonData_;}
-    const auto&defs=analyzeMetrics();double fullMax=distanceMode_?qMax(1.0,double(d.trackLengthM)):1.0;if(distanceMode_){if(primary&&!primary->progress.isEmpty())fullMax=qMax(fullMax,double(primary->progress.last().distanceM));if(compare&&!compare->progress.isEmpty())fullMax=qMax(fullMax,double(compare->progress.last().distanceM));}else{if(primary)fullMax=qMax(fullMax,double(qMin(primaryEnd,lapEnd(*primary))-lapStart(*primary)));if(compare)fullMax=qMax(fullMax,double(lapEnd(*compare)-lapStart(*compare)));}
+    const auto&defs=analyzeMetrics();double fullMax=distanceMode_?qMax(1.0,double(d.trackLengthM)):1.0;if(distanceMode_){if(primary&&!primary->progressCurve().isEmpty())fullMax=qMax(fullMax,double(primary->progressCurve().last().distanceM));if(compare&&!compare->progressCurve().isEmpty())fullMax=qMax(fullMax,double(compare->progressCurve().last().distanceM));}else{if(primary)fullMax=qMax(fullMax,double(qMin(primaryEnd,lapEnd(*primary))-lapStart(*primary)));if(compare)fullMax=qMax(fullMax,double(lapEnd(*compare)-lapStart(*compare)));}
     QSet<QString>shownScales;QString firstScale;QVector<int>order,activePanels,activeXAxes;
     auto settingFor=[&](const QString&id)->const AnalyzeSeriesSetting*{auto it=std::find_if(selected_.cbegin(),selected_.cend(),[&](const auto&s){return s.metricId==id;});return it==selected_.cend()?nullptr:&*it;};
     for(int i=0;i<defs.size();++i){const auto&m=defs[i];const auto*s=settingFor(m.id);const bool vis=s&&s->visible;QString cornerKey;const AnalyzeTyreRow*tyreRow=analyzeCornerRow(m.id,&cornerKey);const int rowIndex=tyreRow?int(tyreRow-analyzeTyreRows().constData()):-1;const int cornerIndex=tyreRow?cornerIndexOf(cornerKey):-1;const auto*cs=tyreRow?settingFor(tyreRow->combinedId()):nullptr;const bool inCombined=cs&&cs->visible&&cs->corners.contains(cornerKey);const QColor color=inCombined?analyzeSeriesLineColor(*cs,m.id):s?s->color:m.defaultColor;const QString currentName=QString("%1 · L%2 · %3").arg(currentLabel_).arg(primary?primary->lapNum:0).arg(m.label);const QString compareName=QString("%1 · L%2 · %3").arg(comparisonLabel_).arg(compare?compare->lapNum:0).arg(m.label);
         for(int id:{handles_[i].current,stacked_[i].current}){setSeriesName(id,currentName);setSeriesColor(id,color);}for(int id:{handles_[i].comparison,stacked_[i].comparison}){setSeriesName(id,compareName);setSeriesColor(id,muted(color,palette().color(QPalette::Window)));}if(rowIndex>=0&&cornerIndex>=0){const auto&ch=combined_[rowIndex];setSeriesName(ch.current[cornerIndex],currentName);setSeriesColor(ch.current[cornerIndex],color);setSeriesName(ch.comparison[cornerIndex],compareName);setSeriesColor(ch.comparison[cornerIndex],muted(color,palette().color(QPalette::Window)));}
-        QVector<double>px,py,cx,cy;auto gather=[&](const LapBlock*lap,const SessionData*owner,float end,QVector<double>&xs,QVector<double>&ys){if(!lap||!owner)return;const float a=lapStart(*lap),b=qMin(end,lapEnd(*lap));if(b<a)return;auto coordinate=[&](const auto&row){if(!distanceMode_)return double(row.t-a);if(lap->progress.isEmpty()||row.t<lap->progress.first().t||row.t>lap->progress.last().t)return qQNaN();return owner->distanceAtTime(lap,row.t);};switch(m.source){case AnalyzeSource::Telemetry:collect(lap->tel,a,b,xs,ys,[&](const auto&r){return telValue(r,m.field);},coordinate);break;case AnalyzeSource::Status:collect(lap->sts,a,b,xs,ys,[&](const auto&r){return statusValue(r,m.field);},coordinate);break;case AnalyzeSource::Motion:collect(lap->motion,a,b,xs,ys,[&](const auto&r){return motionValue(r,m.field);},coordinate);break;case AnalyzeSource::MotionEx:collect(lap->motionEx,a,b,xs,ys,[&](const auto&r){return motionExValue(r,m.field);},coordinate);break;case AnalyzeSource::Tyre:collect(lap->tyre,a,b,xs,ys,[&](const auto&r){return tyreValue(r,m.field);},coordinate);break;case AnalyzeSource::Damage:collect(lap->damage,a,b,xs,ys,[&](const auto&r){return damageValue(r,m.field);},coordinate);break;}};gather(primary,primaryData,primaryEnd,px,py);gather(compare,compareData,compare?lapEnd(*compare):0,cx,cy);for(int id:{handles_[i].current,stacked_[i].current})setSeriesData(id,px,py);for(int id:{handles_[i].comparison,stacked_[i].comparison})setSeriesData(id,cx,cy);if(rowIndex>=0&&cornerIndex>=0){const auto&ch=combined_[rowIndex];setSeriesData(ch.current[cornerIndex],px,py);setSeriesData(ch.comparison[cornerIndex],cx,cy);setSeriesVisible(ch.current[cornerIndex],individualGraphs_&&inCombined&&primary);setSeriesVisible(ch.comparison[cornerIndex],individualGraphs_&&inCombined&&compare);}if(!px.isEmpty())fullMax=qMax(fullMax,px.last());if(!cx.isEmpty())fullMax=qMax(fullMax,cx.last());
+        QVector<double>px,py,cx,cy;auto gather=[&](const LapBlock*lap,const SessionData*owner,float end,QVector<double>&xs,QVector<double>&ys){if(!lap||!owner)return;const float a=lapStart(*lap),b=qMin(end,lapEnd(*lap));if(b<a)return;auto coordinate=[&](const auto&row){if(!distanceMode_)return double(row.t-a);if(lap->progressCurve().isEmpty()||row.t<lap->progressCurve().first().t||row.t>lap->progressCurve().last().t)return qQNaN();return owner->distanceAtTime(lap,row.t);};switch(m.source){case AnalyzeSource::Telemetry:collect(lap->tel,a,b,xs,ys,[&](const auto&r){return telValue(r,m.field);},coordinate);break;case AnalyzeSource::Status:collect(lap->sts,a,b,xs,ys,[&](const auto&r){return statusValue(r,m.field);},coordinate);break;case AnalyzeSource::Motion:collect(lap->motion,a,b,xs,ys,[&](const auto&r){return motionValue(r,m.field);},coordinate);break;case AnalyzeSource::MotionEx:collect(lap->motionEx,a,b,xs,ys,[&](const auto&r){return motionExValue(r,m.field);},coordinate);break;case AnalyzeSource::Tyre:collect(lap->tyre,a,b,xs,ys,[&](const auto&r){return tyreValue(r,m.field);},coordinate);break;case AnalyzeSource::Damage:collect(lap->damage,a,b,xs,ys,[&](const auto&r){return damageValue(r,m.field);},coordinate);break;}};gather(primary,primaryData,primaryEnd,px,py);gather(compare,compareData,compare?lapEnd(*compare):0,cx,cy);for(int id:{handles_[i].current,stacked_[i].current})setSeriesData(id,px,py);for(int id:{handles_[i].comparison,stacked_[i].comparison})setSeriesData(id,cx,cy);if(rowIndex>=0&&cornerIndex>=0){const auto&ch=combined_[rowIndex];setSeriesData(ch.current[cornerIndex],px,py);setSeriesData(ch.comparison[cornerIndex],cx,cy);setSeriesVisible(ch.current[cornerIndex],individualGraphs_&&inCombined&&primary);setSeriesVisible(ch.comparison[cornerIndex],individualGraphs_&&inCombined&&compare);}if(!px.isEmpty())fullMax=qMax(fullMax,px.last());if(!cx.isEmpty())fullMax=qMax(fullMax,cx.last());
         setSeriesVisible(handles_[i].current,!individualGraphs_&&(vis||inCombined)&&primary);setSeriesVisible(handles_[i].comparison,!individualGraphs_&&(vis||inCombined)&&compare);setSeriesVisible(stacked_[i].current,individualGraphs_&&vis&&primary);setSeriesVisible(stacked_[i].comparison,individualGraphs_&&vis&&compare);setAxisVisible(stacked_[i].yAxis,individualGraphs_&&vis&&s->showYAxis);setAxisColor(stacked_[i].yAxis,color);if(vis&&individualGraphs_){activePanels<<stacked_[i].panel;activeXAxes<<stacked_[i].xAxis;}
     }
     for(int r=0;r<combined_.size();++r){const AnalyzeTyreRow&tyreRow=analyzeTyreRows()[r];const auto*cs=settingFor(tyreRow.combinedId());const bool on=individualGraphs_&&cs&&cs->visible&&analyzeSeriesHasLines(*cs);setAxisVisible(combined_[r].yAxis,on&&cs->showYAxis);setAxisColor(combined_[r].yAxis,cs?cs->color:tyreRow.combinedColor);}
     QVector<double>dx,dp,dn;double deltaRange=.5;const auto*delta=settingFor("delta");const bool showDelta=delta&&delta->visible&&distanceMode_&&primary&&compare;
     if(showDelta){
-        double currentMaxDistance=primary->progress.isEmpty()?0.0:double(primary->progress.last().distanceM);
+        double currentMaxDistance=primary->progressCurve().isEmpty()?0.0:double(primary->progressCurve().last().distanceM);
         if(playback_&&!fixed_){
-            const auto&progress=primary->progress;
+            const auto&progress=primary->progressCurve();
             const double cursorDistance=!progress.isEmpty()&&currentTime_>=progress.first().t&&currentTime_<=progress.last().t?primaryData->distanceAtTime(primary,currentTime_):qQNaN();
             currentMaxDistance=std::isfinite(cursorDistance)?cursorDistance:0.0;
         }
-        const double maxDistance=qMin(currentMaxDistance,compare->progress.isEmpty()?0.0:double(compare->progress.last().distanceM));
+        const double maxDistance=qMin(currentMaxDistance,compare->progressCurve().isEmpty()?0.0:double(compare->progressCurve().last().distanceM));
         QVector<double>sectorStarts;if(sectorBoundaries_&&sectorDelta_)for(const auto&p:resolvedSectorSplits(primaryData,primary,compareData,compare))sectorStarts<<p.distanceM;
         double previousX=0,previousValue=0;bool havePrevious=false;
         auto appendDelta=[&](double x,double value){
@@ -163,7 +164,7 @@ void AnalyzeChart::refresh(){
             dx<<x;dp<<(value>=0?value:qQNaN());dn<<(value<=0?value:qQNaN());previousX=x;previousValue=value;havePrevious=true;deltaRange=qMax(deltaRange,std::ceil(std::abs(value)*10.0)/10.0);
         };
         double lastStoredX=-std::numeric_limits<double>::infinity();
-        for(const auto&p:primary->progress){
+        for(const auto&p:primary->progressCurve()){
             const double x=p.distanceM;if(x<0||x>maxDistance)continue;
             if(!sectorStarts.isEmpty())for(double boundary:sectorStarts)if(boundary>lastStoredX&&boundary<=x){double priorStart=0;for(double prior:sectorStarts){if(prior>=boundary)break;priorStart=prior;}const double ca=elapsedAtDistance(primary,boundary),cb=elapsedAtDistance(compare,boundary),pa=priorStart>0?elapsedAtDistance(primary,priorStart):0,pb=priorStart>0?elapsedAtDistance(compare,priorStart):0;appendDelta(boundary,(ca-pa)-(cb-pb));appendDelta(boundary,qQNaN());appendDelta(boundary,0);lastStoredX=boundary;}
             const double a=elapsedAtDistance(primary,x),b=elapsedAtDistance(compare,x);double ab=0,bb=0;if(!sectorStarts.isEmpty()){double start=0;for(double split:sectorStarts)if(split<=x)start=split;if(start>0){ab=elapsedAtDistance(primary,start);bb=elapsedAtDistance(compare,start);}}appendDelta(x,(a-ab)-(b-bb));lastStoredX=x;
@@ -191,15 +192,16 @@ void AnalyzeChart::navigationRangeChanged(){if(!refreshing_)fitYAxes();}
 void AnalyzeChart::fitYAxes(){
     const auto&defs=analyzeMetrics();
     // Upper bounds the live Power page resolves at runtime: harvest follows the
-    // Formula (8 MJ in 2026), fuel the session's fuel load + 1 kg.
+    // Formula (8 MJ in 2026), fuel the session's fuel load + 1 kg, RPM the session's peak.
     const double harvestUpper=tnr::Labels::instance().format()>=2026?8000.0:4000.0;
+    const double rpmUpper=tnr::rpmAxisMax();   // the session's peak: 16k, 20k or 24k
     double fuelUpper=model_?double(model_->data().fuelUpperLimit):-1.0;
     if(!(fuelUpper>0)){const double first=model_&&!model_->data().sts().isEmpty()?double(model_->data().sts().first().fuel_kg):0.0;fuelUpper=qMax(1.0,(std::isfinite(first)?first:0.0)+1.0);}
     // Electron TimeChartView's y-range policies. Dynamic (Settings ▸ Y Axis ▸
     // Analysis) is its 'auto' range; Fixed is the scale's 'fixed' or 'expand' range.
     auto fit=[&](int axis,const QVector<int>&ids,const QString&scaleKey){
         const AnalyzeScale*scale=analyzeScale(scaleKey);if(!scale)return;
-        double lower=scale->lower,upper=scaleKey==QLatin1String("harvest")?harvestUpper:scaleKey==QLatin1String("fuel")?fuelUpper:scale->upper;
+        double lower=scale->lower,upper=scaleKey==QLatin1String("harvest")?harvestUpper:scaleKey==QLatin1String("fuel")?fuelUpper:scaleKey==QLatin1String("rpm")?rpmUpper:scale->upper;
         double lo=0,hi=0;const bool found=visibleSeriesRange(ids,lo,hi);
         if(found&&model_&&model_->analysisDynamicYAxis(scaleKey)){const double pad=hi==lo?std::abs(hi)*.05+1:(hi-lo)*.1;lower=lo-pad;upper=hi+pad;}
         else if(found&&scale->expand){if(hi>upper-scale->upperPad)upper=std::ceil(hi+scale->upperPad);if(scale->expandLower&&lo<lower+scale->lowerPad)lower=std::floor(lo-scale->lowerPad);}

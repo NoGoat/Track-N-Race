@@ -10,90 +10,16 @@
 
 namespace tnrp {
 namespace detail {
-namespace {
-
-// A lap timer that drops by more than this while the car keeps moving forward
-// was still showing the out-lap's time. A timing-line crossing also resets the
-// lap distance, and sector-line corrections move the timer by a frame or so.
-constexpr int kStaleTimerResetMs = 1000;
-
-// Where the lap's timer last reset without a line crossing, as an index into
-// lap.points, or 0. A lap window that opens on the out-lap ends its out-lap
-// there, so earlier samples are not part of the timed lap.
-size_t timedLapStart(const AnalysisLapProgress& lap) {
-    size_t cut = 0;
-    const LapProgressPoint* previous = nullptr;
-    for (size_t i = 0; i < lap.points.size(); ++i) {
-        const auto& point = lap.points[i];
-        if (point.session_time > lap.endSessionTime) break;
-        if (point.session_time < lap.startSessionTime || !std::isfinite(point.lap_distance_m)) continue;
-        if (previous && point.current_lap_ms + kStaleTimerResetMs < previous->current_lap_ms &&
-            point.lap_distance_m >= previous->lap_distance_m) cut = i;
-        previous = &point;
-    }
-    return cut;
-}
-
-} // namespace
 
 ProgressMap buildProgressMap(const AnalysisLapProgress& lap) {
     ProgressMap result;
     if (lap.points.empty()) return result;
-
-    const size_t first = timedLapStart(lap);
-    float startTime = lap.startSessionTime;
-    if (first > 0) {
-        const auto& reset = lap.points[first];
-        startTime = std::max(startTime, reset.session_time -
-            static_cast<float>(std::max(reset.current_lap_ms, 0)) / 1000.0f);
-    }
-
-    float originDistance = std::numeric_limits<float>::infinity();
-    for (size_t i = first; i < lap.points.size(); ++i) {
-        const auto& point = lap.points[i];
-        if (point.session_time > lap.endSessionTime) break;
-        if (point.session_time < startTime || point.current_lap_ms != 0 ||
-            !std::isfinite(point.lap_distance_m) || point.lap_distance_m < 0.0f) continue;
-        originDistance = std::min(originDistance, point.lap_distance_m);
-    }
-    if (!std::isfinite(originDistance)) originDistance = 0.0f;
-
-    LapProgressPoint origin;
-    origin.session_time = startTime;
-    origin.current_lap_ms = 0;
-    origin.lap_distance_m = originDistance;
-    origin.sector = 0;
-    result.points.push_back(origin);
-
-    float lastTime = startTime;
-    float lastDistance = originDistance;
-    for (size_t i = first; i < lap.points.size(); ++i) {
-        const auto& point = lap.points[i];
-        if (point.session_time > lap.endSessionTime) break;
-        if (!std::isfinite(point.session_time) || !std::isfinite(point.lap_distance_m) ||
-            point.session_time < lastTime || point.lap_distance_m < lastDistance ||
-            point.current_lap_ms < 0) continue;
-        if (point.session_time == startTime) continue;
-        if (result.points.size() == 1) {
-            if (point.lap_distance_m == originDistance) continue;
-            result.points.push_back(point);
-        } else if (point.lap_distance_m == lastDistance) {
-            continue;
-        } else if (point.session_time == lastTime) {
-            result.points.back() = point;
-        } else {
-            result.points.push_back(point);
-        }
-        lastTime = point.session_time;
-        lastDistance = point.lap_distance_m;
-    }
-    if (result.points.size() < 2) {
-        result.points.clear();
-        return result;
-    }
+    auto map = buildLapProgressMap(lap.points, lap.startSessionTime, lap.endSessionTime);
+    if (!map.usable()) return result;
+    result.points = std::move(map.points);
     result.elapsedMs.reserve(result.points.size());
     for (const auto& point : result.points) result.elapsedMs.push_back(point.current_lap_ms);
-    result.maxDistance = lastDistance;
+    result.maxDistance = map.maxDistance;
     return result;
 }
 

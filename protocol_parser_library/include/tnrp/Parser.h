@@ -75,10 +75,12 @@ public:
 
     // protocol_status row for a fixed packet format, independent of any live
     // parser state. Playback uses this to label a recorded clip with its own
-    // format's i18n catalog / capabilities / aero mode.
+    // format's i18n catalog / capabilities / aero mode, and with the RPM axis
+    // its player car's peak RPM gives.
     static std::string statusRowForFormat(uint16_t format,
                                           std::optional<int> formula = std::nullopt,
-                                          std::optional<bool> regulations2026 = std::nullopt);
+                                          std::optional<bool> regulations2026 = std::nullopt,
+                                          float peakRpm = 0.0f);
 
     // Reset duplicate-frame / debounce state (e.g. on UDP restart).
     void reset();
@@ -107,6 +109,10 @@ private:
     TyreSetBaselines tyreSetBaselines_{};
     std::optional<uint64_t> rosterSessionUid_;
     uint16_t rosterFormat_{};
+    // The player car's highest engine RPM this session and the RPM axis it
+    // gives (tnrp/RpmAxis.h); the axis only steps up until the session changes.
+    float peakRpm_{};
+    int rpmAxisMax_{16000};
 
     uint16_t effectiveFormat(uint16_t incoming) const;
 };

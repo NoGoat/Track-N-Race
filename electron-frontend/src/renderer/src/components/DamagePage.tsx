@@ -7,8 +7,7 @@ import type { DensityMode } from '../lib/graphSections'
 import type { DamageRow } from '../types'
 import type { DamageLayout } from '../app/appConfig'
 import FileTableCards, { type FileTableCard, type FileTableValue } from './FileTableCards'
-import { useSecondaryCards, type FileHeaderCell } from '../lib/secondaryLive'
-import { useSecondaryState } from '../lib/secondaryStream'
+import { useSecondaryCards } from '../lib/secondaryLive'
 
 const missing = '—'
 
@@ -229,15 +228,13 @@ function CarDiagram({ damage, isDark, scope = 'damage-car', label = 'Car damage 
 }
 
 /** One file's half: its coloured date, driver and lap, then the car diagram in its half-width layout. */
-function FileHalf({ scope, date, colorVar, driver, detail, damage, isDark, showDiagram }: {
-  scope: string; date: string; colorVar: '--file-a' | '--file-b'; driver: string | null; detail: string
+function FileHalf({ scope, date, colorVar, damage, isDark, showDiagram }: {
+  scope: string; date: string; colorVar: '--file-a' | '--file-b'
   damage: DamageRow | null; isDark: boolean; showDiagram: boolean
 }) {
   return <div className="flex-1 min-w-0 min-h-0 flex flex-col font-mono">
-    <div className="shrink-0 h-8 flex items-baseline gap-2.5 px-4 pt-[9px] whitespace-nowrap overflow-hidden">
+    <div className="shrink-0 h-8 flex items-baseline px-4 pt-[9px] whitespace-nowrap overflow-hidden">
       <span className="text-[14px] font-bold" style={{ color: `var(${colorVar})` }}>{date}</span>
-      {driver && <span className="text-[11.5px] font-bold uppercase truncate text-[var(--text-primary)]">{driver}</span>}
-      {detail && <span className="text-[11px] truncate text-[var(--text-secondary)]">{detail}</span>}
     </div>
     {showDiagram
       ? <div className="flex-1 min-h-0 px-3 pt-3 pb-2"><CarDiagram scope={scope} damage={damage} isDark={isDark} label={`Car damage for ${date}`} layout={HALF_LAYOUT} /></div>
@@ -280,22 +277,12 @@ function wearValue(damage: DamageRow | null, key: DamageKey, isDark: boolean): S
 
 const tableValue = ({ value, unit, color }: StatusValue): FileTableValue => value === missing ? { value: missing } : { value, unit, color }
 
-/** "race · lap 25 / 71": the session from the header's detail, then the lap the file is on. */
-function lapDetail(header: FileHeaderCell, lap: number | null, totalLaps: number | null): string {
-  const session = header.detail.split(' · ')[0] ?? ''
-  if (lap === null || lap <= 0) return session
-  return [session, `lap ${lap}${totalLaps && totalLaps > 0 ? ` / ${totalLaps}` : ''}`].filter(Boolean).join(' · ')
-}
-
 // The page follows the streamed driver: the player live, the driver selector's car in
 // V6 playback. Everything comes from the latest damage row.
 export default memo(function DamagePage({ isDark, compact, visible }: { isDark: boolean; compact: DensityMode; visible: DamageLayout }) {
   const damage = useTelemetryStore(s => s.damage)
-  const lapA = useTelemetryStore(s => s.lap?.lap_num ?? null)
-  const totalLapsA = useTelemetryStore(s => s.session?.total_laps ?? null)
   // Side-by-side with a second file (Damage 9): B's newest damage row at its moment on the playhead.
   const secondary = useSecondaryCards()
-  const totalLapsB = useSecondaryState().session?.total_laps ?? null
   const { t } = useLabels()
   const colors = palette(isDark)
   const pctText = (v: number | null) => v === null ? missing : String(v)
@@ -325,10 +312,10 @@ export default memo(function DamagePage({ isDark, compact, visible }: { isDark: 
     return <div className="h-full min-h-0 overflow-hidden bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col">
       <FileTableCards cards={statusTable} />
       <div className="flex-1 min-h-0 flex divide-x divide-[var(--border)]">
-        <FileHalf scope="damage-car-a" date={secondary.dateA} colorVar="--file-a" driver={secondary.headerA.driver}
-          detail={lapDetail(secondary.headerA, lapA, totalLapsA)} damage={damage} isDark={isDark} showDiagram={visible.showDiagram} />
-        <FileHalf scope="damage-car-b" date={secondary.dateB} colorVar="--file-b" driver={secondary.headerB.driver}
-          detail={lapDetail(secondary.headerB, secondary.lap?.lap_num ?? null, totalLapsB)} damage={secondary.damage} isDark={isDark} showDiagram={visible.showDiagram} />
+        <FileHalf scope="damage-car-a" date={secondary.dateA} colorVar="--file-a"
+          damage={damage} isDark={isDark} showDiagram={visible.showDiagram} />
+        <FileHalf scope="damage-car-b" date={secondary.dateB} colorVar="--file-b"
+          damage={secondary.damage} isDark={isDark} showDiagram={visible.showDiagram} />
       </div>
       {wearTable.length > 0 && <div className="shrink-0 border-t border-[var(--border)] [&>div]:border-b-0"><FileTableCards cards={wearTable} /></div>}
     </div>

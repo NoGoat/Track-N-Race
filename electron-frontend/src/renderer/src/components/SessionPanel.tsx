@@ -339,12 +339,11 @@ function rejoinOf(session: SessionMsg | null): string {
 }
 
 /** A map's caption with two files open: the file's coloured date, its driver and lap. */
-function MapCaption({ date, colorVar, driver, lap, total }: { date: string; colorVar: string; driver: string; lap: number | null; total: number }) {
+/** A map's file date, over the map's bottom-left corner, clear of the map's tool bar (modded maps) at the top. */
+function MapCaption({ date, colorVar }: { date: string; colorVar: string }) {
   return (
-    <div className="absolute left-3.5 top-2.5 flex items-baseline gap-2 font-mono text-[11.5px] pointer-events-none select-none">
+    <div className="absolute left-3.5 bottom-2.5 z-10 font-mono pointer-events-none select-none">
       <span className="text-[13px] font-bold whitespace-nowrap" style={{ color: `var(${colorVar})` }}>{date}</span>
-      {driver && <span className="font-bold text-[var(--text-primary)]">{driver}</span>}
-      {lap !== null && <span className="text-[var(--text-secondary)]">Lap {lap}{total > 0 ? ` / ${total}` : ''}</span>}
     </div>
   )
 }
@@ -586,9 +585,6 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
         { value: session ? fmtTimeOfDay(session.time_of_day) : '—' },
         { value: sessionB ? fmtTimeOfDay(sessionB.time_of_day) : '—' }),
     ].filter((entry): entry is FileTableCard => !!entry)
-    const playerA = timing?.cars.find(c => c.idx === timing.player_idx) ?? null
-    const lapA = playerA?.lap_num ?? null
-    const lapB = carB?.lap_num ?? null
     return (
       <div className="relative flex flex-col h-full overflow-hidden">
         {headerBlock}
@@ -599,7 +595,7 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
               <TrackMap trackId={session?.track_id ?? null} participants={participants} isDark={isDark} sectorColors={sectorColors}
                 driversMode={driversMode} mapTimeout={mapTimeout} reduceAnimations={reduceAnimations} mapDimmed={mapDimmed} aeroMode={aeroMode}
                 slmTrackStatus={session?.active_aero_track_status ?? -1} mapResolution={mapResolution} />
-              <MapCaption date={dateA} colorVar="--file-a" driver={driverName(participants, timing?.player_idx ?? -1)} lap={lapA} total={session?.total_laps ?? 0} />
+              <MapCaption date={dateA} colorVar="--file-a" />
             </div>
             <div className="relative flex-1 min-w-0">
               <TrackMap trackId={sessionB?.track_id ?? secondary.file.trackId ?? null} participants={participantsB} isDark={isDark} sectorColors={sectorColors}
@@ -607,7 +603,7 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
                 slmTrackStatus={sessionB?.active_aero_track_status ?? -1}
                 mapResolution={(sessionB?.track_id ?? secondary.file.trackId) === session?.track_id ? mapResolution : null}
                 carsSource={secondaryCars} />
-              <MapCaption date={dateB} colorVar="--file-b" driver={driverName(participantsB, followedB)} lap={lapB} total={sessionB?.total_laps ?? 0} />
+              <MapCaption date={dateB} colorVar="--file-b" />
             </div>
           </div>
         )}

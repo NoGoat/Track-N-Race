@@ -1,4 +1,5 @@
 #include "TelemetryChart.h"
+#include "RpmAxis.h"
 #include "SessionModel.h"
 #include "ChartCoordinates.h"
 #include "PresentationScheduler.h"
@@ -37,11 +38,12 @@ TelemetryChart::TelemetryChart(QWidget* parent)
 {
     axXId_      = addAxis({ Side::Bottom, 0.0, windowS_, QColor(), true,  'f', 0, true });
     int axSpeed = addAxis({ Side::Left,   0.0, MAX_SPEED, C_SPEED, true,  'f', 0, true });  // SpeedRpmTimeChart showYGrid
-    int axRpm   = addAxis({ Side::Right,  0.0, MAX_RPM,   C_RPM,   true,  'f', 0 });
+    axRpm_      = addAxis({ Side::Right,  0.0, double(tnrp::kRpmAxisDefault), C_RPM, true, 'f', 0 });
+    const int axRpm = axRpm_;
     int axErs   = addAxis({ Side::Right,  0.0, 100.0,     C_ERS,   true,  'f', 0 });
 
     setAxisTimeTicker(axXId_, "%m:%s");             // m:ss labels, like Electron's fmtTime
-    setAxisNumberSuffix(axRpm, 1000.0, "k", 2000);  // 16000 -> "16k", ticks every 2k
+    applyRpmAxis();                                 // 16000 -> "16k", ticks every 2k
     setAxisNumberSuffix(axErs, 1.0, "%");           // 80    -> "80%"
 
     // Reference series first (drawn behind), then the current-lap series on top.
@@ -136,9 +138,19 @@ void TelemetryChart::showReference(bool on)
     setSeriesVisible(rErId_, on);
 }
 
+void TelemetryChart::applyRpmAxis()
+{
+    // The session's RPM axis (16k, or 20k/24k once the player car goes past
+    // the one below). 20k and 24k tick every 4k so the labels stay whole.
+    rpmAxisMax_ = tnr::rpmAxisMax();
+    setAxisRange(axRpm_, 0.0, rpmAxisMax_);
+    setAxisNumberSuffix(axRpm_, 1000.0, "k", rpmAxisMax_ > tnrp::kRpmAxisDefault ? 4000 : 2000);
+}
+
 void TelemetryChart::refresh()
 {
     if (!model_) return;
+    if (rpmAxisMax_ != tnr::rpmAxisMax()) applyRpmAxis();
     const float now = currentTime();
     const SessionData& data = model_->data();
     const auto section = tnr::GraphSection::OverviewTelemetry;

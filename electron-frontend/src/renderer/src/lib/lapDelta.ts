@@ -1,4 +1,4 @@
-import type { AnalyzeLapData, LapProgressPoint } from '../types'
+import type { AnalyzeLapData, LapProgressMapPayload, LapProgressPoint } from '../types'
 import type { ColumnView } from './columnStore'
 
 // A lap's distance/elapsed-time curve as columns: point i is
@@ -37,8 +37,15 @@ function isOriginSample(sessionTime: number, elapsedMs: number, distance: number
 // Mirrors kStaleTimerResetMs in protocol_parser_library/src/LapDelta.cpp.
 const STALE_TIMER_RESET_MS = 1000
 
-function isStaleTimerReset(previousElapsedMs: number, previousDistance: number, elapsedMs: number, distance: number): boolean {
-  return elapsedMs + STALE_TIMER_RESET_MS < previousElapsedMs && distance >= previousDistance
+// A restart grid box behind the line (red flag) puts the car in the new lap
+// with its timer running at a distance just short of the track length; the
+// distance then wraps to zero at the line while the timer keeps counting. A
+// lap-end wrap resets the timer instead. Mirrors kLineWrapM in LapDelta.cpp.
+const LINE_WRAP_M = 500
+
+function isTimedLapCut(previousElapsedMs: number, previousDistance: number, elapsedMs: number, distance: number): boolean {
+  if (elapsedMs + STALE_TIMER_RESET_MS < previousElapsedMs) return distance >= previousDistance
+  return distance + LINE_WRAP_M < previousDistance && distance < previousDistance / 2
 }
 
 /**
@@ -114,7 +121,7 @@ export class LapProgressBuilder {
       const distance = rows.num('lap_distance_m', i)
       if (sessionTime < this.start || !Number.isFinite(distance)) continue
       const elapsedMs = rows.num('current_lap_ms', i)
-      if (isStaleTimerReset(previousElapsed, previousDistance, elapsedMs, distance)) return true
+      if (isTimedLapCut(previousElapsed, previousDistance, elapsedMs, distance)) return true
       previousElapsed = elapsedMs
       previousDistance = distance
     }
@@ -153,7 +160,7 @@ export class LapProgressBuilder {
       const distance = rows.num('lap_distance_m', i)
       if (sessionTime < start || !Number.isFinite(distance)) continue
       const elapsedMs = rows.num('current_lap_ms', i)
-      if (isStaleTimerReset(previousElapsed, previousDistance, elapsedMs, distance)) first = i
+      if (isTimedLapCut(previousElapsed, previousDistance, elapsedMs, distance)) first = i
       previousElapsed = elapsedMs
       previousDistance = distance
     }
@@ -274,11 +281,25 @@ export function buildLapProgressMapFromPoints(
 const lapProgressMaps = new WeakMap<AnalyzeLapData, LapProgressMap | null>()
 const lapSectorSplits = new WeakMap<AnalyzeLapData, SectorSplit[]>()
 
+/** A map as the engine sends it (libtnrp's tnrp::LapProgressBuilder), as columns. */
+export function lapProgressMapFromPayload(payload: LapProgressMapPayload): LapProgressMap | null {
+  const length = Math.min(payload.t.length, payload.elapsedMs.length, payload.distance.length)
+  if (length < 2) return null
+  const time = Float64Array.from({ length }, (_, i) => payload.t[i])
+  const elapsedMs = Float64Array.from({ length }, (_, i) => payload.elapsedMs[i])
+  const distance = Float64Array.from({ length }, (_, i) => payload.distance[i])
+  return { length, time, elapsedMs, distance, maxSessionTime: time[length - 1], maxDistance: distance[length - 1] }
+}
+
 export function buildLapProgressMap(lap: AnalyzeLapData | null): LapProgressMap | null {
   if (!lap) return null
   let map = lapProgressMaps.get(lap)
   if (map === undefined) {
-    map = buildLapProgressMapFromPoints(lap.lapProgress, lap.startSessionTime, lap.endSessionTime)
+    // The engine's map when the lap came with one; only laps the renderer
+    // assembles from live rows are built here.
+    map = lap.progressMap
+      ? lapProgressMapFromPayload(lap.progressMap)
+      : buildLapProgressMapFromPoints(lap.lapProgress, lap.startSessionTime, lap.endSessionTime)
     lapProgressMaps.set(lap, map)
   }
   return map

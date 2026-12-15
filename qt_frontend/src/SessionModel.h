@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <tnrp/control_rows.h>
+#include <tnrp/LapProgress.h>
 #include "ChartSettings.h"
 #include "SampleRange.h"
 
@@ -60,8 +61,20 @@ struct LapBlock {
     QVector<DamageSample> damage;
     QVector<MotionSample> motion;
     QVector<MotionExSample> motionEx;
-    QVector<LapProgressSample> progress;
+    QVector<LapProgressSample> progress;   // the lap's raw Lap Data rows
     QVector<LapPositionSample> positions;
+
+    // The lap's distance curve as libtnrp builds it from `progress`
+    // (tnrp::LapProgressBuilder): what every distance axis and lap-distance
+    // lookup reads. Kept in step with `progress` on each call; UI thread only.
+    const QVector<LapProgressSample>& progressCurve() const;
+
+private:
+    mutable tnrp::LapProgressBuilder curveBuilder_;
+    mutable QVector<LapProgressSample> curve_;
+    mutable qsizetype curveFed_ = -1;      // rows of `progress` fed; -1 = none yet
+    mutable float curveFirstT_ = 0, curveLastT_ = 0;
+    mutable unsigned curveGeneration_ = 0;
 };
 
 // Plain (non-QObject) core of the session: rolling buffers, per-lap blocks,

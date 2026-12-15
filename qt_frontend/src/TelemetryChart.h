@@ -53,7 +53,9 @@ private:
     const LapBlock* previousLapBlock() const;
 
     static constexpr float MAX_SPEED = 380.0f;
-    static constexpr float MAX_RPM   = 16000.0f;
+    void applyRpmAxis();                    // follows tnr::rpmAxisMax()
+    int       axRpm_        = -1;
+    int       rpmAxisMax_   = 0;
 
     QPointer<SessionModel> model_;
     bool      dirty_        = false;

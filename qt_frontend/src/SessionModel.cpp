@@ -546,9 +546,65 @@ const LapBlock* SessionData::previousLap(const LapBlock* current) const {
     return lapByNum(current->lapNum - 1);
 }
 
+const QVector<LapProgressSample>& LapBlock::progressCurve() const {
+    // An open lap has no end yet (live: endSessionTime is still 0 or behind
+    // its start); its window stays open.
+    const float end = endSessionTime > startSessionTime
+        ? endSessionTime : std::numeric_limits<float>::infinity();
+    const qsizetype rows = progress.size();
+    const bool sameRows = curveFed_ >= 0 && rows >= curveFed_ &&
+        (curveFed_ == 0 || (progress.first().t == curveFirstT_ &&
+                            progress[curveFed_ - 1].t == curveLastT_));
+    const bool sameWindow = curveBuilder_.startSessionTime() == startSessionTime &&
+        curveBuilder_.endSessionTime() == end;
+    qsizetype from = curveFed_;
+    bool changed = false;
+    if (!sameRows || !sameWindow) {
+        curveBuilder_.reset(startSessionTime, end);
+        from = 0;
+        changed = true;
+    }
+    if (from < rows) {
+        std::vector<tnrp::LapProgressPoint> batch;
+        batch.reserve(static_cast<size_t>(rows - from));
+        for (qsizetype i = from; i < rows; ++i) {
+            const auto& row = progress[i];
+            tnrp::LapProgressPoint point;
+            point.session_time = row.t;
+            point.current_lap_ms = row.currentLapMs;
+            point.lap_distance_m = row.distanceM;
+            point.sector = row.sector;
+            batch.push_back(point);
+        }
+        changed = curveBuilder_.append(batch.data(), batch.size()) || changed;
+    }
+    curveFed_ = rows;
+    if (rows > 0) { curveFirstT_ = progress.first().t; curveLastT_ = progress.last().t; }
+
+    if (!changed) return curve_;
+    // Mirror the map: from scratch after a rebuild, else from its last point
+    // (which an append may have replaced) on.
+    const auto& points = curveBuilder_.map().points;
+    const bool usable = curveBuilder_.map().usable();
+    if (!usable) {
+        curve_.clear();
+    } else {
+        qsizetype keep = curveGeneration_ == curveBuilder_.generation()
+            ? qMax<qsizetype>(0, qMin<qsizetype>(curve_.size(), qsizetype(points.size())) - 1) : 0;
+        curve_.resize(keep);
+        curve_.reserve(qsizetype(points.size()));
+        for (size_t i = size_t(keep); i < points.size(); ++i)
+            curve_.push_back({points[i].session_time, points[i].current_lap_ms,
+                              points[i].lap_distance_m, points[i].sector});
+    }
+    curveGeneration_ = curveBuilder_.generation();
+    return curve_;
+}
+
 double SessionData::distanceAtTime(const LapBlock* lap, float t) const {
-    if (!lap || lap->progress.isEmpty()) return qQNaN();
-    const auto& p = lap->progress;
+    if (!lap) return qQNaN();
+    const auto& p = lap->progressCurve();
+    if (p.isEmpty()) return qQNaN();
     auto it = std::lower_bound(p.begin(), p.end(), t,
         [](const LapProgressSample& sample, float key) { return sample.t < key; });
     if (it == p.begin()) return it->distanceM;
@@ -564,8 +620,9 @@ double SessionData::distanceAtTime(const LapBlock* lap, float t) const {
 }
 
 double SessionData::timeAtDistance(const LapBlock* lap, double distance) const {
-    if (!lap || lap->progress.isEmpty()) return qQNaN();
-    const auto& p = lap->progress;
+    if (!lap) return qQNaN();
+    const auto& p = lap->progressCurve();
+    if (p.isEmpty()) return qQNaN();
     auto it = std::lower_bound(p.begin(), p.end(), distance,
         [](const LapProgressSample& sample, double key) { return sample.distanceM < key; });
     if (it == p.begin()) return it->t;

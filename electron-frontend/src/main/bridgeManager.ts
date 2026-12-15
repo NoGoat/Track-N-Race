@@ -287,7 +287,7 @@ interface NativeEngine extends NativePairEngine {
   playerGetAllLapsData(requestId: number, rowTypeMask: number): void
   playerGetWindowData(windowSeconds: number, requestId: number, rowTypeMask: number): void
   playerExportParquet(srcPath: string, destDir: string, onProgress: (pct: number, stage: string) => void): Promise<{ ok: boolean; folder?: string; error?: string }>
-  analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; blocksJson: string; trackId?: number; trackName?: string }>
+  analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; blocksJson: string; trackId?: number; trackName?: string; rpmAxisMax?: number }>
   /** Reads on a worker thread; older addon builds return the string directly. */
   analysisGetLapData(lapNum: number, rowTypeMask: number, secondary: boolean, driverIndex: number): Promise<string | null> | string | null
   /** The second file's lap as V6 column blocks; null without column history. Older addon builds lack it. */
@@ -1290,12 +1290,12 @@ export function playerClose(): void {
   console.log(`[close-trace] ${new Date().toISOString()} bridge native playerClose returned`)
 }
 
-export async function analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string }> {
+export async function analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }> {
   if (!engine) return { ok: false, error: 'The telemetry engine is not available.' }
   try {
     const result = await engine.analysisLoadFile(filePath)
     if (!result.ok) return result
-    return { ok: true, data: JSON.parse(result.blocksJson), trackId: result.trackId, trackName: result.trackName }
+    return { ok: true, data: JSON.parse(result.blocksJson), trackId: result.trackId, trackName: result.trackName, rpmAxisMax: result.rpmAxisMax }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
@@ -1338,6 +1338,8 @@ export interface SecondaryLapHistory {
   endSessionTime: number
   rowTypeMask: number
   history: Uint8Array
+  /** The lap's map, built by libtnrp (tnrp/LapProgress.h). */
+  progressMap?: { t: Float64Array; elapsedMs: Float64Array; distance: Float64Array }
 }
 
 /**

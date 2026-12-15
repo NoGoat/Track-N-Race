@@ -1086,6 +1086,7 @@ internal class TelemetryStore {
                 val fallbackAero = row.optString("aero_mode").takeIf { it.isNotEmpty() }
                 val presentationYear = row.optionalInt("presentation_format") ?: year
                 val hasMguh = row.optJSONObject("capabilities")?.optionalBoolean("hasMguh") ?: false
+                val rpmAxisMax = row.optionalInt("rpm_axis_max")?.takeIf { it > 0 } ?: 16000
                 val labelsObject = row.optJSONObject("labels")
                 val labels = buildMap {
                     if (labelsObject != null) {
@@ -1100,6 +1101,7 @@ internal class TelemetryStore {
                         protocolYear = year,
                         presentationYear = presentationYear,
                         hasMguh = hasMguh,
+                        rpmAxisMax = rpmAxisMax,
                         formula = formula,
                         aeroMode = resolveAeroMode(year, regulations2026, formula, fallbackAero),
                         labels = labels,
@@ -1635,74 +1637,25 @@ internal class TelemetryStore {
         }
         val values = sectors.filter { it.isNotEmpty() }
         if (values.isEmpty()) return null
-        val startSessionTime = data.optDouble("currentStartSessionTime", Double.NaN)
-        val endSessionTime = data.optDouble("currentEndSessionTime", Double.NaN)
-        val rawProgress = buildList {
-            val samples = data.optJSONArray("currentProgress")
-            if (samples != null) repeat(samples.length()) { index ->
-                val sample = samples.optJSONObject(index) ?: return@repeat
-                add(
-                    PlaybackProgressSample(
-                        sessionTime = sample.optDouble("session_time", Double.NaN),
-                        elapsedMs = sample.optInt("current_lap_ms", -1),
-                        distanceM = sample.optDouble("lap_distance_m", Double.NaN),
-                    ),
-                )
-            }
-        }
+        // The current lap's map, built by libtnrp (tnrp/LapProgress.h).
+        val map = data.optJSONObject("currentProgressMap")
+        val times = map?.optJSONArray("t")
+        val elapsed = map?.optJSONArray("elapsedMs")
+        val distances = map?.optJSONArray("distance")
+        val count = minOf(times?.length() ?: 0, elapsed?.length() ?: 0, distances?.length() ?: 0)
+        val progress = if (count >= 2) List(count) { index ->
+            PlaybackProgressSample(
+                sessionTime = times!!.optDouble(index, Double.NaN),
+                elapsedMs = elapsed!!.optInt(index, -1),
+                distanceM = distances!!.optDouble(index, Double.NaN),
+            )
+        } else emptyList()
         return LapDeltaCurve(
             currentLap = data.optInt("currentLapNum"),
             comparisonLap = data.optInt("comparisonLapNum"),
             sectors = values,
-            progress = buildPlaybackProgress(
-                rawProgress,
-                startSessionTime,
-                endSessionTime,
-            ),
+            progress = progress,
         )
-    }
-
-    private fun buildPlaybackProgress(
-        raw: List<PlaybackProgressSample>,
-        startSessionTime: Double,
-        endSessionTime: Double,
-    ): List<PlaybackProgressSample> {
-        if (raw.isEmpty() || !startSessionTime.isFinite() || !endSessionTime.isFinite()) {
-            return emptyList()
-        }
-        var originDistance = Double.POSITIVE_INFINITY
-        for (point in raw) {
-            if (point.sessionTime > endSessionTime) break
-            if (point.sessionTime < startSessionTime || point.elapsedMs != 0 ||
-                !point.distanceM.isFinite() || point.distanceM < 0.0) continue
-            originDistance = minOf(originDistance, point.distanceM)
-        }
-        if (!originDistance.isFinite()) originDistance = 0.0
-        val points = mutableListOf(
-            PlaybackProgressSample(startSessionTime, 0, originDistance),
-        )
-        var lastTime = startSessionTime
-        var lastDistance = originDistance
-        for (point in raw) {
-            if (point.sessionTime > endSessionTime) break
-            if (!point.sessionTime.isFinite() || !point.distanceM.isFinite() ||
-                point.sessionTime < lastTime || point.distanceM < lastDistance ||
-                point.elapsedMs < 0) continue
-            if (point.sessionTime == startSessionTime) continue
-            if (points.size == 1) {
-                if (point.distanceM == originDistance) continue
-                points.add(point)
-            } else if (point.distanceM == lastDistance) {
-                continue
-            } else if (point.sessionTime == lastTime) {
-                points[points.lastIndex] = point
-            } else {
-                points.add(point)
-            }
-            lastTime = point.sessionTime
-            lastDistance = point.distanceM
-        }
-        return points.takeIf { it.size >= 2 } ?: emptyList()
     }
 
     private fun interpolateDistanceAtSessionTime(

@@ -174,6 +174,7 @@ internal fun AnalysisScreen(
     // fuel) changes several times a second and would recompose this screen.
     val trackId by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.trackId } }
     val aeroMode by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.aeroMode } }
+    val rpmAxisMax by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.rpmAxisMax.toDouble() } }
     val slmTrackStatus by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.slmTrackStatus } }
     val catalog = store.playbackCatalog
     val config = analysis.config
@@ -474,6 +475,7 @@ internal fun AnalysisScreen(
                         deltaNegative = negativeColor,
                         mapCursorColors = if (config.view == AnalysisView.SPLIT && fixed) listOf(currentColor, comparisonColor) else null,
                         lapColors = listOf(currentColor, comparisonColor),
+                        rpmAxisMax = rpmAxisMax,
                     )
                     val mapLaps = listOfNotNull(
                         current?.let { MapLap(it, currentColor, primaryLabel) },
