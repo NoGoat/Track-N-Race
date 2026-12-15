@@ -667,11 +667,10 @@ private fun inputCharts(isDark: Boolean): List<ChartSpec> {
 
 // The desktop draws all three on one 0-1 scale, each labelled on its own axis.
 private const val SPEED_MAX = 380f
-private const val RPM_MAX = 16000f
 private val QUARTER_TICKS = listOf(0.0, 0.25, 0.5, 0.75, 1.0)
 
 /** The desktop's Speed + RPM + ERS chart: one plot, speed labelled left, RPM and ERS right. */
-private fun speedCharts(isDark: Boolean): List<ChartSpec> {
+private fun speedCharts(isDark: Boolean, rpmMax: Float): List<ChartSpec> {
     val speed = seriesColor(0xff37872d, 0xff0d6b2f, isDark)
     val rpm = Color(0xffc4162a)
     val ers = seriesColor(0xfffade2a, 0xff765900, isDark)
@@ -683,7 +682,7 @@ private fun speedCharts(isDark: Boolean): List<ChartSpec> {
             title = "Speed + RPM + ERS",
             series = listOf(
                 SeriesSpec("Speed", GraphField.SPEED, speed, scale = 1f / SPEED_MAX),
-                SeriesSpec("RPM", GraphField.RPM, rpm, scale = 1f / RPM_MAX),
+                SeriesSpec("RPM", GraphField.RPM, rpm, scale = 1f / rpmMax),
                 SeriesSpec("ERS", GraphField.DRIVE_ERS_PCT, ers, scale = 0.01f),
             ),
             range = { _, _ -> 0.0 to 1.0 },
@@ -691,13 +690,13 @@ private fun speedCharts(isDark: Boolean): List<ChartSpec> {
             ticks = { _, _ -> QUARTER_TICKS },
             axisColor = speed,
             rightAxes = listOf(
-                RightAxis(rpm) { if (it == 0.0) "0" else "${Math.round(it * RPM_MAX / 1000)}k" },
+                RightAxis(rpm) { if (it == 0.0) "0" else "${Math.round(it * rpmMax / 1000)}k" },
                 RightAxis(ers) { "${Math.round(it * 100)}%" },
             ),
             readout = { values, _ ->
                 listOf(
                     HeaderToken(whole(values[0] * SPEED_MAX), speed, "SPEED", unit = "kph", key = "Speed"),
-                    HeaderToken(whole(values[1] * RPM_MAX), rpm, "RPM", key = "RPM"),
+                    HeaderToken(whole(values[1] * rpmMax), rpm, "RPM", key = "RPM"),
                     HeaderToken("${whole(values[2] * 100)}%", ers, "ERS", key = "ERS"),
                 )
             },
@@ -710,7 +709,7 @@ private fun speedCharts(isDark: Boolean): List<ChartSpec> {
  * screen too narrow for three sets of labels. They share the combined
  * chart's window, so turning the phone keeps it.
  */
-private fun separateSpeedCharts(isDark: Boolean): List<ChartSpec> {
+private fun separateSpeedCharts(isDark: Boolean, rpmMax: Float): List<ChartSpec> {
     val speed = seriesColor(0xff37872d, 0xff0d6b2f, isDark)
     val rpm = Color(0xffc4162a)
     val ers = seriesColor(0xfffade2a, 0xff765900, isDark)
@@ -734,9 +733,9 @@ private fun separateSpeedCharts(isDark: Boolean): List<ChartSpec> {
             family = GraphFamily.DRIVE,
             title = "RPM",
             series = listOf(SeriesSpec("RPM", GraphField.RPM, rpm)),
-            range = { _, _ -> 0.0 to RPM_MAX.toDouble() },
+            range = { _, _ -> 0.0 to rpmMax.toDouble() },
             tick = { if (it == 0.0) "0" else "${Math.round(it / 1000)}k" },
-            ticks = quarters(RPM_MAX.toDouble()),
+            ticks = quarters(rpmMax.toDouble()),
             readout = { values, _ -> listOf(HeaderToken(whole(values[0]), rpm, unit = "rpm")) },
         ),
         ChartSpec(
@@ -756,14 +755,16 @@ private fun separateSpeedCharts(isDark: Boolean): List<ChartSpec> {
 @Composable
 private fun SpeedTab(store: TelemetryStore, graphs: GraphsController, active: Boolean, tableId: String?, editing: Boolean) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    // 16k, or 20k/24k once the session's player car went past the one below (desktop's protocol_status).
+    val rpmMax by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.rpmAxisMax.toFloat() } }
     if (tableId != null) {
         // The combined chart names each of its values, which the table's columns need.
-        TableTab(store, graphs, active, remember(isDark) { speedCharts(isDark) }, tableId)
+        TableTab(store, graphs, active, remember(isDark, rpmMax) { speedCharts(isDark, rpmMax) }, tableId)
         return
     }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Landscape has the width for the desktop's combined chart; portrait gives each its own.
-    val charts = remember(isDark, landscape) { if (landscape) speedCharts(isDark) else separateSpeedCharts(isDark) }
+    val charts = remember(isDark, landscape, rpmMax) { if (landscape) speedCharts(isDark, rpmMax) else separateSpeedCharts(isDark, rpmMax) }
     ChartsTab(store, graphs, active, charts, landscapeRows = listOf(listOf(0)), editing = editing)
 }
 

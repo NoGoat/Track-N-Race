@@ -19,6 +19,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/BinaryRows.h"
 
 // Partial reads of recorded rows. glaze's error_on_unknown_keys=false ignores
@@ -821,7 +822,7 @@ std::string TnrdV5Reader::getLapDataMessage(int lapNum, uint32_t rowTypeMask,
             if (car != pos.cars.end()) msg.playerPositions.push_back({r.sessionTime, car->x, car->z});
         }
     }
-    return writeJson(msg);
+    return writeLapDataJson(msg);
 }
 
 bool TnrdV5Reader::getAnalysisLapProgress(int lapNum, AnalysisLapProgress& out,

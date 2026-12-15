@@ -1541,6 +1541,7 @@ async function decodeStoredLap(msg: LiveFastestLapDataMsg | LiveLapDataMsg,
     telemetry: view<TelemetryRow>('telemetry'), motion: view<MotionRow>('motion'),
     motionEx: view<MotionExRow>('motion_ex'), statusHistory: view<StatusRow>('status'),
     damageHistory: view<DamageRow>('damage'), lapProgress: view<LapProgressPoint>('lap'),
+    ...msg.progressMap ? { progressMap: msg.progressMap } : {},
     playerPositions: [],
   }
   if (!data.telemetry.length || !data.lapProgress.length) return null
@@ -1778,6 +1779,7 @@ function handleMsg(msg: GatewayMsg): void {
         statusHistory: viewOfRows<StatusRow>('status', payload.statusHistory ?? [], isPlaybackFlag),
         damageHistory: viewOfRows<DamageRow>('damage', payload.damageHistory ?? [], isPlaybackFlag),
         lapProgress: viewOfRows<LapProgressPoint>('lap', payload.lapProgress ?? [], false),
+        ...payload.progressMap ? { progressMap: payload.progressMap } : {},
         playerPositions: payload.playerPositions ?? [],
         rowTypeMask: payload.rowTypeMask ?? 0xFFFFFFFF,
       }

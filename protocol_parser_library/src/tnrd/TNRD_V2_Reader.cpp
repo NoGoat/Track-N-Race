@@ -21,6 +21,7 @@
 #include <sys/types.h>
 #endif
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/BinaryRows.h"
 
 // Partial reads of recorded rows. glaze's error_on_unknown_keys=false ignores
@@ -868,7 +869,7 @@ std::string TnrdV2Reader::getLapDataMessage(int lapNum, uint32_t rowTypeMask,
     if(rowTypeMask&rowTypeBit(12))fill(msg.motionExHistory, b.motionExHistory);
     if(rowTypeMask&rowTypeBit(3))for(const auto&row:damageRowsAtCadence(b.startSessionTime,b.endSessionTime))msg.damageHistory.push_back(glz::raw_json{row});
     if(rowTypeMask&rowTypeBit(13))msg.playerPositions = b.playerPositions;
-    return writeJson(msg);
+    return writeLapDataJson(msg);
 }
 
 bool TnrdV2Reader::getAnalysisLapProgress(int lapNum, AnalysisLapProgress& out,

@@ -1,5 +1,6 @@
 #include "PairLapData.h"
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/control_rows.h"
 
 #include <algorithm>
@@ -254,6 +255,21 @@ std::string writeReply(int lapNum, float startSessionTime, float endSessionTime,
     out += ',';
     appendArray(out, "s2Ms", progress, "%.0f",
         [](const LapProgressPoint& point) { return point.s2_ms; });
+    out += '}';
+
+    // The lap's map (tnrp/LapProgress.h): what Android's distance axes and
+    // lap lookups read, built here so no frontend cleans the rows itself.
+    const auto map = buildLapProgressMap(progress, startSessionTime, endSessionTime);
+    const auto& points = map.usable() ? map.points : std::vector<LapProgressPoint>{};
+    out += ",\"progressMap\":{";
+    appendArray(out, "t", points, "%.3f",
+        [&](const LapProgressPoint& point) { return point.session_time - origin; });
+    out += ',';
+    appendArray(out, "distance", points, "%.2f",
+        [](const LapProgressPoint& point) { return point.lap_distance_m; });
+    out += ',';
+    appendArray(out, "elapsedMs", points, "%.0f",
+        [](const LapProgressPoint& point) { return point.current_lap_ms; });
     out += '}';
 
     out += ",\"positions\":{";

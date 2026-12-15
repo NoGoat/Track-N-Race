@@ -497,6 +497,21 @@ function buildLapEndPoints(laps: readonly { lap_num: number; lap_time_ms: number
 }
 
 /**
+ * Each lap's start, and its end: the start of the next lap in time order. A
+ * reused lap number keeps its latest attempt. Lap numbers can skip (a red flag
+ * drops the lap it stopped), so a lap ends where the next recorded lap begins,
+ * not at lap + 1; only the newest lap is open-ended.
+ */
+function lapSpans(boundaries: ReturnType<typeof useLapBoundaries>): Map<number, { start: number; end: number | undefined }> {
+  const starts = new Map<number, number>()
+  for (const boundary of boundaries) starts.set(boundary.lapNum, boundary.sessionTime)
+  const ordered = [...starts].sort((a, b) => a[1] - b[1])
+  const spans = new Map<number, { start: number; end: number | undefined }>()
+  ordered.forEach(([lap, start], i) => spans.set(lap, { start, end: ordered[i + 1]?.[1] }))
+  return spans
+}
+
+/**
  * The combined graph's live tyre wear (or life): a sample taken partway through
  * lap N sits at N - 1 plus the fraction of the lap elapsed, so lap N's closing
  * line is at x = N. The lap in progress is spaced by the previous lap's time.
@@ -504,17 +519,16 @@ function buildLapEndPoints(laps: readonly { lap_num: number; lap_time_ms: number
 function buildTyreSamples(laps: readonly { lap_time_ms: number }[], firstLap: number, currentLap: number | null,
   boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life'): TrendChartPoint[] {
   if (!rows || rows.length === 0 || currentLap === null) return NO_POINTS
-  // Lap start times in one pass; a reused lap number keeps its latest attempt.
-  const starts = new Map<number, number>()
-  for (const boundary of boundaries) starts.set(boundary.lapNum, boundary.sessionTime)
+  const spans = lapSpans(boundaries)
   const lastLapTime = laps.at(-1)?.lap_time_ms
   const estimatedLapS = lastLapTime && lastLapTime > 0 ? lastLapTime / 1000 : FALLBACK_LAP_S
   const points: TrendChartPoint[] = []
   let previousIndex = -1
   for (let lap = firstLap; lap <= currentLap; lap++) {
-    const start = starts.get(lap)
-    if (start === undefined) continue
-    const end = starts.get(lap + 1)
+    const span = spans.get(lap)
+    if (span === undefined) continue
+    const { start, end } = span
+    // Only the newest recorded lap is open-ended: it is the lap in progress.
     const duration = end !== undefined ? end - start : estimatedLapS
     // The newest sample in each slice of the lap stands for it; a binary
     // search finds it, so the cost does not grow with the packet rate.
@@ -545,12 +559,11 @@ function buildTyreSamples(laps: readonly { lap_time_ms: number }[], firstLap: nu
 function buildBarPoints(laps: readonly { lap_num: number; lap_time_ms: number; lap_valid: boolean }[],
   measures: LapMeasures, boundaries: ReturnType<typeof useLapBoundaries>,
   rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life'): TrendChartPoint[] {
-  const starts = new Map<number, number>()
-  for (const boundary of boundaries) starts.set(boundary.lapNum, boundary.sessionTime)
+  const spans = lapSpans(boundaries)
   const fastest = laps.reduce<number | null>((best, lap) =>
     lap.lap_valid && lap.lap_time_ms > 0 && (best === null || lap.lap_time_ms < best) ? lap.lap_time_ms : best, null)
   return laps.map(lap => {
-    const end = starts.get(lap.lap_num + 1)
+    const end = spans.get(lap.lap_num)?.end
     const index = rows && end !== undefined ? rows.lowerBound(end, true) - 1 : -1
     const wear = CORNERS.map(corner => {
       const value = rows && index >= 0 ? rows.num(`tyre_wear_${corner}`, index) : NaN

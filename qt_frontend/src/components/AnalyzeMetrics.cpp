@@ -58,7 +58,7 @@ const QVector<AnalyzeScale>& analyzeScales() {
     // Qt stores throttle, brake and steering as percentages (Electron 0..1).
     static const QVector<AnalyzeScale> scales{
         {"speed", "Speed:", "Always 0–380 km/h", 0, 380},
-        {"rpm", "RPM:", "Always 0–16,000 rpm", 0, 16000},
+        {"rpm", "RPM:", "0–16,000 rpm; 20k/24k when exceeded", 0, 16000},
         {"gear", "Gear:", "Always gears 1–8", 0.5, 8.5},
         {"input-positive", "Throttle / brake:", "Always 0–100%", 0, 100},
         {"input-signed", "Steering:", "Always −100–100%", -100, 100},

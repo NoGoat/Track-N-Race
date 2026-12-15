@@ -23,6 +23,7 @@
 #include <sys/types.h>
 #endif
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/BinaryRows.h"
 
 // Partial reads of recorded rows. glaze's error_on_unknown_keys=false ignores
@@ -966,7 +967,7 @@ std::string TnrdV3Reader::getLapDataMessage(int lapNum, uint32_t rowTypeMask,
     if (rowTypeMask&rowTypeBit(4))
         msg.lapProgress = b.lapProgress;
     if(rowTypeMask&rowTypeBit(13))msg.playerPositions = b.playerPositions;
-    return writeJson(msg);
+    return writeLapDataJson(msg);
 }
 
 bool TnrdV3Reader::getAnalysisLapProgress(int lapNum, AnalysisLapProgress& out,

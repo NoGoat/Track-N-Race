@@ -175,9 +175,14 @@ const SubscribedTabContent = memo(function SubscribedTabContent({
         let speedChartFlex = 'flex-1'
         let thermalFlex = 'flex-1'
 
+        // A second file puts the tyre graphs in a 2x2 grid (TyreTrendCharts):
+        // with two rows of them, the speed chart gives up height to an even split.
+        const tyreGridRows = secondaryLap !== null && tyreView === 'graphs'
+          && Object.values(coreLayout.thermalGraphs).filter(Boolean).length > 2
+
         if (showSpeedChartPanel && showThermalPanel) {
-          speedChartFlex = damageTwoRow ? 'flex-[8]' : 'flex-[13]'
-          thermalFlex = damageTwoRow ? 'flex-[4]' : 'flex-[7]'
+          speedChartFlex = tyreGridRows ? 'flex-1' : damageTwoRow ? 'flex-[8]' : 'flex-[13]'
+          thermalFlex = tyreGridRows ? 'flex-1' : damageTwoRow ? 'flex-[4]' : 'flex-[7]'
         }
 
         const thermalCompactCards = tyreView === 'cards'

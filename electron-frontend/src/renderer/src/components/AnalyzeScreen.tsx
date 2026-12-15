@@ -95,6 +95,8 @@ export interface SecondaryFileData {
   filePath: string
   trackId: number | null
   trackName: string | null
+  /** B's RPM axis top (16k/20k/24k) from B's peak; both files' charts use the higher of A's and B's. */
+  rpmAxisMax: number
   blocks: LapBlock[]
   fastestLapNum: number | null
   lapTimesByNum: Record<number, number>
@@ -712,7 +714,7 @@ const AnalyzeChartSubscriber = memo(function AnalyzeChartSubscriber({
   currentLapNum, comparison, comparisonSelected, currentLabel, comparisonLabel, fixedMode, primaryOverride, distanceMode,
   analysisView, syncedTooltip, sectorBoundaries, sectorDelta,
   deltaData, graphControlsRef, stackedControlsRef, onInspectMap,
-  showMapCursors, mapCurrentColor, mapComparisonColor, yAxis,
+  showMapCursors, mapCurrentColor, mapComparisonColor, yAxis, secondaryRpmAxisMax,
 }: {
   isDark: boolean
   selected: AnalyzeSeriesConfig[]
@@ -738,6 +740,7 @@ const AnalyzeChartSubscriber = memo(function AnalyzeChartSubscriber({
   mapCurrentColor: string
   mapComparisonColor: string
   yAxis: AnalysisYAxisState
+  secondaryRpmAxisMax?: number
 }) {
   const stackedPresence = useModalPresence(analysisView === 'charts', ANALYSIS_PRESENCE_DURATION, {
     animateInitialEnter: false,
@@ -817,6 +820,7 @@ const AnalyzeChartSubscriber = memo(function AnalyzeChartSubscriber({
     onInspectMap,
     showMapCursors, mapCurrentColor, mapComparisonColor,
     yAxis,
+    secondaryRpmAxisMax,
   }
 
   return <div className="absolute inset-0">
@@ -2079,6 +2083,7 @@ export default function AnalyzeScreen({
           >
             <AnalyzeChartSubscriber
               isDark={isDark} selected={config.series}
+              secondaryRpmAxisMax={secondaryFile?.rpmAxisMax}
               deltaPositiveColor={deltaPositiveColor}
               deltaNegativeColor={deltaNegativeColor}
               currentLapNum={fixedLapMode.enabled ? fixedLapMode.lapA : effectiveCurrentLapNum}

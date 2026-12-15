@@ -8,6 +8,7 @@
 #include "tnrp/TimeUtils.h"
 #include "tnrp/TyreStints.h"
 #include "tnrp/control_rows.h"
+#include "tnrp/LapProgress.h"
 #include "LiveV6Store.h"
 #include "PairLapData.h"
 #include "StrategyRollback.h"
@@ -1772,7 +1773,8 @@ bool Engine::playerLoad(const std::string& path, std::string* errorOut) {
                 // Label the clip with its recorded format's catalog (the TS
                 // glue caches/rebroadcasts protocol_status rows as usual).
                 uint16_t fmt = header.protocol >= 2024 ? (uint16_t)header.protocol : 2025;
-                statusMsg = Parser::statusRowForFormat(fmt, header.formula, header.regulations_2026);
+                statusMsg = Parser::statusRowForFormat(fmt, header.formula, header.regulations_2026,
+                                                       reader_.peakRpm());
                 // Seed the dup cache and restore the panels the snapshot
                 // doesn't cover (status/damage/positions).
                 dupCache_ = {};
@@ -2160,13 +2162,16 @@ void Engine::liveGetLapData(uint64_t requestId, int lapNum, LiveLapCallback done
     const char* type = lapNum == 0 ? "live_fastest_lap_data" : "live_lap_data";
     liveV6_->requestLap(lapNum,
         [requestId, type, done = std::move(done)](int lap, int ms, float start, float end,
-                                                  std::shared_ptr<std::vector<uint8_t>> columnar) {
+                                                  std::shared_ptr<std::vector<uint8_t>> columnar,
+                                                  LapProgressMapRow progressMap) {
             // The lap's chart families travel as binary beside this header.
             std::string header = std::string("{\"type\":\"") + type + "\",\"requestId\":" +
                 std::to_string(requestId) + ",\"lapNum\":" + std::to_string(lap) +
                 ",\"lapTimeMs\":" + std::to_string(ms) +
                 ",\"startSessionTime\":" + std::to_string(start) +
-                ",\"endSessionTime\":" + std::to_string(end) + "}";
+                ",\"endSessionTime\":" + std::to_string(end);
+            if (!progressMap.t.empty()) header += ",\"progressMap\":" + writeJson(progressMap);
+            header += "}";
             done(std::move(header), std::move(columnar));
         });
 }

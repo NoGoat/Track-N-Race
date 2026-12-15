@@ -358,8 +358,11 @@ export default function TyreTrendCharts({ telemetry, damageHistory, tyreWearMode
   const innerSeries = useMemo(() => tempSeries('tyre_temp_inner'), [tempSeries])
   const brakeSeries = useMemo(() => tempSeries('brake_temp'), [tempSeries])
 
-  // Two files open: one chart per row, so each chart's header spans A | B.
-  const chartLayout = useChartSplit() ? 'vertical' : layout
+  // Two files open: one chart per row on the Tyres page, so each chart's header
+  // spans A | B. The Overview strip goes 2x2 (four plots per row, each chart
+  // split A | B): stacking four charts in the strip's height left each plot ~20px tall.
+  const split = useChartSplit()
+  const chartLayout = !split ? layout : layout === 'row' ? 'grid' : 'vertical'
   const life = tyreWearMode === 'life'
   const wearSeries = useMemo((): SeriesDef<DamageRow>[] => [
     { label: 'FL', color: c.fl, getY: (rows, i) => life ? 100 - rows.num('tyre_wear_fl', i) : rows.num('tyre_wear_fl', i), lineWidth: 2 },

@@ -34,6 +34,9 @@ internal class AnalysisMetric(
 ) {
     /** The "family.field" names the desktop is asked for. */
     val channels: List<String> = fields.map { "$family.$it" }
+
+    /** The axis top: [max], except RPM, which follows the session's peak (protocol_status rpm_axis_max). */
+    fun upper(rpmAxisMax: Double): Double = if (scaleKey == "rpm") rpmAxisMax else max
 }
 
 internal data class AnalysisCorner(val key: String, val label: String, val color: Int)

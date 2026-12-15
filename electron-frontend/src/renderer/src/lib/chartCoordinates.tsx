@@ -188,7 +188,12 @@ export function ChartCoordinatesProvider({ mode, referenceLapNum, rowTypeMask, s
   // The current lap grows with every lap row; its builder only reads new rows.
   const [currentProgressBuilder] = useState(() => new LapProgressBuilder())
   // getX is the time identity outside distance modes; nothing reads these then.
-  const currentProgressMap = enabled ? currentProgressBuilder.update(rawProgress, lapStartTime, lapEndTime) : null
+  // A playback lap comes with the engine's map; the live lap is still built
+  // here from its rows as they arrive.
+  const engineCurrentLap = playbackCurrentLap?.progressMap ? playbackCurrentLap : null
+  const currentProgressMap = !enabled ? null
+    : engineCurrentLap ? buildLapProgressMap(engineCurrentLap)
+      : currentProgressBuilder.update(rawProgress, lapStartTime, lapEndTime)
   const comparisonProgressMap = comparisonMode && comparisonLapData ? buildLapProgressMap(comparisonLapData) : null
   // The accessors below keep one identity for the provider's lifetime, because
   // charts rebuild their buffers whenever getX/getComparisonX change, yet
@@ -282,7 +287,7 @@ export function ChartCoordinatesProvider({ mode, referenceLapNum, rowTypeMask, s
     for (const split of findSectorSplits(comparisonLapData)) sectorSplitsByNumber.set(split.afterSector, split)
   }
   if (sectorBoundaryMode) {
-    for (const split of currentProgressBuilder.sectorSplits()) {
+    for (const split of engineCurrentLap ? findSectorSplits(engineCurrentLap) : currentProgressBuilder.sectorSplits()) {
       sectorSplitsByNumber.set(split.afterSector, split)
     }
   }

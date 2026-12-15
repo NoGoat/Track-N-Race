@@ -23,6 +23,7 @@ export interface PendingCircuitMismatch {
   data: AnalysisFilePayload
   trackId: number | null
   trackName: string
+  rpmAxisMax: number
 }
 
 export function toSecondaryFileData(
@@ -30,6 +31,7 @@ export function toSecondaryFileData(
   data: AnalysisFilePayload,
   trackId: number | null,
   trackName: string | null,
+  rpmAxisMax: number,
 ): SecondaryFileData {
   const times: Record<number, number> = {}
   for (const lap of data?.laps ?? []) {
@@ -42,6 +44,7 @@ export function toSecondaryFileData(
     filePath,
     trackId,
     trackName,
+    rpmAxisMax,
     blocks: Array.isArray(data?.blocks) ? data.blocks : [],
     fastestLapNum: typeof data?.fastestLapNum === 'number' && Number.isFinite(data.fastestLapNum) ? data.fastestLapNum : null,
     lapTimesByNum: times,
@@ -152,7 +155,8 @@ export async function fetchSecondaryLap(
 ): Promise<AnalyzeLapData | null> {
   const lap = await window.analysisBridge.lapHistory(lapNum, rowTypeMask >>> 0, driverIndex, v6TypesOfMask(v6TypeMask))
   if (lap && isV6HistoryPayload(lap.history)) {
-    return lapDataFromHistory(lap.history, lap.lapNum, lap.startSessionTime, lap.endSessionTime, lap.rowTypeMask, v6TypeMask)
+    const data = await lapDataFromHistory(lap.history, lap.lapNum, lap.startSessionTime, lap.endSessionTime, lap.rowTypeMask, v6TypeMask)
+    return data && lap.progressMap ? { ...data, progressMap: lap.progressMap } : data
   }
   return fetchSecondaryLapJson(lapNum, rowTypeMask, driverIndex)
 }

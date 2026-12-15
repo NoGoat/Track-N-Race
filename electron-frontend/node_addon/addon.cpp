@@ -7,9 +7,11 @@
 #include <tnrp/Labels.h>
 #include <tnrp/CardColors.h>
 #include <tnrp/LapDelta.h>
+#include <tnrp/LapProgress.h>
 #include <tnrp/MergedLapTimeline.h>
 #include <tnrp/NetworkSetup.h>
 #include <tnrp/RowPairing.h>
+#include <tnrp/RpmAxis.h>
 #include <tnrp/Updates.h>
 #include <tnrp/RecordingNames.h>
 #include <tnrp/SecondaryStream.h>
@@ -430,6 +432,8 @@ public:
             blocksJson_ = state_->reader.lapBlocksMessage();
             trackId_ = header.track_id;
             trackName_ = header.track_name;
+            // B's own RPM axis top (16k/20k/24k), as file A's protocol_status carries A's.
+            rpmAxisMax_ = tnrp::rpmAxisMax(state_->reader.peakRpm());
             state_->hasMguh = tnrp::hasMguh(tnrp::presentationFormat(
                 header.protocol >= 2024 ? static_cast<uint16_t>(header.protocol) : 2025,
                 header.regulations_2026, header.formula));
@@ -445,6 +449,7 @@ public:
             result.Set("blocksJson", blocksJson_);
             result.Set("trackId", trackId_);
             result.Set("trackName", trackName_);
+            result.Set("rpmAxisMax", rpmAxisMax_);
         }
         else result.Set("error", error_);
         deferred_.Resolve(result);
@@ -462,6 +467,7 @@ private:
     std::string path_, blocksJson_, trackName_, error_;
     bool ok_ = false;
     int trackId_ = 0;
+    int rpmAxisMax_ = tnrp::kRpmAxisDefault;
     Napi::Promise::Deferred deferred_;
 };
 
@@ -505,6 +511,25 @@ private:
     Napi::Promise::Deferred deferred_;
 };
 
+// A lap's map (tnrp/LapProgress.h) as { t, elapsedMs, distance } typed arrays,
+// the shape the renderer's lap lookups read.
+Napi::Object progressMapObject(Napi::Env env, const tnrp::LapProgressMap& map) {
+    const size_t n = map.points.size();
+    auto t = Napi::Float64Array::New(env, n);
+    auto elapsed = Napi::Float64Array::New(env, n);
+    auto distance = Napi::Float64Array::New(env, n);
+    for (size_t i = 0; i < n; ++i) {
+        t[i] = map.points[i].session_time;
+        elapsed[i] = map.points[i].current_lap_ms;
+        distance[i] = map.points[i].lap_distance_m;
+    }
+    Napi::Object out = Napi::Object::New(env);
+    out.Set("t", t);
+    out.Set("elapsedMs", elapsed);
+    out.Set("distance", distance);
+    return out;
+}
+
 // One of the second file's laps as V6 column blocks (columnStore.ts decodes
 // them, as it does a seek's history), read off the JS thread. No JSON: the
 // lap's rows go from the file's columns straight into the payload. Resolves
@@ -528,6 +553,11 @@ public:
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (!state_->reader.lapHistoryRequest(lapNum_, rowTypeMask_, driverIndex_, v6Types_,
                                                   request, start_, end_)) return;
+            // The lap's map, built by libtnrp from the lap's Lap Data rows.
+            tnrp::AnalysisLapProgress progress;
+            if (state_->reader.getAnalysisLapProgress(lapNum_, progress, driverIndex_))
+                progressMap_ = tnrp::buildLapProgressMap(progress.points, progress.startSessionTime,
+                                                         progress.endSessionTime);
         }
         std::lock_guard<std::mutex> historyLock(state_->historyMutex);
         if (!state_->history) return;
@@ -552,6 +582,7 @@ public:
         result.Set("endSessionTime", end_);
         result.Set("rowTypeMask", rowTypeMask_);
         result.Set("history", Napi::Buffer<uint8_t>::Copy(env, bytes_.data(), bytes_.size()));
+        if (progressMap_.usable()) result.Set("progressMap", progressMapObject(env, progressMap_));
         deferred_.Resolve(result);
     }
     void OnError(const Napi::Error& e) override { deferred_.Reject(e.Value()); }
@@ -566,6 +597,7 @@ private:
     float start_ = 0.0f;
     float end_ = 0.0f;
     std::vector<uint8_t> bytes_;
+    tnrp::LapProgressMap progressMap_;
     bool ok_ = false;
     Napi::Promise::Deferred deferred_;
 };

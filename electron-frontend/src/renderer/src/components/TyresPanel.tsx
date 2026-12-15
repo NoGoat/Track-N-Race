@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef, memo } from 'react'
+import { useState, useMemo, useCallback, useRef, memo, Fragment } from 'react'
 import FileSplit from '../app/components/FileSplit'
 import { flushSync } from 'react-dom'
 import { Maximize2, Minimize2 } from 'lucide-react'
@@ -32,7 +32,7 @@ interface Props {
   windowSeconds?: number
   yAxis:          TyreYAxisGroupState
   chartLayout?:   TyresPageLayout
-  /** One file or live: show the allocation as the list or the rack. Two files always show the rack. */
+  /** Show the allocation as the list or the rack; with two files, the list puts the files side by side. */
   allocationView?: TyresAllocationView
 }
 
@@ -136,7 +136,8 @@ const AllocationWearBar = memo(function AllocationWearBar({ pct, isDark = true }
   )
 })
 
-const SetRow = memo(function SetRow({ set, isDark = true, sessionType }: { set: TyreSetEntry; isDark?: boolean; sessionType: number | null }) {
+/** `dense`: the two-file list's half-width rows, with tighter padding and gaps so the wear bar keeps its room. */
+const SetRow = memo(function SetRow({ set, isDark = true, sessionType, dense = false }: { set: TyreSetEntry; isDark?: boolean; sessionType: number | null; dense?: boolean }) {
   const { tn }     = useLabels()
   const colorFn    = useColorFn(null, null, isDark)
   const status     = getStatus(set, sessionType)
@@ -160,7 +161,7 @@ const SetRow = memo(function SetRow({ set, isDark = true, sessionType }: { set: 
 
   return (
     <div
-      className={`flex items-center gap-2 px-3 py-1 border-b border-[var(--border)] ${
+      className={`flex items-center ${dense ? 'gap-1.5 px-2.5' : 'gap-2 px-3'} py-1 border-b border-[var(--border)] ${
         isFitted ? (isDark ? 'bg-[#5794F2]/10' : 'bg-[#0B57D0]/10') : isReturned ? 'opacity-40' : ''
       }`}
     >
@@ -203,8 +204,9 @@ const SetRow = memo(function SetRow({ set, isDark = true, sessionType }: { set: 
   )
 })
 
-const COLUMN_HEADERS = (
-  <div className="flex gap-2 text-[9px] text-[var(--text-secondary)]">
+/** The value columns' labels, spaced like SetRow (`dense` matches its dense rows). */
+const columnHeaders = (dense: boolean) => (
+  <div className={`flex ${dense ? 'gap-1.5' : 'gap-2'} text-[9px] text-[var(--text-secondary)]`}>
     <span className="w-8 text-center">Wear</span>
     <span className="w-12 text-center whitespace-nowrap" title="Average wear per lap on this set in the current session">Wear/Lap</span>
     <span className="w-14 text-center">Life</span>
@@ -212,6 +214,90 @@ const COLUMN_HEADERS = (
     <span className="w-14 text-right">Δ Lap</span>
   </div>
 )
+const COLUMN_HEADERS = columnHeaders(false)
+const DENSE_COLUMN_HEADERS = columnHeaders(true)
+
+/** A file's sets in list order: slicks by compound, then wets. Null while the file has no allocation yet. */
+function splitSets(sets: TyreSetEntry[] | null | undefined): { dry: TyreSetEntry[]; wet: TyreSetEntry[] } | null {
+  if (!sets) return null
+  return {
+    dry: sets.filter(s => s.actual_compound !== 0 && !WET_COMPOUNDS.has(s.actual_compound)).sort(sortDry),
+    wet: sets.filter(s => WET_COMPOUNDS.has(s.actual_compound)).sort(sortWet),
+  }
+}
+
+/** A placeholder row while a file has no allocation yet. */
+const EmptySetRow = memo(function EmptySetRow({ n, dense = false }: { n: number; dense?: boolean }) {
+  return (
+    <div className={`flex items-center ${dense ? 'gap-1.5 px-2.5' : 'gap-2 px-3'} py-1 border-b border-[var(--border)]`}>
+      <span className="text-[10px] text-[var(--text-secondary)] tabular-nums w-5">#{n}</span>
+      <span className="text-[10px] text-[var(--text-muted)] w-8">—</span>
+      <span className="text-[9px] text-[var(--text-muted)] px-1.5 py-0.5 rounded border border-[var(--border)]">—</span>
+      <div className="flex-1 min-w-0">
+        <div className="w-full h-1.5 bg-[var(--border)] rounded-full" />
+      </div>
+    </div>
+  )
+})
+
+/**
+ * Two files, list view (List 6): file A's list on the left and file B's on the
+ * right, each half under its date in the file colour. Both halves sit in one
+ * grid, so a set's two rows always share a line, even when the files'
+ * allocations differ in length.
+ */
+const TwoFileSetList = memo(function TwoFileSetList({ dateA, dateB, setsA, setsB, isDark, sessionType }: {
+  dateA: string; dateB: string; setsA: TyreSetEntry[] | null; setsB: TyreSetEntry[] | null; isDark: boolean; sessionType: number | null
+}) {
+  const a = useMemo(() => splitSets(setsA), [setsA])
+  const b = useMemo(() => splitSets(setsB), [setsB])
+  const heading = (date: string, colorVar: '--file-a' | '--file-b', divider: boolean) => (
+    <div className={`h-[30px] px-2.5 flex items-center border-b border-[var(--border)] min-w-0 ${divider ? 'border-l' : ''}`}>
+      <span className="text-[13px] font-bold truncate" style={{ color: `var(${colorVar})` }}>{date}</span>
+    </div>
+  )
+  return (
+    <div className="flex-1 min-w-0 h-full overflow-y-auto grid grid-cols-2 content-start">
+      {heading(dateA, '--file-a', false)}
+      {heading(dateB, '--file-b', true)}
+      <TwoFileSetSection title="Dry Sets (Slicks)" setsA={a?.dry ?? null} setsB={b?.dry ?? null} placeholderRows={13} isDark={isDark} sessionType={sessionType} />
+      <TwoFileSetSection title="Wet / Inter Sets" setsA={a?.wet ?? null} setsB={b?.wet ?? null} placeholderRows={7} isDark={isDark} sessionType={sessionType} />
+    </div>
+  )
+})
+
+/** One section of the two-file list as grid cells: both halves' headers, then A's and B's row for each set. */
+function TwoFileSetSection({ title, setsA, setsB, placeholderRows, isDark, sessionType }: {
+  title: string; setsA: TyreSetEntry[] | null; setsB: TyreSetEntry[] | null; placeholderRows: number; isDark: boolean; sessionType: number | null
+}) {
+  const rows = Math.max(setsA?.length ?? placeholderRows, setsB?.length ?? placeholderRows)
+  const header = (divider: boolean) => (
+    <div className={`px-2.5 py-2 border-b border-[var(--border)] flex items-center justify-between gap-2 min-w-0 ${divider ? 'border-l' : ''}`}>
+      <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest truncate">{title}</span>
+      {DENSE_COLUMN_HEADERS}
+    </div>
+  )
+  // `grid` on each cell stretches its row to the line's full height, so the borders meet across the halves.
+  const cell = (sets: TyreSetEntry[] | null, i: number, divider: boolean) => (
+    <div className={`grid min-w-0 ${divider ? 'border-l border-[var(--border)]' : ''}`}>
+      {sets?.[i]
+        ? <SetRow set={sets[i]} isDark={isDark} sessionType={sessionType} dense />
+        : sets ? <div className="border-b border-[var(--border)]" /> : <EmptySetRow n={i + 1} dense />}
+    </div>
+  )
+  return (
+    <>
+      {header(false)}
+      {header(true)}
+      {Array.from({ length: rows }, (_, i) => (
+        <Fragment key={i}>
+          {cell(setsA, i, false)}
+          {cell(setsB, i, true)}
+        </Fragment>
+      ))}
+    </>
+  )
+}
 
 const SetSection = memo(function SetSection({ title, sets, isDark = true, sessionType }: { title: string; sets: TyreSetEntry[]; isDark?: boolean; sessionType: number | null }) {
   return (
@@ -235,16 +321,7 @@ const EmptySection = memo(function EmptySection({ title, count }: { title: strin
         {COLUMN_HEADERS}
       </div>
       <div>
-        {Array.from({ length: count }, (_, i) => (
-          <div key={i} className="flex items-center gap-2 px-3 py-1 border-b border-[var(--border)]">
-            <span className="text-[10px] text-[var(--text-secondary)] tabular-nums w-5">#{i + 1}</span>
-            <span className="text-[10px] text-[var(--text-muted)] w-8">—</span>
-            <span className="text-[9px] text-[var(--text-muted)] px-1.5 py-0.5 rounded border border-[var(--border)]">—</span>
-            <div className="flex-1 min-w-0">
-              <div className="w-full h-1.5 bg-[var(--border)] rounded-full" />
-            </div>
-          </div>
-        ))}
+        {Array.from({ length: count }, (_, i) => <EmptySetRow key={i} n={i + 1} />)}
       </div>
     </div>
   )
@@ -254,12 +331,12 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
   const fullLapMode = useChartCoordinates().allLapsMode
   const { tn } = useLabels()
   const colorFn = useColorFn(null, null, isDark)
-  // A second file open: the rack shows both files. The graphs view's header
+  // A second file open: the list or the rack shows both files. The graphs view's header
   // table (Tyre graphs 6) follows the other cards: side-by-side only.
   const secondary = useSecondaryLive()
   const secondaryCards = secondary?.split ? secondary : null
   const primaryHeader = usePrimaryHeader()
-  // B's allocation at its moment on the playhead, for the two-file rack.
+  // B's allocation at its moment on the playhead, for the two-file list and rack.
   const streamedTyreSets = useSecondaryTyreSets()
   const secondaryTyreSets = secondary ? streamedTyreSets : null
   const [expanded, setExpanded] = useState(false)
@@ -274,13 +351,9 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
   ])) as Record<Corner, boolean>, [cardViews, expanded])
   const cornerHistory = useCornerHistories(telemetry, tableCorners, fullLapMode)
 
-  const drySets = useMemo(() => {
-    return tyreSets?.sets.filter(s => s.actual_compound !== 0 && !WET_COMPOUNDS.has(s.actual_compound)).sort(sortDry) ?? null
-  }, [tyreSets])
-
-  const wetSets = useMemo(() => {
-    return tyreSets?.sets.filter(s =>  WET_COMPOUNDS.has(s.actual_compound)).sort(sortWet) ?? null
-  }, [tyreSets])
+  const splitPrimary = useMemo(() => splitSets(tyreSets?.sets), [tyreSets])
+  const drySets = splitPrimary?.dry ?? null
+  const wetSets = splitPrimary?.wet ?? null
 
   const noData = !latest
   const compact = cardsHeight > 0 && cardsHeight < 720
@@ -385,16 +458,25 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
   }
 
   if (secondary) {
-    // Two files: the tyre rack, file A's shelf over file B's (Tyre rings 6 · Accent 5).
+    // Two files: the list puts A's and B's lists side by side (List 6); the
+    // rack puts file A's shelf over file B's (Tyre rings 6 · Accent 5).
     return (
       <div className="tyres-view-transition h-full flex bg-[var(--bg-panel)] divide-x divide-[var(--border)] overflow-hidden">
-        <TyreRack
-          rows={[
-            { date: secondary.dateA, colorVar: '--file-a', header: secondary.headerA, sets: tyreSets?.sets ?? null },
-            { date: secondary.dateB, colorVar: '--file-b', header: secondary.headerB, sets: secondaryTyreSets?.sets ?? null },
-          ]}
-          sessionType={sessionType} isDark={isDark}
-        />
+        {allocationView === 'list' ? (
+          <TwoFileSetList
+            dateA={secondary.dateA} dateB={secondary.dateB}
+            setsA={tyreSets?.sets ?? null} setsB={secondaryTyreSets?.sets ?? null}
+            sessionType={sessionType} isDark={isDark}
+          />
+        ) : (
+          <TyreRack
+            rows={[
+              { date: secondary.dateA, colorVar: '--file-a', header: secondary.headerA, sets: tyreSets?.sets ?? null },
+              { date: secondary.dateB, colorVar: '--file-b', header: secondary.headerB, sets: secondaryTyreSets?.sets ?? null },
+            ]}
+            sessionType={sessionType} isDark={isDark}
+          />
+        )}
         <div className="w-72 shrink-0 h-full flex flex-col overflow-y-auto">
           <div className="shrink-0 h-8 px-4 flex items-center justify-between">
             <span className="ty-h2 text-[10.5px] text-[var(--text-secondary)] uppercase tracking-[.08em]">Conditions</span>

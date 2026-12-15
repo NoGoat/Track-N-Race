@@ -1,6 +1,7 @@
 #include "tnrp/PhoneRecording.h"
 
 #include "tnrp/LapDelta.h"
+#include "tnrp/LapProgress.h"
 #include "tnrp/PairServer.h"
 #include "tnrp/control_rows.h"
 #include "PairLapData.h"
@@ -30,7 +31,9 @@ std::string phoneLapDeltaJson(const AnalysisLapProgress& current,
     response.pop_back();
     response += ",\"currentStartSessionTime\":" + std::to_string(current.startSessionTime) +
         ",\"currentEndSessionTime\":" + std::to_string(current.endSessionTime) +
-        ",\"currentProgress\":" + writeJson(current.points) + "}";
+        ",\"currentProgress\":" + writeJson(current.points) +
+        ",\"currentProgressMap\":" + writeJson(lapProgressMapRow(
+            buildLapProgressMap(current.points, current.startSessionTime, current.endSessionTime))) + "}";
     return response;
 }
 

@@ -1,4 +1,4 @@
-import type { AnalyzeLapData, DamageRow, LapRow, MotionExRow, MotionRow, PlayerPositionPoint, StatusRow, TelemetryRow } from '../types'
+import type { AnalyzeLapData, DamageRow, LapProgressMapPayload, LapRow, MotionExRow, MotionRow, PlayerPositionPoint, StatusRow, TelemetryRow } from '../types'
 import { DATA_ROW } from './historyDependencies'
 import { viewOfRows } from './columnStore'
 
@@ -14,6 +14,7 @@ interface LapDataPayload {
   statusHistory?: StatusRow[]
   damageHistory?: DamageRow[]
   lapProgress?: LapRow[]
+  progressMap?: LapProgressMapPayload
   playerPositions?: PlayerPositionPoint[]
   rowTypeMask: number
 }
@@ -31,6 +32,7 @@ export function parseAnalyzeLapData(raw: unknown): AnalyzeLapData | null {
     statusHistory: viewOfRows('status', payload.statusHistory ?? []),
     damageHistory: viewOfRows('damage', payload.damageHistory ?? []),
     lapProgress: viewOfRows('lap', payload.lapProgress ?? [], false),
+    ...payload.progressMap ? { progressMap: payload.progressMap } : {},
     playerPositions: payload.playerPositions ?? [],
     rowTypeMask: Number.isFinite(payload.rowTypeMask) ? payload.rowTypeMask >>> 0 : 0xFFFFFFFF,
   }
@@ -52,6 +54,7 @@ export function mergeAnalyzeLapData(
     statusHistory: mask & DATA_ROW.status ? incoming.statusHistory : prior.statusHistory,
     damageHistory: mask & DATA_ROW.damage ? incoming.damageHistory : prior.damageHistory,
     lapProgress: mask & DATA_ROW.lap ? incoming.lapProgress : prior.lapProgress,
+    progressMap: mask & DATA_ROW.lap ? incoming.progressMap : prior.progressMap,
     playerPositions: mask & DATA_ROW.positions ? incoming.playerPositions : prior.playerPositions,
     rowTypeMask: ((prior.rowTypeMask ?? 0) | mask) >>> 0,
   }

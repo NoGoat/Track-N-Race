@@ -54,6 +54,11 @@ internal class AnalysisLap(
     val progressSector: FloatArray,
     val progressS1Ms: FloatArray,
     val progressS2Ms: FloatArray,
+    // The lap's map as libtnrp builds it (tnrp/LapProgress.h), seconds from
+    // the lap start: what every distance lookup reads.
+    val mapTime: FloatArray,
+    val mapDistance: FloatArray,
+    val mapElapsedMs: FloatArray,
     val positionTime: FloatArray,
     val positionX: FloatArray,
     val positionZ: FloatArray,
@@ -72,9 +77,9 @@ internal class AnalysisLap(
     // Built on the raster thread and read by the tooltip on the main thread.
     private val plots = java.util.concurrent.ConcurrentHashMap<String, AnalysisPlot>()
 
-    /** The metric's samples on the chosen x axis; built once and kept with the lap. */
-    fun plot(metric: AnalysisMetric, distanceMode: Boolean): AnalysisPlot? {
-        val key = "${metric.id}:$distanceMode"
+    /** The metric's samples on the chosen x axis, 0-1 between its min and [upper]; built once per axis and kept with the lap. */
+    fun plot(metric: AnalysisMetric, distanceMode: Boolean, upper: Double = metric.max): AnalysisPlot? {
+        val key = "${metric.id}:$distanceMode:$upper"
         plots[key]?.let { return it }
         val family = families[metric.family] ?: return null
         val columns = metric.fields.map { family.fields[it] ?: return null }
@@ -82,7 +87,7 @@ internal class AnalysisLap(
         val xs = FloatArray(family.times.size)
         val ys = FloatArray(family.times.size)
         val scratch = DoubleArray(columns.size)
-        val span = metric.max - metric.min
+        val span = upper - metric.min
         var count = 0
         for (index in family.times.indices) {
             val time = family.times[index].toDouble()
@@ -189,75 +194,14 @@ internal class AnalysisProgress private constructor(
     }
 
     companion object {
-        private const val STALE_TIMER_RESET_MS = 1000.0
-
         fun build(lap: AnalysisLap): AnalysisProgress? {
-            val count = lap.progressTime.size
-            if (count == 0) return null
-            val end = lap.duration
-            // A lap window can open on the out-lap, whose timer the first
-            // timed sample may still show; the timed lap starts where that
-            // timer resets without a line crossing (desktop STALE_TIMER_RESET_MS).
-            var first = 0
-            var previousElapsed = Double.NaN
-            var previousDistance = Double.NaN
-            for (index in 0 until count) {
-                val time = lap.progressTime[index].toDouble()
-                if (time > end) break
-                val distance = lap.progressDistance[index].toDouble()
-                if (time < 0 || !distance.isFinite()) continue
-                val elapsedMs = lap.progressElapsedMs[index].toDouble()
-                if (elapsedMs + STALE_TIMER_RESET_MS < previousElapsed && distance >= previousDistance) first = index
-                previousElapsed = elapsedMs
-                previousDistance = distance
-            }
-            val start = if (first > 0) {
-                max(0.0, lap.progressTime[first] - max(lap.progressElapsedMs[first].toDouble(), 0.0) / 1000.0)
-            } else 0.0
-            // Race Lap 1 starts behind the line; keep the earliest distance
-            // recorded at the lap-start boundary instead of inventing zero.
-            var origin = Double.POSITIVE_INFINITY
-            for (index in first until count) {
-                val time = lap.progressTime[index].toDouble()
-                if (time > end) break
-                val distance = lap.progressDistance[index].toDouble()
-                if (time < start || lap.progressElapsedMs[index] != 0f ||
-                    !distance.isFinite() || distance < 0
-                ) continue
-                origin = min(origin, distance)
-            }
-            if (!origin.isFinite()) origin = 0.0
-            val times = ArrayList<Double>(count + 1).apply { add(start) }
-            val distances = ArrayList<Double>(count + 1).apply { add(origin) }
-            val elapsed = ArrayList<Double>(count + 1).apply { add(0.0) }
-            var lastTime = start
-            var lastDistance = origin
-            for (index in first until count) {
-                val time = lap.progressTime[index].toDouble()
-                val distance = lap.progressDistance[index].toDouble()
-                val elapsedMs = lap.progressElapsedMs[index].toDouble()
-                if (time > end) break
-                if (!time.isFinite() || !distance.isFinite() || !elapsedMs.isFinite() ||
-                    time < lastTime || distance < lastDistance || elapsedMs < 0
-                ) continue
-                if (time == start) continue
-                if (times.size == 1) {
-                    if (distance == origin) continue
-                    times += time; distances += distance; elapsed += elapsedMs
-                } else if (distance == lastDistance) {
-                    continue
-                } else if (time == lastTime) {
-                    times[times.lastIndex] = time
-                    distances[distances.lastIndex] = distance
-                    elapsed[elapsed.lastIndex] = elapsedMs
-                } else {
-                    times += time; distances += distance; elapsed += elapsedMs
-                }
-                lastTime = time
-                lastDistance = distance
-            }
-            if (times.size < 2) return null
-            return AnalysisProgress(times.toDoubleArray(), distances.toDoubleArray(), elapsed.toDoubleArray())
+            val count = minOf(lap.mapTime.size, lap.mapDistance.size, lap.mapElapsedMs.size)
+            if (count < 2) return null
+            return AnalysisProgress(
+                DoubleArray(count) { lap.mapTime[it].toDouble() },
+                DoubleArray(count) { lap.mapDistance[it].toDouble() },
+                DoubleArray(count) { lap.mapElapsedMs[it].toDouble() },
+            )
         }
     }
 }
@@ -503,6 +447,7 @@ internal object AnalysisLapParser {
         var start = 0.0
         var end = 0.0
         var progress = emptyMap<String, FloatArray>()
+        var progressMap = emptyMap<String, FloatArray>()
         var positions = emptyMap<String, FloatArray>()
         val families = HashMap<String, AnalysisFamilyData>()
         reader.beginObject()
@@ -512,6 +457,7 @@ internal object AnalysisLapParser {
                 "startSessionTime" -> start = readNumber(reader).toDouble()
                 "endSessionTime" -> end = readNumber(reader).toDouble()
                 "progress" -> progress = readColumns(reader)
+                "progressMap" -> progressMap = readColumns(reader)
                 "positions" -> positions = readColumns(reader)
                 "families" -> {
                     reader.beginObject()
@@ -539,6 +485,7 @@ internal object AnalysisLapParser {
         fun column(map: Map<String, FloatArray>, key: String, size: Int) =
             map[key]?.takeIf { it.size == size } ?: FloatArray(size) { Float.NaN }
         val progressSize = progress["t"]?.size ?: 0
+        val mapSize = progressMap["t"]?.size ?: 0
         val positionSize = positions["t"]?.size ?: 0
         return AnalysisLap(
             lapNumber = lapNumber,
@@ -550,6 +497,9 @@ internal object AnalysisLapParser {
             progressSector = column(progress, "sector", progressSize),
             progressS1Ms = column(progress, "s1Ms", progressSize),
             progressS2Ms = column(progress, "s2Ms", progressSize),
+            mapTime = column(progressMap, "t", mapSize),
+            mapDistance = column(progressMap, "distance", mapSize),
+            mapElapsedMs = column(progressMap, "elapsedMs", mapSize),
             positionTime = column(positions, "t", positionSize),
             positionX = column(positions, "x", positionSize),
             positionZ = column(positions, "z", positionSize),

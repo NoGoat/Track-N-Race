@@ -151,6 +151,8 @@ internal data class DashboardColdState(
     val presentationYear: Int? = null,
     /** The format has an MGU-H, so its harvest is plotted. */
     val hasMguh: Boolean = false,
+    /** Top of the RPM axis: 16000, or 20000/24000 once the session's player car went past the one below. */
+    val rpmAxisMax: Int = 16000,
     val formula: Int? = null,
     val labels: Map<String, String> = emptyMap(),
 )

@@ -382,7 +382,7 @@ const playerBridge = {
 }
 
 const analysisBridge = {
-  loadFile: (filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string }> =>
+  loadFile: (filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }> =>
     ipcRenderer.invoke('analysis:load-file', filePath),
   getLapData: (
     lapNum: number, rowTypeMask = 0xFFFFFFFF,
@@ -395,6 +395,7 @@ const analysisBridge = {
   // The second file's lap as V6 column blocks (no JSON); null without column history.
   lapHistory: (lapNum: number, rowTypeMask: number, driverIndex: number, v6Types: number[] = []): Promise<{
     lapNum: number; startSessionTime: number; endSessionTime: number; rowTypeMask: number; history: Uint8Array
+    progressMap?: { t: ArrayLike<number>; elapsedMs: ArrayLike<number>; distance: ArrayLike<number> }
   } | null> => ipcRenderer.invoke('analysis:lap-history', lapNum, rowTypeMask >>> 0, driverIndex, v6Types),
   // Whether a page shows file B's streamed rows, the car followed in B, and
   // the longer history B's windows need (row type bits; seconds, -1 all).

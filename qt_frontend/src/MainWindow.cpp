@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "RpmAxis.h"
 
 #include <cmath>
 #include "AppToolbar.h"
@@ -283,8 +284,8 @@ MainWindow::MainWindow(QWidget* parent)
         const LapBlock* comparison = chartWindowIsComparison(mode)
             ? model_->chartReferenceLap(mode, model_->globalReferenceLap(), data.latestTime)
             : nullptr;
-        if (!current || !comparison || current->progress.size() < 2 ||
-            comparison->progress.size() < 2) {
+        if (!current || !comparison || current->progressCurve().size() < 2 ||
+            comparison->progressCurve().size() < 2) {
             toolbar_->updateSessionDelta(qQNaN());
             return;
         }
@@ -293,17 +294,17 @@ MainWindow::MainWindow(QWidget* parent)
         // the latest progress point at the cursor instead of making the readout
         // disappear until the next lap packet arrives.
         auto progressIt = std::upper_bound(
-            current->progress.cbegin(), current->progress.cend(), data.latestTime,
+            current->progressCurve().cbegin(), current->progressCurve().cend(), data.latestTime,
             [](float time, const LapProgressSample& point) { return time < point.t; });
-        if (progressIt == current->progress.cbegin()) {
+        if (progressIt == current->progressCurve().cbegin()) {
             toolbar_->updateSessionDelta(qQNaN());
             return;
         }
         --progressIt;
         const double distance = progressIt->distanceM;
         if (!std::isfinite(distance) ||
-            distance < comparison->progress.first().distanceM ||
-            distance > comparison->progress.last().distanceM) {
+            distance < comparison->progressCurve().first().distanceM ||
+            distance > comparison->progressCurve().last().distanceM) {
             toolbar_->updateSessionDelta(qQNaN());
             return;
         }
@@ -2677,6 +2678,7 @@ void MainWindow::onEngineRow(const QByteArray& json) {
     // on every format change, so labels re-theme when 2025↔2026 switches.
     if (const auto* ps = std::get_if<tnrp::ProtocolStatusRow>(&row)) {
         if (ps->detected_format) lastDetectedProtocolFormat_ = *ps->detected_format;
+        tnr::setRpmAxisMax(ps->rpm_axis_max);   // 16k, or 20k/24k past it; charts read it on refresh
         if (ps->active_format) {
             const uint16_t fmt = (uint16_t)ps->presentation_format.value_or(
                 *ps->active_format);

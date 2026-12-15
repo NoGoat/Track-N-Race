@@ -26,6 +26,7 @@
 #include <thread>
 #include <unordered_set>
 
+#include "tnrp/LapProgress.h"
 #include "tnrp/BinaryRows.h"
 #include "tnrp/TyreStints.h"
 
@@ -624,6 +625,7 @@ public:
     const std::vector<std::string>& raceEventLines() const override { return scannedEvents_; }
     std::vector<TrackStatusChange> aeroTrackStatusTimeline() const override;
     std::shared_ptr<ErsPeakSweep> startErsPeakSweep() override;
+    float peakRpm(int driverIndex) override;
     std::shared_ptr<TrackCornerSweep> startTrackCornerSweep() override;
     DriverLapHistoryRow driverLapHistory(int driver, float throughTime) const override;
     LapMeasuresRow lapMeasures(int driver, float throughTime, bool hasMguh) const override;
@@ -2113,7 +2115,7 @@ std::string TnrdV6Reader::getLapDataMessage(int lapNum, uint32_t rowTypeMask,
                     msg.playerPositions.push_back({projected.sessionTime, car->x, car->z});
             }
         }
-        return writeJson(msg);
+        return writeLapDataJson(msg);
     }
     auto it = lapBlocks_.find(lapNum);
     if (it == lapBlocks_.end()) return {};
@@ -2177,7 +2179,7 @@ std::string TnrdV6Reader::getLapDataMessage(int lapNum, uint32_t rowTypeMask,
             else if(type==13){msg.positionsHistory.push_back(glz::raw_json{json});PositionsRow pos{};(void)glz::read<kPartialRead>(pos,json);const int idx=playbackDriverIndex_>=0?playbackDriverIndex_:pos.player_idx;const auto car=std::find_if(pos.cars.begin(),pos.cars.end(),[&](const auto& value){return value.idx==idx;});if(car!=pos.cars.end())msg.playerPositions.push_back({projected.sessionTime,car->x,car->z});}
         }
         self->playbackOutputRowMask_ = savedOutputMask;
-        return writeJson(msg);
+        return writeLapDataJson(msg);
 }
 
 bool TnrdV6Reader::getAnalysisLapProgress(int lapNum, AnalysisLapProgress& out,
@@ -2796,6 +2798,23 @@ bool TnrdV6Reader::getAnalysisPositionSamples(int lapNum, std::vector<PlayerPosi
         return true;
     }
     return false;
+}
+
+float TnrdV6Reader::peakRpm(int driverIndex) {
+    auto* v6 = indexedArchive_.get();
+    const int car = driverIndex >= 0 ? driverIndex : effectivePlaybackDriver();
+    if (!v6 || car < 0 || car >= 24) return 0.0f;
+    // The car's rpm column alone, over the whole recording.
+    std::vector<std::pair<float, double>> rpm;
+    std::string error;
+    if (!v6->fieldSamples(static_cast<uint8_t>(car), detail::V6DataType::RPM, "rpm",
+                          -std::numeric_limits<float>::infinity(),
+                          std::numeric_limits<float>::infinity(), rpm, &error))
+        return 0.0f;
+    double peak = 0.0;
+    for (const auto& [time, value] : rpm)
+        if (std::isfinite(value) && value > peak) peak = value;
+    return static_cast<float>(peak);
 }
 
 std::shared_ptr<ErsPeakSweep> TnrdV6Reader::startErsPeakSweep() {

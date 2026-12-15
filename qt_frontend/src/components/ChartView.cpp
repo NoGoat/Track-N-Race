@@ -2163,8 +2163,8 @@ void ChartView::syncAxisSessionMap(int id,const LapBlock*lap,float now){
     bool changed=a.lapNum!=lap->lapNum||a.lapStart!=lap->startSessionTime,rewound=!a.sessionTimes.isEmpty()&&now<a.sessionTimes.last();
     if(changed||rewound){a.sessionKeys.clear();a.sessionTimes.clear();a.lapNum=lap->lapNum;a.lapStart=lap->startSessionTime;}
     float after=a.sessionTimes.isEmpty()?-std::numeric_limits<float>::infinity():float(a.sessionTimes.last());
-    auto it=std::upper_bound(lap->progress.begin(),lap->progress.end(),after,[](float v,const LapProgressSample&p){return v<p.t;});
-    for(;it!=lap->progress.end()&&it->t<=now;++it){a.sessionKeys.push_back(it->distanceM);a.sessionTimes.push_back(it->t);}
+    auto it=std::upper_bound(lap->progressCurve().begin(),lap->progressCurve().end(),after,[](float v,const LapProgressSample&p){return v<p.t;});
+    for(;it!=lap->progressCurve().end()&&it->t<=now;++it){a.sessionKeys.push_back(it->distanceM);a.sessionTimes.push_back(it->t);}
 }
 
 void ChartView::bindPanelChartSettings(int id,SessionModel*model,tnr::GraphSection section){
@@ -2561,8 +2561,8 @@ ChartView::PanelTooltip ChartView::panelTooltip(int pid, double key, bool strict
         key < axis->sessionKeys.first() || key > axis->sessionKeys.last()) return out;
     const LapBlock* reference = model->chartReferenceLap(
         window, model->referenceLap(panel.section), axis->lapStart + 0.001f);
-    if (!reference || reference->progress.size() < 2 ||
-        key < reference->progress.first().distanceM || key > reference->progress.last().distanceM)
+    if (!reference || reference->progressCurve().size() < 2 ||
+        key < reference->progressCurve().first().distanceM || key > reference->progressCurve().last().distanceM)
         return out;
     const double delta = (interpolate(axis->sessionKeys, axis->sessionTimes, key) - axis->lapStart)
         - (model->data().timeAtDistance(reference, key) - reference->startSessionTime);

@@ -831,7 +831,7 @@ const Settings = memo(function Settings({
       </Row>
       <Row
         label="Allocation"
-        description="Show the tyre allocation as a list or as the tyre rack when one file is open or in a live session. With a second file open, the rack is always shown, one file over the other."
+        description="Show the tyre allocation as a list or as the tyre rack."
       >
         <SegmentedControl
           options={[

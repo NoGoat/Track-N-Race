@@ -18,6 +18,7 @@ import { getPlaybackCursorTime, subscribePlaybackCursor } from '../../lib/playba
 import { getAnalyzeCursorElapsed } from '../../lib/analyzeCursor'
 import type { AnalyzeDeltaData, AnalyzeDeltaSample, AnalyzeLapData } from '../../types'
 import { emptyView, type ColumnView } from '../../lib/columnStore'
+import { RPM_AXIS_DEFAULT, sharedRpmAxisMax } from '../../lib/rpmAxis'
 
 export interface AnalyzeTimeChartProps {
   isDark: boolean
@@ -57,6 +58,8 @@ export interface AnalyzeTimeChartProps {
   mapComparisonColor?: string
   /** Settings ▸ Y Axis ▸ Analysis: Fixed or Dynamic per metric scale. */
   yAxis?: AnalysisYAxisState
+  /** File B's RPM axis top while one is open: the RPM axis takes the higher of A's and B's. */
+  secondaryRpmAxisMax?: number
 }
 
 export interface AnalyzeChartControls {
@@ -420,6 +423,7 @@ export default function AnalyzeTimeChart({
   tooltipEnabled = true, syncedTooltip = false, sectorBoundaries = false,
   showMapCursors = false, mapCurrentColor = '#ffffff', mapComparisonColor = '#ffffff',
   yAxis = DEFAULT_CHART_Y_AXIS.analysis,
+  secondaryRpmAxisMax,
 }: AnalyzeTimeChartProps) {
   // Series topology is fixed for the lifetime of this chart. Stacked mode
   // includes every metric as channels on one shared WebGL canvas.
@@ -465,6 +469,7 @@ export default function AnalyzeTimeChart({
   const deltaSamplesRef = useRef<DeltaRenderState>({ source: null, renderedCount: 0, renderedRange: 0 })
   const deltaColorsRef = useRef({ positive: themedDeltaPositive, negative: themedDeltaNegative })
   const selectedRef = useRef(selected)
+  const secondaryRpmAxisMaxRef = useRef(secondaryRpmAxisMax)
   const isDarkRef = useRef(isDark)
   const currentRef = useRef(current)
   const comparisonRef = useRef(comparison)
@@ -493,6 +498,7 @@ export default function AnalyzeTimeChart({
   // Declared ahead of every effect below, so each of them sees this render.
   useLayoutEffect(() => {
     selectedRef.current = selected
+    secondaryRpmAxisMaxRef.current = secondaryRpmAxisMax
     isDarkRef.current = isDark
     currentRef.current = current
     comparisonRef.current = comparison
@@ -759,10 +765,12 @@ export default function AnalyzeTimeChart({
         ? [Number(xRange.min), Number(xRange.max)]
         : chart.model.xScale.domain().map(Number)
       // Upper bounds the live Power page resolves at runtime: harvest follows
-      // the Formula (8 MJ in 2026), fuel the session's fuel load + 1 kg.
+      // the Formula (8 MJ in 2026), fuel the session's fuel load + 1 kg, RPM
+      // the session's peak (16k/20k/24k).
       const store = useTelemetryStore.getState()
       const protocol = store.protocolStatus
       const harvestUpper = (protocol?.presentation_format ?? protocol?.active_format) === 2026 ? 8000 : 4000
+      const rpmUpper = sharedRpmAxisMax(protocol?.rpm_axis_max ?? RPM_AXIS_DEFAULT, secondaryRpmAxisMaxRef.current)
       const status = currentRef.current.statusHistory
       const firstFuel = status.length ? status.num('fuel_kg', 0) : NaN
       const fuelUpper = store.fuelUpperLimit ?? Math.max(1, (firstFuel === firstFuel ? firstFuel : 0) + 1)
@@ -802,7 +810,8 @@ export default function AnalyzeTimeChart({
         const scaleKey = def.scaleKey as AnalysisYAxisKey
         const fixed = ANALYSIS_FIXED_Y_RANGES.get(scaleKey) ?? { min: def.min, max: def.max }
         let lower = fixed.min
-        let upper = scaleKey === 'harvest' ? harvestUpper : scaleKey === 'fuel' ? fuelUpper : fixed.max
+        let upper = scaleKey === 'harvest' ? harvestUpper : scaleKey === 'fuel' ? fuelUpper
+          : scaleKey === 'rpm' ? rpmUpper : fixed.max
         if (found && yAxisRef.current[scaleKey] === 'dynamic') {
           const pad = hi === lo ? Math.abs(hi) * 0.05 + 1 : (hi - lo) * DYNAMIC_Y_PAD
           lower = lo - pad

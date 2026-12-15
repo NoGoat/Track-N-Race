@@ -121,7 +121,7 @@ export interface AnalysisFixedYRange {
 
 export const ANALYSIS_Y_AXIS_SECTIONS: { key: AnalysisYAxisKey; label: string; fixedRange: string; range: AnalysisFixedYRange }[] = [
   { key: 'speed',          label: 'Speed',                  fixedRange: 'Always 0–380 km/h',            range: { min: 0, max: 380 } },
-  { key: 'rpm',            label: 'RPM',                    fixedRange: 'Always 0–16,000 rpm',          range: { min: 0, max: 16000 } },
+  { key: 'rpm',            label: 'RPM',                    fixedRange: '0–16,000 rpm; 20k/24k when exceeded', range: { min: 0, max: 16000 } },
   { key: 'gear',           label: 'Gear',                   fixedRange: 'Always gears 1–8',             range: { min: 0.5, max: 8.5 } },
   { key: 'input-positive', label: 'Throttle / Brake',       fixedRange: 'Always 0–100%',                range: { min: 0, max: 1 } },
   { key: 'input-signed',   label: 'Steering',               fixedRange: 'Always −100–100%',             range: { min: -1, max: 1 } },

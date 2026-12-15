@@ -281,6 +281,9 @@ public:
     // One lap's throttle and brake samples for this driver.
     bool getAnalysisInputSamples(int lapNum, std::vector<InputSample>& out,
                                  int driverIndex = -1) const;
+    // A car's highest engine RPM across the recording (-1: the car playback
+    // follows), 0 when it has none. Picks the RPM axis (tnrp/RpmAxis.h).
+    float peakRpm(int driverIndex = -1);
     // The race's active-aero track status over time, from its Session rows.
     // Empty when the recording has none (formats before 2026, V1-V3 files).
     std::vector<TrackStatusChange> aeroTrackStatusTimeline() const;

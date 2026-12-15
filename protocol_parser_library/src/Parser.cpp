@@ -8,6 +8,7 @@
 #include "tnrp/Labels.h"
 #include "tnrp/CardColors.h"
 #include "tnrp/AeroMode.h"
+#include "tnrp/RpmAxis.h"
 #include "tnrp/Capabilities.h"
 
 #include "protocols/protocol.h"
@@ -110,11 +111,13 @@ std::string Parser::statusRow() const {
     row.labels.insert(cat.all().begin(), cat.all().end());
     row.cardColors = cardColors();   // format-independent colour model
     row.aero_mode  = aeroMode(displayFormat ? displayFormat : 2025);
+    row.rpm_axis_max = rpmAxisMax_;
     return writeJsonNullable(row);
 }
 
 std::string Parser::statusRowForFormat(uint16_t format, std::optional<int> formula,
-                                       std::optional<bool> regulations2026) {
+                                       std::optional<bool> regulations2026,
+                                       float peakRpm) {
     const uint16_t displayFormat = presentationFormat(format, regulations2026, formula);
     int gameYear = displayFormat == 2026 ? 26
                  : (displayFormat == 2025 ? 25
@@ -136,6 +139,7 @@ std::string Parser::statusRowForFormat(uint16_t format, std::optional<int> formu
     row.labels.insert(cat.all().begin(), cat.all().end());
     row.cardColors = cardColors();
     row.aero_mode  = aeroMode(displayFormat);
+    row.rpm_axis_max = rpmAxisMax(peakRpm);
     return writeJsonNullable(row);
 }
 
@@ -205,6 +209,29 @@ Parser::Result Parser::feed(const uint8_t* data, int length, const std::string& 
         tyreSetBaselines_ = {};
         rosterSessionUid_ = sessionUid;
         rosterFormat_ = eff;
+        // The RPM axis steps up for the rest of a session, and starts over
+        // with the next one.
+        peakRpm_ = 0.0f;
+        if (rpmAxisMax_ != kRpmAxisDefault) {
+            rpmAxisMax_ = kRpmAxisDefault;
+            r.control.push_back(statusRow());
+        }
+    }
+    if (packetId == PID_CAR_TEL && data[27] < 22) {
+        // engineRPM sits at byte 16 of CarTelemetryData in every format.
+        const int telSize = eff == 2026 ? 59 : 60;
+        const int offset = HEADER_SIZE + data[27] * telSize + 16;
+        if (length >= offset + 2) {
+            const float rpm = static_cast<float>(ReadUInt16(data, offset));
+            if (rpm > peakRpm_) {
+                peakRpm_ = rpm;
+                const int axis = rpmAxisMax(peakRpm_);
+                if (axis > rpmAxisMax_) {
+                    rpmAxisMax_ = axis;
+                    r.control.push_back(statusRow());
+                }
+            }
+        }
     }
 
     // Regulations and Formula are presentation state, not wire-format selectors.

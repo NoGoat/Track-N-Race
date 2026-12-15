@@ -270,6 +270,8 @@ struct ProtocolStatusRow {
     // Overtaking-aid mode for the active format: "drs" (F1 24/25) or "slm"
     // (F1 26). Selects the track-map overlay (see tnrp/AeroMode.h).
     std::string aero_mode;
+    // Top of the RPM chart axis: 16000, 20000 or 24000 (see tnrp/RpmAxis.h).
+    int rpm_axis_max{16000};
 };
 
 struct ProtocolWarningRow {
@@ -462,6 +464,15 @@ struct DriverRestrictionRow {
     bool        known{};
 };
 
+// A lap's map (tnrp/LapProgress.h) in a lap payload, one entry per point:
+// session time, elapsed lap time (ms) and lap distance (m). Point 0 is the
+// lap's origin.
+struct LapProgressMapRow {
+    std::vector<float> t;
+    std::vector<int>   elapsedMs;
+    std::vector<float> distance;
+};
+
 struct PlaybackLapDataRow {
     std::string                type{"playback_lap_data"};
     int                        lapNum{};
@@ -478,6 +489,9 @@ struct PlaybackLapDataRow {
     std::vector<glz::raw_json> positionsHistory;
     std::vector<glz::raw_json> participantsHistory;
     std::vector<LapProgressPoint> lapProgress;
+    // Written by writeLapDataJson from lapProgress; absent when the lap has
+    // no usable map.
+    std::optional<LapProgressMapRow> progressMap;
     std::vector<PlayerPositionPoint> playerPositions;
     uint32_t                   rowTypeMask{};
 };
@@ -500,6 +514,7 @@ struct glz::meta<tnrp::ProtocolStatusRow> {
         "capabilities",    &T::capabilities,
         "labels",          &T::labels,
         "cardColors",      &T::cardColors,
-        "aero_mode",       &T::aero_mode
+        "aero_mode",       &T::aero_mode,
+        "rpm_axis_max",    &T::rpm_axis_max
     );
 };
