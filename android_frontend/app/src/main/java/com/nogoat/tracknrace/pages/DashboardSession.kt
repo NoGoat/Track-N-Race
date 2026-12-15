@@ -22,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -78,7 +80,13 @@ private enum class SessionView(val title: String) { CONDITIONS("Conditions"), RA
 private val Caption = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Normal, letterSpacing = 1.sp)
 
 @Composable
-internal fun SessionTab(store: TelemetryStore, landscape: Boolean) {
+internal fun SessionTab(
+    store: TelemetryStore,
+    landscape: Boolean,
+    /** File B's store while a second file is open: Session 5 (Conditions) and Session 6 (Race). */
+    secondary: TelemetryStore? = null,
+    fileLabels: com.nogoat.tracknrace.FileLabels? = null,
+) {
     val conditions by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.sessionConditions } }
     val events by remember(store) { derivedStateOf { store.raceEvents } }
     val labels by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.labels } }
@@ -89,31 +97,15 @@ internal fun SessionTab(store: TelemetryStore, landscape: Boolean) {
     val choose = { next: SessionView -> chosen = next.ordinal }
 
     if (!conditions.available) {
-        SessionMessage()
+        WaitingState(R.drawable.ic_session, "Weather, the forecast, flags and race events appear", "its session data")
         return
     }
-    if (landscape) {
+    if (secondary != null && fileLabels != null && !landscape) {
+        TwoFileSession(store, secondary, fileLabels, conditions, events, labels, drivers, lap, view, choose)
+    } else if (landscape) {
         LandscapeSession(conditions, events, labels, drivers, lap, view, choose)
     } else {
         PortraitSession(conditions, events, labels, drivers, lap, view, choose)
-    }
-}
-
-@Composable
-private fun SessionMessage() {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Waiting for the session", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        Text(
-            "Weather, the forecast, flags and race events appear once the game sends its session data.",
-            Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
@@ -384,16 +376,10 @@ private fun ForecastLine(row: ForecastRow, labels: Map<String, String>, first: B
     }
 }
 
-@Immutable
-private data class Fact(val label: String, val value: String, val color: Color)
 
-/** Eight facts in two rows of four; Track and Air sit where Laps and Time left were in the design. */
-@Composable
-private fun FactsGrid(conditions: SessionConditions, lap: Int, modifier: Modifier) {
-    val c = LocalDashPalette.current
-    val scheme = MaterialTheme.colorScheme
+private fun factValues(conditions: SessionConditions, lap: Int, c: DashPalette, scheme: androidx.compose.material3.ColorScheme): List<Fact> {
     val remaining = if (conditions.totalLaps > 0 && lap > 0) maxOf(conditions.totalLaps - lap + 1, 0).toString() else "—"
-    val facts = listOf(
+    return listOf(
         Fact("Track", temperature(conditions.trackTemp), c.tyreBands[3]),
         Fact("Remaining", remaining, scheme.onSurface),
         Fact(
@@ -411,10 +397,22 @@ private fun FactsGrid(conditions: SessionConditions, lap: Int, modifier: Modifie
         Fact("Local", conditions.timeOfDayMinutes?.let(::formatTimeOfDay) ?: "—", scheme.onSurface),
         Fact("Air", temperature(conditions.airTemp), c.gain),
     )
+}
+
+@Immutable
+private data class Fact(val label: String, val value: String, val color: Color)
+
+/** Eight facts in two rows of four; Track and Air sit where Laps and Time left were in the design. */
+@Composable
+private fun FactsGrid(conditions: SessionConditions, lap: Int, modifier: Modifier, b: SessionConditions? = null, lapB: Int = 0) {
+    val c = LocalDashPalette.current
+    val scheme = MaterialTheme.colorScheme
+    val facts = factValues(conditions, lap, c, scheme)
+    val factsB = b?.let { factValues(it, lapB, c, scheme) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        facts.chunked(4).forEach { row ->
+        facts.chunked(4).forEachIndexed { rowIndex, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { fact ->
+                row.forEachIndexed { column, fact ->
                     Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                         Text(fact.label.uppercase(Locale.ROOT), style = Caption.copy(letterSpacing = 0.6.sp), color = scheme.onSurfaceVariant, maxLines = 1)
                         Text(
@@ -424,6 +422,9 @@ private fun FactsGrid(conditions: SessionConditions, lap: Int, modifier: Modifie
                             color = if (fact.value == "—") scheme.onSurfaceVariant else fact.color,
                             maxLines = 1,
                         )
+                        factsB?.getOrNull(rowIndex * 4 + column)?.let { other ->
+                            Text(other.value, style = BValue, color = scheme.onSurfaceVariant, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -434,7 +435,7 @@ private fun FactsGrid(conditions: SessionConditions, lap: Int, modifier: Modifie
 // ── Race ────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun TrackStatus(conditions: SessionConditions, modifier: Modifier) {
+private fun TrackStatus(conditions: SessionConditions, modifier: Modifier, b: SessionConditions? = null) {
     val c = LocalDashPalette.current
     val scheme = MaterialTheme.colorScheme
     val (status, tone) = when (conditions.safetyCarStatus) {
@@ -452,16 +453,20 @@ private fun TrackStatus(conditions: SessionConditions, modifier: Modifier) {
         Column(Modifier.weight(1f)) {
             Text("TRACK STATUS", style = Caption, color = scheme.onSurfaceVariant)
             Text(status, Modifier.padding(top = 2.dp), style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Light), color = tone, maxLines = 1)
+            if (b != null) {
+                val statusB = when (b.safetyCarStatus) { 1 -> "Safety Car"; 2 -> "Virtual Safety Car"; 3 -> "Formation Lap"; else -> "Green" }
+                Text(statusB, style = BValue, color = scheme.onSurfaceVariant, maxLines = 1)
+            }
         }
-        PeriodCount("SC", conditions.safetyCarPeriods, c.caution)
-        PeriodCount("VSC", conditions.virtualSafetyCarPeriods, c.caution)
-        PeriodCount("Red", conditions.redFlagPeriods, c.loss)
+        PeriodCount("SC", conditions.safetyCarPeriods, c.caution, b?.safetyCarPeriods)
+        PeriodCount("VSC", conditions.virtualSafetyCarPeriods, c.caution, b?.virtualSafetyCarPeriods)
+        PeriodCount("Red", conditions.redFlagPeriods, c.loss, b?.redFlagPeriods)
     }
 }
 
 /** How many periods of one kind the session has had; coloured only once there has been one. */
 @Composable
-private fun PeriodCount(label: String, count: Int, tone: Color) {
+private fun PeriodCount(label: String, count: Int, tone: Color, countB: Int? = null) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label.uppercase(Locale.ROOT), style = Caption, color = scheme.onSurfaceVariant)
@@ -471,6 +476,7 @@ private fun PeriodCount(label: String, count: Int, tone: Color) {
             style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Light),
             color = if (count > 0) tone else scheme.onSurface,
         )
+        if (countB != null) Text(countB.toString(), style = BValue, color = scheme.onSurfaceVariant)
     }
 }
 
@@ -483,7 +489,7 @@ private fun zoneColor(flag: Int, c: DashPalette, idle: Color): Color = when (fla
 
 /** One thin line split at every zone boundary, each zone at its real length on the lap. */
 @Composable
-private fun MarshalZones(zones: List<MarshalZoneInfo>, modifier: Modifier) {
+private fun MarshalZones(zones: List<MarshalZoneInfo>, modifier: Modifier, zonesB: List<MarshalZoneInfo>? = null) {
     val c = LocalDashPalette.current
     val scheme = MaterialTheme.colorScheme
     val yellow = zones.withIndex().filter { it.value.flag == 3 }
@@ -502,7 +508,22 @@ private fun MarshalZones(zones: List<MarshalZoneInfo>, modifier: Modifier) {
             }
             Text(summary, style = MaterialTheme.typography.labelMedium, color = tone)
         }
-        if (zones.isNotEmpty()) {
+        @Composable
+        fun line(list: List<MarshalZoneInfo>, height: androidx.compose.ui.unit.Dp, top: androidx.compose.ui.unit.Dp) {
+            Row(Modifier.fillMaxWidth().padding(top = top).height(height), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                list.forEachIndexed { index, zone ->
+                    val end = list.getOrNull(index + 1)?.start ?: 1.0
+                    val length = (end - zone.start).toFloat()
+                    if (length > 0f) {
+                        Box(Modifier.weight(length).fillMaxHeight().background(zoneColor(zone.flag, c, scheme.outlineVariant), RoundedCornerShape(1.dp)))
+                    }
+                }
+            }
+        }
+        if (zonesB != null && zones.isNotEmpty()) {
+            line(zones, 4.dp, 8.dp)
+            if (zonesB.isNotEmpty()) line(zonesB, 2.dp, 3.dp)
+        } else if (zones.isNotEmpty()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -662,4 +683,198 @@ private fun driverName(drivers: Map<Int, TimingDriver>, index: Int?): String {
     if (index == null) return "Car ?"
     val name = drivers[index]?.name?.trim()?.takeIf { it.isNotEmpty() } ?: return "Car $index"
     return name.split(Regex("\\s+")).last().uppercase(Locale.ROOT)
+}
+
+
+// ── Two files (Session 5 and 6) ─────────────────────────────────────────────
+
+/** File B's value a size smaller under A's. */
+private val BValue = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp)
+
+@Composable
+private fun TwoFileSession(
+    store: TelemetryStore,
+    secondary: TelemetryStore,
+    fileLabels: com.nogoat.tracknrace.FileLabels,
+    conditions: SessionConditions,
+    events: List<RaceEventEntry>,
+    labels: Map<String, String>,
+    drivers: Map<Int, TimingDriver>,
+    lap: Int,
+    view: SessionView,
+    choose: (SessionView) -> Unit,
+) {
+    val conditionsB by remember(secondary) { derivedStateOf(structuralEqualityPolicy()) { secondary.sessionConditions } }
+    val eventsB by remember(secondary) { derivedStateOf { secondary.raceEvents } }
+    val driversB by remember(secondary) { derivedStateOf(structuralEqualityPolicy()) { secondary.timing.drivers } }
+    val lapB by remember(secondary) { derivedStateOf { secondary.sessionLapNumber } }
+    Column(Modifier.fillMaxSize()) {
+        SessionTitle(conditions, labels, Modifier.padding(horizontal = 16.dp))
+        ViewSwitch(view, choose, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        when (view) {
+            SessionView.CONDITIONS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                WeatherSideBySide(conditions, conditionsB, labels, fileLabels)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ForecastTable(conditions, conditionsB, fileLabels)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                FactsGrid(conditions, lap, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp), conditionsB, lapB)
+            }
+            SessionView.RACE -> Column(Modifier.fillMaxSize()) {
+                TrackStatus(conditions, Modifier.padding(horizontal = 16.dp), conditionsB)
+                MarshalZones(conditions.zones, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), conditionsB.zones)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                EventsBothFiles(events, eventsB, labels, drivers, driversB, fileLabels, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Session 5: the weather now in two columns, each under its file's date. */
+@Composable
+private fun WeatherSideBySide(a: SessionConditions, b: SessionConditions, labels: Map<String, String>, fileLabels: com.nogoat.tracknrace.FileLabels) {
+    val c = LocalDashPalette.current
+    val scheme = MaterialTheme.colorScheme
+    @Composable
+    fun side(conditions: SessionConditions, date: String, color: Color, modifier: Modifier) {
+        Column(modifier) {
+            Text(date, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(weatherIcon(conditions.weather)), null, Modifier.size(28.dp), tint = weatherTint(conditions.weather, c))
+                Column {
+                    Text(weatherName(conditions.weather, labels), style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Light), color = scheme.onSurface, maxLines = 1)
+                    Row {
+                        val small = MaterialTheme.typography.bodySmall
+                        Text(temperature(conditions.trackTemp), style = small.copy(fontWeight = FontWeight.Medium), color = c.tyreBands[3])
+                        Text(" · ", style = small, color = scheme.onSurfaceVariant)
+                        Text(temperature(conditions.airTemp), style = small.copy(fontWeight = FontWeight.Medium), color = c.gain)
+                        Text(" · Rain ${rainNow(conditions)?.let { "$it%" } ?: "—"}", style = small, color = scheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        side(a, fileLabels.dateA, com.nogoat.tracknrace.FileAColor, Modifier.weight(1f))
+        Box(Modifier.width(1.dp).height(56.dp).background(scheme.outlineVariant))
+        side(b, fileLabels.dateB, com.nogoat.tracknrace.FileBColor, Modifier.weight(1f))
+    }
+}
+
+/** Session 5: one forecast table, each slot once, then A's and B's icon, rain bar and chance. */
+@Composable
+private fun ForecastTable(a: SessionConditions, b: SessionConditions, fileLabels: com.nogoat.tracknrace.FileLabels) {
+    val c = LocalDashPalette.current
+    val scheme = MaterialTheme.colorScheme
+    fun slots(conditions: SessionConditions): List<ForecastSample> =
+        listOf(ForecastSample(0, conditions.weather, rainNow(conditions) ?: 0)) + conditions.forecast.filter { it.offsetMinutes > 0 }.take(5)
+    val rowsA = slots(a)
+    val rowsB = slots(b)
+    @Composable
+    fun cell(sample: ForecastSample?, modifier: Modifier) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (sample == null) {
+                Text("—", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                return@Row
+            }
+            val rain = sample.rainPercent.coerceIn(0, 100)
+            Icon(painterResource(weatherIcon(sample.weather)), null, Modifier.size(18.dp), tint = weatherTint(sample.weather, c))
+            Box(Modifier.weight(1f).height(4.dp).background(scheme.surfaceContainerHighest, RoundedCornerShape(2.dp))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(maxOf(rain, 2) / 100f).background(c.cold, RoundedCornerShape(2.dp)))
+            }
+            Text("$rain%", Modifier.width(36.dp), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (rain >= 50) c.cold else scheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1)
+        }
+    }
+    Column(Modifier.padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("FORECAST", Modifier.width(68.dp), style = Caption, color = scheme.onSurfaceVariant)
+            Text(fileLabels.dateA, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = com.nogoat.tracknrace.FileAColor)
+            Text(fileLabels.dateB, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = com.nogoat.tracknrace.FileBColor)
+        }
+        rowsA.forEachIndexed { index, sample ->
+            val now = index == 0
+            Row(
+                Modifier.fillMaxWidth().height(34.dp).then(if (now) Modifier.background(scheme.surfaceContainer) else Modifier).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    if (now) "Now" else "+${sample.offsetMinutes}m",
+                    Modifier.width(68.dp),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (now) FontWeight.Bold else FontWeight.Normal),
+                    color = if (now) scheme.primary else scheme.onSurfaceVariant,
+                )
+                cell(sample, Modifier.weight(1f))
+                cell(rowsB.getOrNull(index), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private class TimedLine(val sessionTime: Double, val line: EventLine)
+
+/** Session 6: both files' events under the same lap headers, each row led by its file's date; a chip per file hides its events. */
+@Composable
+private fun EventsBothFiles(
+    eventsA: List<RaceEventEntry>,
+    eventsB: List<RaceEventEntry>,
+    labels: Map<String, String>,
+    driversA: Map<Int, TimingDriver>,
+    driversB: Map<Int, TimingDriver>,
+    fileLabels: com.nogoat.tracknrace.FileLabels,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val c = LocalDashPalette.current
+    var showA by rememberSaveable { mutableStateOf(true) }
+    var showB by rememberSaveable { mutableStateOf(true) }
+    val groups = remember(eventsA, eventsB, labels, driversA, driversB, showA, showB) {
+        fun lines(events: List<RaceEventEntry>, drivers: Map<Int, TimingDriver>, file: Int) = events.asReversed().mapNotNull { event ->
+            describeRaceEvent(event, labels) { index -> driverName(drivers, index) }?.let { text ->
+                Triple(event.lap, file, TimedLine(event.sessionTime, EventLine("$file-${event.identity}", text.text, text.kind, event.code, formatSessionClock(event.sessionTime))))
+            }
+        }
+        val all = (if (showA) lines(eventsA, driversA, 0) else emptyList()) + (if (showB) lines(eventsB, driversB, 1) else emptyList())
+        // Newest first, as one file's list; in each lap both files' events by session time.
+        all.groupBy { it.first }.toSortedMap(compareByDescending { it }).map { (lap, list) ->
+            lap to list.sortedByDescending { it.third.sessionTime }.map { it.second to it.third.line }
+        }
+    }
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("EVENTS", Modifier.weight(1f), style = Caption, color = scheme.onSurfaceVariant)
+            FilterChip(selected = showA, onClick = { showA = !showA }, label = { Text(fileLabels.dateA, color = com.nogoat.tracknrace.FileAColor) })
+            FilterChip(selected = showB, onClick = { showB = !showB }, label = { Text(fileLabels.dateB, color = com.nogoat.tracknrace.FileBColor) })
+        }
+        if (groups.isEmpty()) {
+            Text("No race events yet", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            groups.forEach { (lap, list) ->
+                item(key = "lap-$lap", contentType = "lap") { LapHeader(LapGroup(lap, list.map { it.second }), 16.dp) }
+                items(list, key = { it.second.key }, contentType = { "event" }) { (file, line) ->
+                    val tone = eventColor(line, c, scheme.onSurfaceVariant, scheme.onSurface)
+                    Column {
+                        Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(eventIcon(line.kind)), null, Modifier.size(18.dp), tint = tone)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                if (file == 0) fileLabels.dateA else fileLabels.dateB,
+                                Modifier.width(52.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (file == 0) com.nogoat.tracknrace.FileAColor else com.nogoat.tracknrace.FileBColor,
+                                maxLines = 1,
+                            )
+                            Text(line.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(line.time, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal), color = scheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider(color = scheme.surfaceContainer)
+                    }
+                }
+            }
+        }
+    }
 }

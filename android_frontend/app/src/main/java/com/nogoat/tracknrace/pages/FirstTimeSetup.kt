@@ -1295,7 +1295,7 @@ private data class ArrivedSession(val track: String, val session: String?, val f
 
 /** A shape that morphs as it turns, on a soft ripple: M3 Expressive's loading indicator. */
 @Composable
-private fun MorphingIndicator() {
+internal fun MorphingIndicator() {
     val transition = rememberInfiniteTransition(label = "Setup indicator")
     val rotation by transition.animateFloat(
         initialValue = 0f,

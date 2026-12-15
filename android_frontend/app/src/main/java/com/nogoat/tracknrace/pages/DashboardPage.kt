@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -240,6 +241,10 @@ private enum class DashboardTab(val title: String, val page: PairedTelemetryPage
 internal fun DashboardScreen(
     store: TelemetryStore,
     active: Boolean = true,
+    /** File B's store while a second file is open: Drive shows B a size smaller under A (Drive 1). */
+    secondary: TelemetryStore? = null,
+    /** How the two files are named, while a second file is open. */
+    fileLabels: com.nogoat.tracknrace.FileLabels? = null,
     /** Called with the stream the visible tab needs. */
     onPage: (PairedTelemetryPage) -> Unit = {},
 ) {
@@ -251,6 +256,8 @@ internal fun DashboardScreen(
         derivedStateOf(structuralEqualityPolicy()) { store.cold.sessionType in RaceSessionTypes }
     }
     val gaps = rememberRaceGaps(store)
+    val frameB = secondary?.let { rememberDashboardFrameState(it, active) }
+    val gapsB = secondary?.let { rememberRaceGaps(it) }
     KeepScreenOn(active && store.sourceStatus.state in setOf("paired", "listening", "playback"))
 
     // The app shell paints the background, so there is no full-screen surface here.
@@ -288,16 +295,22 @@ internal fun DashboardScreen(
                 }
             }
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 0) { page ->
+              OpeningGate {
                 TabletZoom {
                     when (DashboardTab.entries[page]) {
                         DashboardTab.DRIVE ->
-                            if (landscape) LandscapeDrive(frame, alert, gaps, race) else DriveTab(frame, alert, gaps, race)
-                        DashboardTab.MAP -> MapTab(store, active && current == page)
-                        DashboardTab.DAMAGE -> DamageTab(store, landscape)
+                            if (landscape) LandscapeDrive(frame, alert, gaps, race) else DriveTab(frame, alert, gaps, race, frameB, gapsB)
+                        DashboardTab.MAP ->
+                            if (secondary != null && fileLabels != null) TwoMaps(store, secondary, fileLabels, active && current == page)
+                            else MapTab(store, active && current == page)
+                        DashboardTab.DAMAGE ->
+                            if (secondary != null && fileLabels != null) DamageCompare(store, secondary, fileLabels, landscape)
+                            else DamageTab(store, landscape)
                         DashboardTab.STRATEGY -> StrategyTab(store, landscape)
-                        DashboardTab.SESSION -> SessionTab(store, landscape)
+                        DashboardTab.SESSION -> SessionTab(store, landscape, secondary, fileLabels)
                     }
                 }
+              }
             }
         }
     }
@@ -349,20 +362,22 @@ private fun DriveTab(
     alert: State<DashboardAlert?>,
     gaps: State<RaceGaps>,
     race: Boolean,
+    b: DashboardFrameState? = null,
+    bGaps: State<RaceGaps>? = null,
 ) = DriveTones {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         ShiftLights(frame, Modifier.fillMaxWidth().height(4.dp).graphicsLayer())
         Spacer(Modifier.height(10.dp))
-        StatusRow(frame, alert, Modifier.fillMaxWidth().height(32.dp))
-        Spacer(Modifier.height(18.dp))
-        LapBlock(frame, Modifier.fillMaxWidth(), lapSize = 40.sp, deltaSize = 28.sp)
-        SpeedBlock(frame, Modifier.fillMaxWidth().weight(1f), gearSize = 88.sp, gearWidth = 64.dp, speedSize = 32.sp)
-        EnergyRow(frame, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
+        StatusRow(frame, alert, Modifier.fillMaxWidth().height(32.dp), b)
+        Spacer(Modifier.height(if (b != null) 6.dp else 18.dp))
+        LapBlock(frame, Modifier.fillMaxWidth(), lapSize = 40.sp, deltaSize = 28.sp, sectorGap = if (b != null) 8.dp else 12.dp, b = b)
+        SpeedBlock(frame, Modifier.fillMaxWidth().weight(1f), gearSize = if (b != null) 64.sp else 88.sp, gearWidth = 64.dp, speedSize = 32.sp, b = b)
+        EnergyRow(frame, Modifier.fillMaxWidth(), b)
+        Spacer(Modifier.height(if (b != null) 6.dp else 12.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        RaceGrid(frame, gaps, race, Modifier.fillMaxWidth().padding(vertical = 12.dp))
+        RaceGrid(frame, gaps, race, Modifier.fillMaxWidth().padding(vertical = if (b != null) 6.dp else 12.dp), b = b, bGaps = bGaps)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        TyreRow(frame, Modifier.fillMaxWidth().padding(top = 10.dp))
+        TyreRow(frame, Modifier.fillMaxWidth().padding(top = 10.dp), b)
     }
 }
 
@@ -377,17 +392,19 @@ private fun LandscapeDrive(
     // tablet's sizes and gaps, so both columns tighten below 300dp.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 300.dp
-        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = if (compact) 6.dp else 10.dp)) {
+        // Tighter again under the second-file comparison's file row.
+        val tight = maxHeight < 270.dp
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = if (tight) 2.dp else if (compact) 6.dp else 10.dp)) {
             ShiftLights(frame, Modifier.fillMaxWidth().height(4.dp).graphicsLayer())
-            Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+            Spacer(Modifier.height(if (tight) 4.dp else if (compact) 6.dp else 10.dp))
             StatusRow(frame, alert, Modifier.fillMaxWidth().height(32.dp))
-            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+            Spacer(Modifier.height(if (tight) 4.dp else if (compact) 8.dp else 12.dp))
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     if (compact) {
                         // The left column is ~220dp on a phone: a 160dp delta would squeeze the lap time.
                         LapBlock(frame, Modifier.fillMaxWidth(), lapSize = 32.sp, deltaSize = 24.sp, sectorGap = 8.dp, deltaWidth = 104.dp)
-                        SpeedBlock(frame, Modifier.fillMaxWidth().weight(1f), gearSize = 72.sp, gearWidth = 52.dp, speedSize = 32.sp, larger = true)
+                        SpeedBlock(frame, Modifier.fillMaxWidth().weight(1f), gearSize = if (tight) 64.sp else 72.sp, gearWidth = 52.dp, speedSize = if (tight) 28.sp else 32.sp, larger = !tight)
                     } else {
                         LapBlock(frame, Modifier.fillMaxWidth(), lapSize = 40.sp, deltaSize = 28.sp)
                         SpeedBlock(frame, Modifier.fillMaxWidth().weight(1f), gearSize = 96.sp, gearWidth = 68.dp, speedSize = 36.sp, larger = true)
@@ -396,10 +413,10 @@ private fun LandscapeDrive(
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 Column(
                     Modifier.width(300.dp).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(if (tight) 4.dp else if (compact) 8.dp else 14.dp, Alignment.CenterVertically),
                 ) {
                     EnergyRow(frame, Modifier.fillMaxWidth())
-                    RaceGrid(frame, gaps, race, Modifier.fillMaxWidth(), rowGap = if (compact) 6.dp else 10.dp)
+                    RaceGrid(frame, gaps, race, Modifier.fillMaxWidth(), rowGap = if (tight) 2.dp else if (compact) 6.dp else 10.dp)
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
                     TyreRow(frame, Modifier.fillMaxWidth())
                 }
@@ -459,12 +476,15 @@ private fun DriveLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, style = MaterialTheme.typography.labelMedium, color = LocalDashPalette.current.med, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
+/** File B's value a size smaller under A's (Drive 1, Electron's FileTableCards). */
+private val BLine = TextStyle(fontFamily = Numerals, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 16.sp)
+
 /** A thin rounded track, filled from the start to [fraction]. */
 @Composable
-private fun Track(modifier: Modifier, color: () -> Color, fraction: () -> Float) {
+private fun Track(modifier: Modifier, color: () -> Color, fraction: () -> Float, height: Dp = 4.dp) {
     val empty = MaterialTheme.colorScheme.surfaceContainerHighest
     Spacer(
-        modifier.height(4.dp).graphicsLayer().drawBehind {
+        modifier.height(height).graphicsLayer().drawBehind {
             val corner = CornerRadius(size.height / 2f)
             drawRoundRect(empty, cornerRadius = corner)
             val fill = fraction().coerceIn(0f, 1f) * size.width
@@ -480,7 +500,15 @@ private fun lightNumber(size: TextUnit) =
 
 /** The running lap and its delta to the best, then the sectors as a progress bar. */
 @Composable
-private fun LapBlock(frame: DashboardFrameState, modifier: Modifier, lapSize: TextUnit, deltaSize: TextUnit, sectorGap: Dp = 12.dp, deltaWidth: Dp = 160.dp) {
+private fun LapBlock(
+    frame: DashboardFrameState,
+    modifier: Modifier,
+    lapSize: TextUnit,
+    deltaSize: TextUnit,
+    sectorGap: Dp = 12.dp,
+    deltaWidth: Dp = 160.dp,
+    b: DashboardFrameState? = null,
+) {
     val c = LocalDashPalette.current
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
@@ -488,19 +516,32 @@ private fun LapBlock(frame: DashboardFrameState, modifier: Modifier, lapSize: Te
                 DriveLabel("Lap")
                 Live(lightNumber(lapSize), Modifier.fillMaxWidth()) {
                     val ms = frame.currentLapMs
-                    listOf(ReadoutRun(formatRunning(ms), if (ms > 0) c.hi else c.dis, bold = false))
+                    buildList {
+                        add(ReadoutRun(formatRunning(ms), if (ms > 0) c.hi else c.dis, bold = false))
+                        // B's lap after A's, small, as the speed line does: no line of its own.
+                        if (b != null) {
+                            val bMs = b.currentLapMs
+                            add(ReadoutRun("  ${formatRunning(bMs)}", if (bMs > 0) c.med else c.dis, bold = false, scale = 13f / lapSize.value))
+                        }
+                    }
                 }
             }
             Column(Modifier.width(deltaWidth), horizontalAlignment = Alignment.End) {
                 DriveLabel("Delta to best")
                 Live(lightNumber(deltaSize), Modifier.fillMaxWidth(), alignEnd = true) {
                     val delta = frame.lapDeltaSeconds
-                    listOf(ReadoutRun(formatDelta(delta), if (delta == null) c.dis else deltaColor(c, delta), bold = false))
+                    buildList {
+                        add(ReadoutRun(formatDelta(delta), if (delta == null) c.dis else deltaColor(c, delta), bold = false))
+                        if (b != null) {
+                            val bDelta = b.lapDeltaSeconds
+                            add(ReadoutRun("  ${formatDelta(bDelta)}", if (bDelta == null) c.dis else deltaColor(c, bDelta), bold = false, scale = 13f / deltaSize.value))
+                        }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(sectorGap))
-        SectorBar(frame, Modifier.fillMaxWidth())
+        SectorBar(frame, Modifier.fillMaxWidth(), b)
     }
 }
 
@@ -516,7 +557,7 @@ private fun sectorColor(c: DashPalette, delta: Double?): Color = when {
  * as it goes, each in its delta's colour; the delta is written under it.
  */
 @Composable
-private fun SectorBar(frame: DashboardFrameState, modifier: Modifier) {
+private fun SectorBar(frame: DashboardFrameState, modifier: Modifier, b: DashboardFrameState? = null) {
     val c = LocalDashPalette.current
     Column(modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -535,14 +576,43 @@ private fun SectorBar(frame: DashboardFrameState, modifier: Modifier) {
                 )
             }
         }
+        if (b != null) {
+            // B's sectors as a 2 dp twin under A's.
+            Spacer(Modifier.height(3.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (sector in 0..2) {
+                    Track(
+                        Modifier.weight(1f),
+                        color = { sectorColor(c, b.sectorDeltas.getOrNull(sector)) },
+                        fraction = {
+                            val current = b.cold.sector
+                            when {
+                                sector < current -> 1f
+                                sector > current -> 0f
+                                else -> b.cold.sectorFraction.takeIf { it.isFinite() } ?: 0f
+                            }
+                        },
+                        height = 2.dp,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (sector in 0..2) {
-                Live(Label.copy(fontSize = 11.sp), Modifier.weight(1f)) {
-                    val delta = frame.sectorDeltas.getOrNull(sector)
-                    buildList {
-                        add(ReadoutRun("S${sector + 1}", c.dis))
-                        if (delta != null) add(ReadoutRun(" ${formatDelta(delta)}", sectorColor(c, delta)))
+                Column(Modifier.weight(1f)) {
+                    Live(Label.copy(fontSize = 11.sp), Modifier.fillMaxWidth()) {
+                        val delta = frame.sectorDeltas.getOrNull(sector)
+                        buildList {
+                            add(ReadoutRun("S${sector + 1}", c.dis))
+                            if (delta != null) add(ReadoutRun(" ${formatDelta(delta)}", sectorColor(c, delta)))
+                        }
+                    }
+                    if (b != null) {
+                        Live(BLine.copy(fontSize = 11.sp, lineHeight = 14.sp), Modifier.fillMaxWidth()) {
+                            val delta = b.sectorDeltas.getOrNull(sector)
+                            if (delta == null) emptyList() else listOf(ReadoutRun(formatDelta(delta), sectorColor(c, delta), bold = false))
+                        }
                     }
                 }
             }
@@ -560,29 +630,47 @@ private fun SpeedBlock(
     gearWidth: Dp,
     speedSize: TextUnit,
     larger: Boolean = false,
+    b: DashboardFrameState? = null,
 ) {
     val c = LocalDashPalette.current
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (larger) 24.dp else 20.dp)) {
-        Text(
-            gearLabel(frame.gear),
-            Modifier.width(gearWidth).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
-            style = TextStyle(fontFamily = Numerals, fontWeight = FontWeight.Light, fontSize = gearSize, lineHeight = gearSize),
-            color = c.hi,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-        )
+        Column(Modifier.width(gearWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                gearLabel(frame.gear),
+                Modifier.fillMaxWidth().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
+                style = TextStyle(fontFamily = Numerals, fontWeight = FontWeight.Light, fontSize = gearSize, lineHeight = gearSize),
+                color = c.hi,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+            if (b != null) Live(BLine, Modifier.fillMaxWidth(), center = true) { listOf(ReadoutRun(gearLabel(b.gear), c.med, bold = false)) }
+        }
         Column(Modifier.weight(1f)) {
             Live(lightNumber(speedSize), Modifier.fillMaxWidth()) {
-                listOf(ReadoutRun(frame.speedKph.toString(), c.hi, bold = false), ReadoutRun(" km/h", c.med, bold = false, scale = 14f / speedSize.value))
+                buildList {
+                    add(ReadoutRun(frame.speedKph.toString(), c.hi, bold = false))
+                    add(ReadoutRun(" km/h", c.med, bold = false, scale = 14f / speedSize.value))
+                    if (b != null) add(ReadoutRun("  ${b.speedKph} km/h", c.med, bold = false, scale = 13f / speedSize.value))
+                }
             }
             Live(if (larger) Body else BodySmall, Modifier.fillMaxWidth()) {
                 val rpm = frame.rpm
-                if (rpm <= 0) emptyList() else listOf(ReadoutRun("%,d rpm".format(rpm), c.dis, bold = false))
+                buildList {
+                    if (rpm > 0) add(ReadoutRun("%,d rpm".format(rpm), c.dis, bold = false))
+                    if (b != null && b.rpm > 0) add(ReadoutRun(" · %,d rpm".format(b.rpm), c.med, bold = false))
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (b != null) 4.dp else 10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Track(Modifier.weight(1f), color = { c.gain }, fraction = { frame.throttle })
                 Track(Modifier.weight(1f), color = { c.loss }, fraction = { frame.brake })
+            }
+            if (b != null) {
+                Spacer(Modifier.height(3.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Track(Modifier.weight(1f), color = { c.gain }, fraction = { b.throttle }, height = 2.dp)
+                    Track(Modifier.weight(1f), color = { c.loss }, fraction = { b.brake }, height = 2.dp)
+                }
             }
             Spacer(Modifier.height(if (larger) 4.dp else 2.dp))
             val pedalStyle = if (larger) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall
@@ -597,7 +685,7 @@ private fun SpeedBlock(
 // ── ERS and fuel ────────────────────────────────────────────────────────────
 
 @Composable
-private fun EnergyRow(frame: DashboardFrameState, modifier: Modifier) {
+private fun EnergyRow(frame: DashboardFrameState, modifier: Modifier, b: DashboardFrameState? = null) {
     val c = LocalDashPalette.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) {
@@ -607,12 +695,27 @@ private fun EnergyRow(frame: DashboardFrameState, modifier: Modifier) {
                     if (!frame.statusAvailable) listOf(ReadoutRun("–", c.dis)) else listOf(ReadoutRun("${frame.ersPercent}%", c.hi))
                 }
             }
+            if (b != null) {
+                Live(BLine, Modifier.fillMaxWidth()) {
+                    if (!b.statusAvailable) listOf(ReadoutRun("–", c.dis))
+                    else listOf(ReadoutRun("${ersModeLabel(b.ersMode)} · ${b.ersPercent}%", c.med, bold = false))
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Track(
                 Modifier.fillMaxWidth(),
                 color = { ersColor(c, frame.ersPercent) },
                 fraction = { if (frame.statusAvailable) frame.ersPercent / 100f else 0f },
             )
+            if (b != null) {
+                Spacer(Modifier.height(3.dp))
+                Track(
+                    Modifier.fillMaxWidth(),
+                    color = { ersColor(c, b.ersPercent) },
+                    fraction = { if (b.statusAvailable) b.ersPercent / 100f else 0f },
+                    height = 2.dp,
+                )
+            }
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -626,6 +729,15 @@ private fun EnergyRow(frame: DashboardFrameState, modifier: Modifier) {
                 val target = frame.fuelTargetText
                 if (target.isEmpty()) emptyList() else listOf(ReadoutRun(target, c.dis, bold = false))
             }
+            if (b != null) {
+                Live(BLine, Modifier.fillMaxWidth(), alignEnd = true) {
+                    if (!b.statusAvailable) listOf(ReadoutRun("–", c.dis))
+                    else buildList {
+                        add(ReadoutRun("%+.1f laps".format(b.fuelLaps), fuelMarginColor(c, b.fuelLaps), bold = false))
+                        if (b.fuelTargetText.isNotEmpty()) add(ReadoutRun(" · ${b.fuelTargetText}", c.med, bold = false))
+                    }
+                }
+            }
         }
     }
 }
@@ -633,9 +745,35 @@ private fun EnergyRow(frame: DashboardFrameState, modifier: Modifier) {
 // ── Gaps and lap times ──────────────────────────────────────────────────────
 
 @Composable
-private fun RaceGrid(frame: DashboardFrameState, gaps: State<RaceGaps>, race: Boolean, modifier: Modifier, rowGap: Dp = 10.dp) {
+private fun RaceGrid(
+    frame: DashboardFrameState,
+    gaps: State<RaceGaps>,
+    race: Boolean,
+    modifier: Modifier,
+    rowGap: Dp = 10.dp,
+    b: DashboardFrameState? = null,
+    bGaps: State<RaceGaps>? = null,
+) {
     val c = LocalDashPalette.current
     val value = Title.copy(fontSize = 16.sp)
+    // File B's gap: the car's name and interval, a size smaller.
+    @Composable
+    fun bGap(ahead: Boolean) {
+        val g = bGaps ?: return
+        Live(BLine, Modifier.fillMaxWidth()) {
+            val now = g.value
+            when {
+                ahead && now.leading -> listOf(ReadoutRun("Leading", c.med, bold = false))
+                !ahead && now.last -> listOf(ReadoutRun("Last", c.med, bold = false))
+                else -> {
+                    val name = (if (ahead) now.aheadName else now.behindName) ?: "–"
+                    val interval = if (ahead) now.aheadMs else now.behindMs
+                    val close = interval != null && interval in 1 until CloseIntervalMs
+                    listOf(ReadoutRun("$name ${formatInterval(interval, if (ahead) "−" else "+")}", if (close) (if (ahead) c.gain else c.loss) else c.med, bold = false))
+                }
+            }
+        }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(rowGap)) {
         if (race) {
             val current = gaps.value
@@ -646,6 +784,7 @@ private fun RaceGrid(frame: DashboardFrameState, gaps: State<RaceGaps>, race: Bo
                         val now = gaps.value
                         if (now.leading) emptyList() else gapRuns(c, now.aheadMs, "−", c.gain, frame.aheadTrendMs, closingIsGood = true)
                     }
+                    bGap(ahead = true)
                 }
                 Column(Modifier.weight(1f)) {
                     DriveLabel(if (current.last) "Last" else "Behind · ${current.behindName ?: "–"}")
@@ -653,6 +792,7 @@ private fun RaceGrid(frame: DashboardFrameState, gaps: State<RaceGaps>, race: Bo
                         val now = gaps.value
                         if (now.last) emptyList() else gapRuns(c, now.behindMs, "+", c.loss, frame.behindTrendMs, closingIsGood = false)
                     }
+                    bGap(ahead = false)
                 }
             }
         }
@@ -664,11 +804,22 @@ private fun RaceGrid(frame: DashboardFrameState, gaps: State<RaceGaps>, race: Bo
                     val best = frame.fastestLapMs
                     listOf(ReadoutRun(formatTime(last), if (last > 0 && best > 0 && last == best) c.best else if (last > 0) c.hi else c.dis))
                 }
+                if (b != null) {
+                    Live(BLine, Modifier.fillMaxWidth()) {
+                        val last = b.lastLapMs
+                        listOf(ReadoutRun(formatTime(last), if (last > 0 && last == b.fastestLapMs) c.best else if (last > 0) c.med else c.dis, bold = false))
+                    }
+                }
             }
             Column(Modifier.weight(1f)) {
                 DriveLabel("Best lap")
                 Live(value, Modifier.fillMaxWidth()) {
                     listOf(ReadoutRun(formatTime(frame.fastestLapMs), if (frame.fastestLapMs > 0) c.best else c.dis))
+                }
+                if (b != null) {
+                    Live(BLine, Modifier.fillMaxWidth()) {
+                        listOf(ReadoutRun(formatTime(b.fastestLapMs), if (b.fastestLapMs > 0) c.best else c.dis, bold = false))
+                    }
                 }
             }
         }
@@ -679,7 +830,7 @@ private fun RaceGrid(frame: DashboardFrameState, gaps: State<RaceGaps>, race: Bo
 
 /** Each corner's wear, then its surface temperature in the colour of its window. */
 @Composable
-private fun TyreRow(frame: DashboardFrameState, modifier: Modifier) {
+private fun TyreRow(frame: DashboardFrameState, modifier: Modifier, b: DashboardFrameState? = null) {
     val c = LocalDashPalette.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf("FL", "FR", "RL", "RR").forEachIndexed { corner, name ->
@@ -691,6 +842,16 @@ private fun TyreRow(frame: DashboardFrameState, modifier: Modifier) {
                     buildList {
                         add(if (wear == null) ReadoutRun("–", c.dis) else ReadoutRun("$wear%", c.hi))
                         if (surface > 0) add(ReadoutRun(" $surface°", tyreTemperatureColor(c, surface), bold = false, scale = 12f / 14f))
+                    }
+                }
+                if (b != null) {
+                    Live(BLine, Modifier.fillMaxWidth()) {
+                        val wear = b.wear(corner)
+                        val surface = b.surface(corner)
+                        buildList {
+                            add(if (wear == null) ReadoutRun("–", c.dis) else ReadoutRun("$wear%", c.med, bold = false))
+                            if (surface > 0) add(ReadoutRun(" $surface°", tyreTemperatureColor(c, surface), bold = false))
+                        }
                     }
                 }
             }
@@ -740,7 +901,7 @@ private fun ShiftLights(frame: DashboardFrameState, modifier: Modifier) {
 
 /** Position and places gained, lap, fitted tyre, penalty and DRS chips; an alert takes the row. */
 @Composable
-private fun StatusRow(frame: DashboardFrameState, alert: State<DashboardAlert?>, modifier: Modifier) {
+private fun StatusRow(frame: DashboardFrameState, alert: State<DashboardAlert?>, modifier: Modifier, b: DashboardFrameState? = null) {
     val c = LocalDashPalette.current
     val shown = alert.value
     if (shown != null) {
@@ -774,6 +935,15 @@ private fun StatusRow(frame: DashboardFrameState, alert: State<DashboardAlert?>,
             Chip(frame.tyreChipText, Color.Transparent, c.hi, dot = compound, outline = MaterialTheme.colorScheme.outline)
         }
         if (frame.aeroOpen) Chip(if (frame.slmCar) "SLM" else "DRS", c.gain.copy(alpha = 0.18f), c.gain)
+        if (b != null) {
+            // File B's position and tyre, a size smaller.
+            Text(
+                listOfNotNull(if (b.position > 0) "P${b.position}" else null, b.tyreChipText.takeIf { b.statusAvailable }).joinToString(" · "),
+                style = BLine,
+                color = c.med,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -824,6 +994,32 @@ private fun gapRuns(c: DashPalette, interval: Int?, sign: String, closeColor: Co
 @Composable
 private fun MapTab(store: TelemetryStore, active: Boolean) {
     LiveMap(store, active, Modifier.fillMaxSize().padding(8.dp))
+}
+
+/**
+ * Map 1: with a second file open, A's field over B's, each map under a line
+ * naming its file by date with the followed car's position, each turned to fit
+ * its half as the live map already does.
+ */
+@Composable
+private fun TwoMaps(store: TelemetryStore, secondary: TelemetryStore, labels: com.nogoat.tracknrace.FileLabels, active: Boolean) {
+    Column(Modifier.fillMaxSize()) {
+        MapFileHeader(labels.dateA, com.nogoat.tracknrace.FileAColor, store)
+        LiveMap(store, active, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        MapFileHeader(labels.dateB, com.nogoat.tracknrace.FileBColor, secondary)
+        LiveMap(secondary, active, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp))
+    }
+}
+
+@Composable
+private fun MapFileHeader(date: String, color: Color, store: TelemetryStore) {
+    Row(Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(date, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+        followedDetail(store)?.let {
+            Text("  $it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
 }
 
 /**
@@ -984,6 +1180,91 @@ private fun DamageTab(store: TelemetryStore, landscape: Boolean) = DriveTones {
         }
     }
 }
+
+/**
+ * Damage with a second file open. Portrait (Damage 3): every part a row with a
+ * bar per file under the two dates, then power unit wear with B beside A.
+ * Landscape (Damage 3 + 1): both cars side by side, each laid out as today's
+ * landscape car, with no table.
+ */
+@Composable
+private fun DamageCompare(store: TelemetryStore, secondary: TelemetryStore, labels: com.nogoat.tracknrace.FileLabels, landscape: Boolean) = DriveTones {
+    val c = LocalDashPalette.current
+    val damage by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.damage } }
+    val damageB by remember(secondary) { derivedStateOf(structuralEqualityPolicy()) { secondary.damage } }
+    val wingFault by remember(store) {
+        derivedStateOf(structuralEqualityPolicy()) { store.cold.labels["ui.damage.wing_fault"] ?: "DRS" }
+    }
+    val context = LocalContext.current.applicationContext
+    val wireframe by produceState<CarWireframe?>(null, context) {
+        value = withContext(Dispatchers.IO) { loadCarWireframe(context) }
+    }
+    val faults = faultSummary(damage, wingFault)
+    val worst = worstPart(c, damage)
+    val padding = if (landscape) Modifier.padding(horizontal = 24.dp, vertical = 6.dp) else Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+    Column(Modifier.fillMaxSize().then(padding)) {
+        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            FaultLine(faults, Modifier.weight(1f))
+            if (worst != null) WorstReadout(worst)
+        }
+        if (landscape) {
+            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for ((date, color, d, drawn) in listOf(
+                    DamageSide(labels.dateA, com.nogoat.tracknrace.FileAColor, damage) { store.damage },
+                    DamageSide(labels.dateB, com.nogoat.tracknrace.FileBColor, damageB) { secondary.damage },
+                )) {
+                    // The date sits in the empty corner above the car's tail, so the car keeps the height.
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        WideCarDamage(d, drawn, wireframe, Modifier.fillMaxSize(), band = 56.dp)
+                        Text(date, Modifier.align(Alignment.TopStart), style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+                    }
+                }
+            }
+        } else {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Part", Modifier.width(76.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                Text(labels.dateA, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = com.nogoat.tracknrace.FileAColor)
+                Text(labels.dateB, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = com.nogoat.tracknrace.FileBColor)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val parts = listOf(
+                Triple("Wing L", damage.wingFl, damageB.wingFl), Triple("Wing R", damage.wingFr, damageB.wingFr),
+                Triple("Floor", damage.floor, damageB.floor), Triple("Sidepods", damage.sidepods, damageB.sidepods),
+                Triple("Rear wing", damage.wingRear, damageB.wingRear), Triple("Diffuser", damage.diffuser, damageB.diffuser),
+            )
+            val tyres = listOf(
+                Triple("Tyre FL", damage.tyreFl, damageB.tyreFl), Triple("Tyre FR", damage.tyreFr, damageB.tyreFr),
+                Triple("Tyre RL", damage.tyreRl, damageB.tyreRl), Triple("Tyre RR", damage.tyreRr, damageB.tyreRr),
+            )
+            @Composable
+            fun cell(value: Int?, tone: Color, modifier: Modifier) {
+                Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Track(Modifier.weight(1f), color = { tone }, fraction = { (value ?: 0) / 100f })
+                    Text(percentText(value), Modifier.width(36.dp), style = MaterialTheme.typography.labelLarge, color = tone, textAlign = TextAlign.End, maxLines = 1)
+                }
+            }
+            for ((name, a, b) in parts) {
+                Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(name, Modifier.width(76.dp), style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
+                    cell(a, partColor(c, a), Modifier.weight(1f))
+                    cell(b, partColor(c, b), Modifier.weight(1f))
+                }
+            }
+            for ((name, a, b) in tyres) {
+                Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(name, Modifier.width(76.dp), style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
+                    cell(a, tyreColor(c, a), Modifier.weight(1f))
+                    cell(b, tyreColor(c, b), Modifier.weight(1f))
+                }
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            PowerUnitWear(damage, columns = 2, Modifier.fillMaxWidth().padding(top = 10.dp), secondary = damageB)
+        }
+    }
+}
+
+private data class DamageSide(val date: String, val color: Color, val damage: CarDamageState, val drawn: () -> CarDamageState)
 
 /**
  * The game sets blown or seized for some failures only (not an MGU-H failure,
@@ -1192,6 +1473,8 @@ private fun WideCarDamage(
     drawn: () -> CarDamageState,
     wireframe: CarWireframe?,
     modifier: Modifier,
+    /** Room above and below for a wheel callout. */
+    band: Dp = 60.dp,
 ) {
     val (fl, fr, rl, rr) = wheels(damage)
     BoxWithConstraints(modifier.staticLayer()) {
@@ -1200,15 +1483,14 @@ private fun WideCarDamage(
         val aspect = if (bounds == null || bounds.width() <= 0f) 2.66f else bounds.height() / bounds.width()
         val tail = 64.dp
         val gap = 8.dp
-        // Room above and below for a wheel callout.
-        val band = 60.dp
         val carWidth = minOf(maxWidth - (tail + gap) * 2, (maxHeight - (band + gap) * 2) * aspect).coerceAtLeast(0.dp)
         val carHeight = carWidth / aspect
         // Across the page, rear to nose, in the drawing's units.
         fun along(y: Float): Float = if (bounds == null) 0f else (1f - (y - bounds.top) / bounds.height()).coerceIn(0f, 1f)
         fun fractions(side: LeaderSide) = LandscapeLeaders.filter { it.side == side }.map { along(it.y) }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(tail).height(carHeight), verticalArrangement = Arrangement.SpaceAround, horizontalAlignment = Alignment.End) {
+            // At least the car's length; taller when a short car (two cars side by side) can't hold both.
+            Column(Modifier.width(tail).heightIn(min = carHeight), verticalArrangement = Arrangement.SpaceAround, horizontalAlignment = Alignment.End) {
                 PartCallout("Rear wing", damage.wingRear, Alignment.End)
                 PartCallout("Diffuser", damage.diffuser, Alignment.End)
             }
@@ -1244,7 +1526,7 @@ private fun WideCarDamage(
                     WheelCallout(fr, alignEnd = true, stacked = false)
                 }
             }
-            Column(Modifier.width(tail).height(carHeight), verticalArrangement = Arrangement.SpaceAround) {
+            Column(Modifier.width(tail).heightIn(min = carHeight), verticalArrangement = Arrangement.SpaceAround) {
                 PartCallout("Wing L", damage.wingFl, Alignment.Start)
                 PartCallout("Wing R", damage.wingFr, Alignment.Start)
             }
@@ -1440,9 +1722,10 @@ private fun zoneColors(c: DashPalette, damage: CarDamageState): Map<String, Colo
 
 /** Power-unit and gearbox wear as bars, with ticks where their colour changes. */
 @Composable
-private fun PowerUnitWear(damage: CarDamageState, columns: Int, modifier: Modifier) {
+private fun PowerUnitWear(damage: CarDamageState, columns: Int, modifier: Modifier, secondary: CarDamageState? = null) {
     val c = LocalDashPalette.current
     val tiles = wearTiles(damage)
+    val tilesB = secondary?.let(::wearTiles)
     Column(modifier.staticLayer()) {
         Text("Power unit wear", style = MaterialTheme.typography.labelMedium, color = c.med, maxLines = 1)
         Spacer(Modifier.height(4.dp))
@@ -1452,9 +1735,12 @@ private fun PowerUnitWear(damage: CarDamageState, columns: Int, modifier: Modifi
                 for ((name, value) in tiles) WearRow(name, value, Modifier.fillMaxWidth().height(28.dp))
             }
         } else {
-            for (row in tiles.chunked(columns)) {
+            for ((rowIndex, row) in tiles.chunked(columns).withIndex()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    for ((name, value) in row) WearRow(name, value, Modifier.weight(1f).height(26.dp))
+                    for ((column, tile) in row.withIndex()) {
+                        val bValue = tilesB?.getOrNull(rowIndex * columns + column)?.second
+                        WearRow(tile.first, tile.second, Modifier.weight(1f).height(26.dp), bValue, tilesB != null)
+                    }
                 }
             }
         }
@@ -1473,7 +1759,7 @@ private fun wearTiles(damage: CarDamageState): List<Pair<String, Int?>> = listOf
 )
 
 @Composable
-private fun WearRow(name: String, value: Int?, modifier: Modifier) {
+private fun WearRow(name: String, value: Int?, modifier: Modifier, secondary: Int? = null, showSecondary: Boolean = false) {
     val c = LocalDashPalette.current
     val tone = wearColor(c, value)
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -1500,6 +1786,10 @@ private fun WearRow(name: String, value: Int?, modifier: Modifier) {
             maxLines = 1,
             textAlign = TextAlign.End,
         )
+        if (showSecondary) {
+            // File B's wear a size smaller after A's.
+            Text(percentText(secondary), Modifier.width(30.dp), style = BLine, color = c.med, maxLines = 1, textAlign = TextAlign.End)
+        }
     }
 }
 

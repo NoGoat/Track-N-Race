@@ -105,9 +105,12 @@ internal fun PlayerStrip(
     onPause: () -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The recording is still being read (Open 1): a moving bar, "Opening…", and no play. */
+    opening: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val position = rememberPlaybackPosition(store)
+    val barPhase = if (opening) rememberMovingBarPhase() else null
     val total = store.transportTotal
     val playing = store.transportPlaying
     val laps = remember(store.playbackCatalog) { store.playbackCatalog.laps.filter { it.lapNumber > 0 } }
@@ -122,6 +125,10 @@ internal fun PlayerStrip(
             .drawBehind {
                 val line = 2.dp.toPx()
                 drawRect(colors.surfaceContainerHighest, size = Size(size.width, line))
+                if (barPhase != null) {
+                    drawMovingBar(barPhase(), colors.primary, 0f, line)
+                    return@drawBehind
+                }
                 val fraction = if (total > 0) (position.doubleValue / total).toFloat().coerceIn(0f, 1f) else 0f
                 if (fraction > 0f) drawRect(colors.primary, size = Size(size.width * fraction, line))
             }
@@ -132,18 +139,23 @@ internal fun PlayerStrip(
             Modifier
                 .size(PlayerStripHeight)
                 .clip(CircleShape)
-                .clickable(onClickLabel = if (playing) "Pause" else "Play", onClick = if (playing) onPause else onPlay),
+                .clickable(
+                    enabled = !opening,
+                    onClickLabel = if (playing) "Pause" else "Play",
+                    onClick = if (playing) onPause else onPlay,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
                 contentDescription = if (playing) "Pause" else "Play",
-                tint = colors.primary,
+                tint = if (opening) colors.outline else colors.primary,
                 modifier = Modifier.size(18.dp),
             )
         }
         Spacer(Modifier.width(4.dp))
         when {
+            opening -> Text("Opening…", style = label, color = colors.onSurfaceVariant, maxLines = 1)
             laps.isEmpty() -> Text("Loading laps", style = label, color = colors.onSurfaceVariant, maxLines = 1)
             currentLap > 0 -> {
                 Text("Lap $currentLap", style = label, color = colors.onSurface, maxLines = 1)
@@ -153,7 +165,7 @@ internal fun PlayerStrip(
         }
         Spacer(Modifier.weight(1f))
         // Drawn, not composed: the clock moves every frame while playing.
-        Readout(
+        if (!opening) Readout(
             runs = {
                 listOf(
                     ReadoutRun(clock(position.doubleValue), colors.onSurfaceVariant, bold = false),

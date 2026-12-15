@@ -165,6 +165,9 @@ internal fun AnalysisScreen(
     store: TelemetryStore,
     analysis: AnalysisController,
     active: Boolean,
+    /** File B's store while a second file is open: each lap sheet gets a file switch (Drivers 2). */
+    secondary: TelemetryStore? = null,
+    fileLabels: com.nogoat.tracknrace.FileLabels? = null,
 ) {
     // The recording analysed: one open on the phone (Direct mode), else the
     // one the paired desktop is playing.
@@ -249,6 +252,24 @@ internal fun AnalysisScreen(
                 }
         }
     }
+
+    // File B's drivers, numbered from FILE_B_DRIVER_BASE so each lap keeps its file.
+    val rosterB by remember(secondary) { derivedStateOf(structuralEqualityPolicy()) { secondary?.timing?.drivers.orEmpty() } }
+    val sheetDriversB = remember(rosterB) {
+        rosterB.values
+            .filter { it.name.isNotBlank() }
+            .sortedWith(compareBy({ it.raceNumber }, { it.index }))
+            .map { driver ->
+                LapSheetDriver(
+                    index = com.nogoat.tracknrace.FILE_B_DRIVER_BASE + driver.index,
+                    name = driver.name,
+                    raceNumber = driver.raceNumber,
+                    teamColor = parseColor(driver.teamColor)?.let { Color(it) } ?: Color.Gray,
+                    restricted = false,
+                )
+            }
+    }
+    val fileBPlayer = secondary?.selectedDriverIndex?.takeIf { it >= 0 }?.let { com.nogoat.tracknrace.FILE_B_DRIVER_BASE + it } ?: -1
 
     val current = analysis.laps[currentKey]
     val comparison = analysis.laps[comparisonKey]
@@ -361,7 +382,7 @@ internal fun AnalysisScreen(
     // The bar names each lap's driver while there is a choice of them.
     fun slotDriver(driver: Int): String? {
         val index = if (driver < 0) catalog.driverIndex else driver
-        return sheetDrivers.firstOrNull { it.index == index }?.let { driverCode(it.name) }
+        return (sheetDrivers + sheetDriversB).firstOrNull { it.index == index }?.let { driverCode(it.name) }
     }
     val slotA = LapSlot(
         lap = currentLapNumber,
@@ -454,6 +475,10 @@ internal fun AnalysisScreen(
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
+                    LocalOpeningRecording.current?.let { opening ->
+                        RecordingLoadingPage(opening)
+                        return@Box
+                    }
                     if (empty != null) {
                         AnalysisEmptyState(empty, onAction = { lapPicker = LapTarget.LAP_A }, modifier = Modifier.align(Alignment.Center))
                         return@Box
@@ -798,6 +823,9 @@ internal fun AnalysisScreen(
             lapBColor = comparisonColor,
             drivers = sheetDrivers,
             onDismiss = { lapPicker = null },
+            driversB = if (fileLabels != null) sheetDriversB else emptyList(),
+            fileLabels = fileLabels,
+            fileBPlayer = fileBPlayer,
         )
     }
     if (layersOpen) {

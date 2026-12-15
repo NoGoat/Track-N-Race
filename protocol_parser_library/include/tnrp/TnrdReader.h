@@ -233,8 +233,9 @@ public:
                           std::string* errorOut, const std::function<bool()>& cancelled) = 0;
     };
     // Null when this recording has no column history (only V6 recordings
-    // opened from a file do), leaving errorOut alone, or when the handle
-    // could not open, with errorOut saying why.
+    // opened from a file do), leaving errorOut alone. The handle opens the
+    // file on its first read, so a file it cannot open fails that read, with
+    // its errorOut saying why.
     std::unique_ptr<HistoryReader> openHistoryReader(std::string* errorOut = nullptr) const;
     // The read for [from, to] of the playback driver's history; false when
     // this recording or the playback settings cannot serve it column-wise.

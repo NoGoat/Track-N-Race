@@ -8,6 +8,7 @@
 #include "TnrdCodec.h"
 #include "TnrdReaderBackend.h"
 #include "../PairLapData.h"
+#include "../BackgroundThread.h"
 
 #include <algorithm>
 #include <atomic>
@@ -512,17 +513,38 @@ bool v6HarvestSamples(TnrdV6Archive& v6, uint8_t car, float from, float to,
 
 // A second read-only handle on a V6 file, for chart history while playback
 // keeps the reader's own handle and chunk cache.
+// A second handle on the recording for column history reads. Opening an
+// archive reads and checks the whole index, so it opens on the first read
+// rather than with the recording: a load never waits on a handle it may not
+// use. Like the archive, it takes one call at a time.
 class V6HistoryReader final : public TnrdReader::HistoryReader {
 public:
-    explicit V6HistoryReader(std::unique_ptr<TnrdV6Archive> archive) : archive_(std::move(archive)) {}
+    explicit V6HistoryReader(std::string path) : path_(std::move(path)) {}
     bool read(const TnrdReader::HistoryRequest& request, std::vector<uint8_t>& out,
               std::string* errorOut, const std::function<bool()>& cancelled) override {
+        if (!archive_) {
+            if (!openError_.empty()) {
+                if (errorOut) *errorOut = openError_;
+                return false;
+            }
+            auto archive = std::make_unique<TnrdV6Archive>();
+            HeaderRow ignored;
+            std::string error;
+            if (!archive->open(path_, ignored, &error)) {
+                openError_ = error.empty() ? "the history handle could not open the recording" : error;
+                if (errorOut) *errorOut = openError_;
+                return false;
+            }
+            archive_ = std::move(archive);
+        }
         return archive_->columnarHistory(request.driver, request.types, request.mask, request.from,
                                          request.to, request.seed, out, errorOut, cancelled);
     }
 
 private:
+    std::string path_;
     std::unique_ptr<TnrdV6Archive> archive_;
+    std::string openError_;  // kept: a handle that could not open does not retry each read
 };
 
 class TnrdV6Reader final : public TnrdReaderBackend {
@@ -700,6 +722,14 @@ private:
     // Each car's measured laps, read from the samples around its lap lines on
     // first use: lap number -> totals, with the lap's logical end time.
     struct V6MeasuredLap { float logicalEnd; LapTotals totals; };
+    // One driver's lap measures, read as playback reaches each lap's end:
+    // the laps to measure, the start/finish line readings taken so far (a lap
+    // usually starts where the one before ended) and the laps measured.
+    struct V6LapMeasures {
+        std::map<uint32_t, detail::V6LapSummary> laps;
+        std::map<float, LapLineReading> lines;
+        std::map<int, V6MeasuredLap> measured;
+    };
 
     // Source families playback reads for the families it emits: the same set.
     static uint32_t expandedPlaybackMask(uint32_t outputMask) { return outputMask; }
@@ -747,7 +777,7 @@ private:
     mutable std::array<std::optional<std::vector<TyreSet>>, 24> v6FirstTyreSets_{};
     mutable std::optional<std::vector<V6FastestLapChange>> v6FastestLapChanges_;
     mutable std::optional<std::vector<float>> v6LapEnds_;
-    mutable std::array<std::optional<std::map<int, V6MeasuredLap>>, 24> v6LapMeasures_{};
+    mutable std::array<std::optional<V6LapMeasures>, 24> v6LapMeasures_{};
     static constexpr bool exactIndex = true;
 };
 
@@ -985,37 +1015,130 @@ bool TnrdV6Reader::rebuildLapCatalog() {
     return true;
 }
 
+namespace {
+
+// One lap's Lap Data progress for the sector scan, read straight from the
+// lap's columns (TnrdV6Archive::lapFields) as the rendered rows would parse:
+// the same rows in the same order, a row with a non-finite real left out (its
+// JSON does not parse), lap_distance_m as its "%.9g" text reads back. False
+// when a field has a kind the rendered text would read differently; the
+// caller then parses the rendered rows instead.
+bool lapProgressFromColumns(const detail::V6LapFields& lap, std::vector<LapProgressPoint>& out) {
+    out.clear();
+    enum Target : uint8_t { None, CurrentLapMs, LapDistance, Sector, S1, S2 };
+    std::vector<Target> targets(lap.names.size(), None);
+    for (size_t n = 0; n < lap.names.size(); ++n) {
+        const std::string_view name = lap.names[n];
+        if (name == "current_lap_ms") targets[n] = CurrentLapMs;
+        else if (name == "lap_distance_m") targets[n] = LapDistance;
+        else if (name == "sector") targets[n] = Sector;
+        else if (name == "s1_ms") targets[n] = S1;
+        else if (name == "s2_ms") targets[n] = S2;
+    }
+    out.reserve(lap.rows.size());
+    for (const auto& row : lap.rows) {
+        if (row.type != 24) continue;
+        if (!row.finite) continue;
+        LapProgressPoint point{row.time};
+        bool readable = true;
+        for (uint32_t f = row.first; f < row.first + row.count; ++f) {
+            const auto& field = lap.fields[f];
+            const Target target = targets[field.name];
+            if (target == None) continue;
+            if (target == LapDistance) {
+                if (field.boolean) { readable = false; break; }
+                if (!field.real) { point.lap_distance_m = static_cast<float>(field.value); continue; }
+                // The row's text: "%.9g", which to_chars at precision 9 writes too.
+                char text[64];
+                const auto written = std::to_chars(text, text + sizeof(text), field.value,
+                                                   std::chars_format::general, 9);
+                float distance{};
+                if (written.ec != std::errc{} ||
+                    glz::read<kPartialRead>(distance, std::string_view(text, static_cast<size_t>(written.ptr - text))))
+                    { readable = false; break; }
+                point.lap_distance_m = distance;
+                continue;
+            }
+            // An int read from a real column's text: let the rendered row decide.
+            if (field.real) return false;
+            // "true"/"false" does not read as an int, nor does a value past int.
+            if (field.boolean || field.value < static_cast<double>(std::numeric_limits<int>::min()) ||
+                field.value > static_cast<double>(std::numeric_limits<int>::max())) { readable = false; break; }
+            const int value = static_cast<int>(field.value);
+            switch (target) {
+                case CurrentLapMs: point.current_lap_ms = value; break;
+                case Sector: point.sector = value; break;
+                case S1: point.s1_ms = value; break;
+                case S2: point.s2_ms = value; break;
+                default: break;
+            }
+        }
+        if (readable) out.push_back(point);
+    }
+    return true;
+}
+
+}  // namespace
+
 bool TnrdV6Reader::buildSectorDistanceMetadata() {
     for (auto& [_, block] : lapBlocks_) {
         block.sector1EndDistanceM = 0.0f;
         block.sector2EndDistanceM = 0.0f;
     }
     auto* v6 = indexedArchive_.get();
-        if (v6) v6->setRequestedTypes({24});
-        for (auto& [lapNum, block] : lapBlocks_) {
-            if (lapNum == 0) continue;
-            std::vector<detail::V4TimedRow> rows;
-            std::string error;
-            if (!indexedArchive_->rowsForLap(static_cast<uint32_t>(lapNum),
-                                             detail::v4TypeBit(4), rows, &error)) {
-                if (v6) v6->setRequestedTypes(playbackV6Types_);
-                lastError_ = std::move(error);
-                return false;
-            }
-            std::vector<LapProgressPoint> progress;
-            for (const auto& row : rows) {
-                if (row.rowType != 24 || row.sessionTime < block.startSessionTime ||
-                    row.sessionTime > block.endSessionTime) continue;
-                LapScanFields lap{};
-                if (glz::read<kPartialRead>(lap, row.json)) continue;
-                progress.push_back({row.sessionTime, lap.current_lap_ms, lap.lap_distance_m,
-                                    lap.sector, lap.s1_ms, lap.s2_ms});
-            }
-            const auto [sector1, sector2] = sectorEndDistances(std::move(progress));
-            block.sector1EndDistanceM = sector1;
-            block.sector2EndDistanceM = sector2;
+    if (!v6) return true;
+    // The rendered-row path: each Lap Data row as JSON, parsed back. Only for
+    // a lap whose columns lapProgressFromColumns() cannot read as the text would.
+    const auto progressFromRows = [&](int lapNum, const LapBlock& block,
+                                      std::vector<LapProgressPoint>& progress) {
+        v6->setRequestedTypes({24});
+        std::vector<detail::V4TimedRow> rows;
+        std::string error;
+        const bool ok = indexedArchive_->rowsForLap(static_cast<uint32_t>(lapNum),
+                                                    detail::v4TypeBit(4), rows, &error);
+        v6->setRequestedTypes(playbackV6Types_);
+        if (!ok) {
+            lastError_ = std::move(error);
+            return false;
         }
-    if (v6) v6->setRequestedTypes(playbackV6Types_);
+        progress.clear();
+        for (const auto& row : rows) {
+            if (row.rowType != 24 || row.sessionTime < block.startSessionTime ||
+                row.sessionTime > block.endSessionTime) continue;
+            LapScanFields lap{};
+            if (glz::read<kPartialRead>(lap, row.json)) continue;
+            progress.push_back({row.sessionTime, lap.current_lap_ms, lap.lap_distance_m,
+                                lap.sector, lap.s1_ms, lap.s2_ms});
+        }
+        return true;
+    };
+    detail::V6LapFields fields;
+    std::vector<LapProgressPoint> progress;
+    // Each lap's Lap Data chunks, found in one pass over the index.
+    const auto lapChunks = v6->playbackLapChunks(24);
+    static const std::vector<size_t> kNoChunks;
+    static const std::vector<std::string_view> kProgressFields{
+        "current_lap_ms", "lap_distance_m", "sector", "s1_ms", "s2_ms"};
+    for (auto& [lapNum, block] : lapBlocks_) {
+        if (lapNum == 0) continue;
+        // The playback driver's Lap Data columns for the lap, with no row
+        // rendered: rendering every row as JSON only to parse five fields
+        // back was most of a V6 open.
+        const auto chunks = lapChunks.find(static_cast<uint32_t>(lapNum));
+        std::string error;
+        if (!v6->lapFieldsOfChunks(chunks == lapChunks.end() ? kNoChunks : chunks->second,
+                                   block.startSessionTime, block.endSessionTime, fields, &error,
+                                   &kProgressFields)) {
+            lastError_ = std::move(error);
+            return false;
+        }
+        if (!lapProgressFromColumns(fields, progress) && !progressFromRows(lapNum, block, progress))
+            return false;
+        const auto [sector1, sector2] = sectorEndDistances(std::move(progress));
+        progress = {};
+        block.sector1EndDistanceM = sector1;
+        block.sector2EndDistanceM = sector2;
+    }
     return true;
 }
 
@@ -1566,32 +1689,32 @@ LapMeasuresRow TnrdV6Reader::lapMeasures(int driver, float throughTime, bool has
     out.car_idx = driver;
     auto* v6 = indexedArchive_.get();
     if (!v6 || driver < 0 || driver >= 24) return out;
-    auto& measured = v6LapMeasures_[static_cast<size_t>(driver)];
-    if (!measured) {
-        measured.emplace();
+    auto& cache = v6LapMeasures_[static_cast<size_t>(driver)];
+    if (!cache) {
+        cache.emplace();
         // The laps driverLapHistory lists; a reused lap number keeps its latest attempt.
-        std::map<uint32_t, detail::V6LapSummary> byLap;
         for (const auto& lap : v6->driverLapSummaries(static_cast<uint8_t>(driver)))
             if (lap.phase == detail::V6Phase::Race && lap.isCompleted && lap.lapTimeMs != 0 &&
                 lap.lapNumber != 0)
-                byLap[lap.lapNumber] = lap;
-        // Each line is read once: a lap usually starts where the one before ended.
-        std::map<float, LapLineReading> lines;
-        for (const auto& [_, lap] : byLap) {
-            lines[lap.startSessionTime];
-            lines[lap.endSessionTime];
-        }
-        static const std::vector<uint8_t> types{
-            static_cast<uint8_t>(detail::V6DataType::Fuel),
-            static_cast<uint8_t>(detail::V6DataType::ERSHarvest),
-            static_cast<uint8_t>(detail::V6DataType::ERSDeployment)};
-        std::vector<detail::V6TimedRow> rows;
-        std::vector<LapLineSample> samples;
-        std::string ignored;
-        for (auto& [line, reading] : lines) {
-            if (!v6->readDriverRangeTypes(static_cast<uint8_t>(driver), line - kLapLineWindowS,
-                                          line + kLapLineWindowS, types, rows, &ignored))
-                continue;
+                cache->laps[lap.lapNumber] = lap;
+    }
+    // Only the laps ended by throughTime are measured, each once: a lap's
+    // totals depend on its own two line readings alone, so measuring it when
+    // playback first reaches its end gives what measuring the whole race at
+    // load did, without reading every lap's lines before the first frame.
+    static const std::vector<uint8_t> types{
+        static_cast<uint8_t>(detail::V6DataType::Fuel),
+        static_cast<uint8_t>(detail::V6DataType::ERSHarvest),
+        static_cast<uint8_t>(detail::V6DataType::ERSDeployment)};
+    std::vector<detail::V6TimedRow> rows;
+    std::vector<LapLineSample> samples;
+    std::string ignored;
+    const auto lineReading = [&](float line) -> const LapLineReading& {
+        const auto found = cache->lines.find(line);
+        if (found != cache->lines.end()) return found->second;
+        LapLineReading& reading = cache->lines[line];
+        if (v6->readDriverRangeTypes(static_cast<uint8_t>(driver), line - kLapLineWindowS,
+                                     line + kLapLineWindowS, types, rows, &ignored)) {
             // Each type is its own patch: a row fills only its own fields.
             samples.clear();
             samples.reserve(rows.size());
@@ -1603,13 +1726,19 @@ LapMeasuresRow TnrdV6Reader::lapMeasures(int driver, float throughTime, bool has
                                    v6RowNumber(row.json, "\"fuel_kg\":")});
             reading = readLapLine(samples, line);
         }
-        for (const auto& [lapNumber, lap] : byLap)
-            (*measured)[static_cast<int>(lapNumber)] = {
-                v6->logicalTime(lap.phase, lap.endSessionTime),
-                lapTotals(lap.startSessionTime, lap.endSessionTime,
-                          lines[lap.startSessionTime], lines[lap.endSessionTime])};
+        return reading;
+    };
+    for (const auto& [lapNumber, lap] : cache->laps) {
+        const int number = static_cast<int>(lapNumber);
+        if (cache->measured.contains(number)) continue;
+        const float logicalEnd = v6->logicalTime(lap.phase, lap.endSessionTime);
+        if (logicalEnd > throughTime) continue;
+        const LapLineReading atStart = lineReading(lap.startSessionTime);
+        const LapLineReading atEnd = lineReading(lap.endSessionTime);
+        cache->measured[number] = {logicalEnd,
+                                   lapTotals(lap.startSessionTime, lap.endSessionTime, atStart, atEnd)};
     }
-    for (const auto& [lapNumber, lap] : *measured)
+    for (const auto& [lapNumber, lap] : cache->measured)
         if (lap.logicalEnd <= throughTime) out.laps.push_back(lapMeasure(lapNumber, lap.totals, hasMguh));
     return out;
 }
@@ -2445,10 +2574,7 @@ std::unique_ptr<TnrdReader::HistoryReader> TnrdV6Reader::openHistoryReader(std::
         if (errorOut) *errorOut = "this V6 recording was not opened from a file";
         return {};
     }
-    auto archive = std::make_unique<TnrdV6Archive>();
-    HeaderRow ignored;
-    if (!archive->open(v6Path_, ignored, errorOut)) return {};
-    return std::make_unique<V6HistoryReader>(std::move(archive));
+    return std::make_unique<V6HistoryReader>(v6Path_);
 }
 
 bool TnrdV6Reader::historyRequest(float from, float to, uint32_t mask,
@@ -2704,6 +2830,8 @@ std::shared_ptr<ErsPeakSweep> TnrdV6Reader::startErsPeakSweep() {
     for (size_t w = 0; w < workers; ++w) {
         try {
             std::thread([sweep, cars, next, timeline, path = v6Path_] {
+                // Map data for later: it must not slow the load it starts beside.
+                detail::lowerThreadPriority();
                 detail::V6LoadResult loaded;
                 std::string error;
                 bool open = false;
@@ -2803,6 +2931,7 @@ std::shared_ptr<TrackCornerSweep> TnrdV6Reader::startTrackCornerSweep() {
     for (size_t w = 0; w < workers; ++w) {
         try {
             std::thread([sweep, cars, next, finish, length, path = v6Path_] {
+                detail::lowerThreadPriority();
                 TrackPathAverage average(length);
                 try {
                     detail::V6LoadResult loaded;

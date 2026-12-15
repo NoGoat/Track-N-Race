@@ -22,6 +22,10 @@
 #include "tnrp/TnrdReader.h"
 #include "tnrp/Updates.h"
 #include "tnrp/RecordingNames.h"
+#include "tnrp/LapDelta.h"
+#include "tnrp/PairServer.h"
+#include "tnrp/PhoneRecording.h"
+#include "tnrp/SecondaryStream.h"
 
 namespace {
 
@@ -36,6 +40,17 @@ struct ThreadAttachment {
     }
 };
 thread_local ThreadAttachment tAttachment;
+
+// The packed families the Kotlin decoder reads (logical row ids: telemetry,
+// motion, motion_ex, positions), from a packed batch.
+bool filterPhoneBinary(std::vector<uint8_t>& rows, const uint8_t* data, size_t len) {
+    rows.clear();
+    rows.reserve(len);
+    constexpr uint32_t mask = (1u << 1) | (1u << 11) | (1u << 12) | (1u << 13);
+    return tnrp::bin::appendFilteredBatch(rows, data, len, mask) && !rows.empty();
+}
+
+JNIEnv* attachedEnvironment();
 
 class AndroidSink final : public tnrp::Sink {
 public:
@@ -81,10 +96,7 @@ public:
         // families; keep only the packed ones the Kotlin decoder reads
         // (logical row ids: telemetry, motion, motion_ex, positions).
         thread_local std::vector<uint8_t> rows;
-        rows.clear();
-        rows.reserve(len);
-        constexpr uint32_t mask = (1u << 1) | (1u << 11) | (1u << 12) | (1u << 13);
-        if (!tnrp::bin::appendFilteredBatch(rows, data, len, mask) || rows.empty()) return;
+        if (!filterPhoneBinary(rows, data, len)) return;
         deliverBinary(rows.data(), rows.size());
     }
 
@@ -203,11 +215,87 @@ struct Session {
     std::atomic<float> liveHistoryWindow{0.0f};
     // Started by nativeStart, as opposed to a recording being played.
     bool listening = false;
+    // The recording compared with the one playing (nativeOpenSecondary); gMutex.
+    std::shared_ptr<struct SecondaryFile> secondary;
 
-    ~Session() { engine.reset(); }
+    ~Session();
 };
 
+// File B of the second-file comparison: tnrp::SecondaryStream streams its rows
+// at its place on the engine's lap-synced clock, as the desktop does, and its
+// reader also answers B's lap reads (charts, Analysis, lap pickers), so B is
+// loaded once.
+// Each batch reaches NativeTelemetry.onSecondaryBatch on the stream's thread.
+struct SecondaryFile {
+    SecondaryFile(JNIEnv* env, jobject receiver) : receiver(env->NewGlobalRef(receiver)) {
+        jclass cls = env->GetObjectClass(receiver);
+        onBatch = env->GetMethodID(cls, "onSecondaryBatch", "(Ljava/lang/String;[BZIFF)V");
+        env->DeleteLocalRef(cls);
+        stream.setBatchCallback([this](std::unique_ptr<tnrp::SecondaryStreamBatch> batch) { deliver(*batch); });
+    }
+    ~SecondaryFile() {
+        stream.setBatchCallback({});   // waits for a batch being delivered
+        if (JNIEnv* env = attachedEnvironment(); env && receiver) env->DeleteGlobalRef(receiver);
+    }
+
+    void deliver(const tnrp::SecondaryStreamBatch& batch) {
+        JNIEnv* env = attachedEnvironment();
+        if (!env || !receiver || !onBatch) return;
+        // A recording before V6 flushes its history as packed rows and JSON,
+        // as file A's seek does; V6 history columns are read per lap instead.
+        std::string json = batch.flush && !batch.historyJson.empty()
+            ? batch.historyJson + "\n" + batch.json : batch.json;
+        thread_local std::vector<uint8_t> rows;
+        thread_local std::vector<uint8_t> packed;
+        packed.clear();
+        if (batch.flush && !batch.historyBinary.empty() &&
+            filterPhoneBinary(rows, batch.historyBinary.data(), batch.historyBinary.size()))
+            packed.insert(packed.end(), rows.begin(), rows.end());
+        jbyteArray binary = nullptr;
+        if (!batch.binary.empty() && filterPhoneBinary(rows, batch.binary.data(), batch.binary.size()))
+            packed.insert(packed.end(), rows.begin(), rows.end());
+        if (!packed.empty()) {
+            binary = env->NewByteArray(static_cast<jsize>(packed.size()));
+            if (binary) env->SetByteArrayRegion(binary, 0, static_cast<jsize>(packed.size()),
+                                                reinterpret_cast<const jbyte*>(packed.data()));
+        }
+        jstring text = env->NewStringUTF(json.c_str());
+        env->CallVoidMethod(receiver, onBatch, text, binary, batch.flush ? JNI_TRUE : JNI_FALSE,
+                            static_cast<jint>(batch.lapNum), static_cast<jfloat>(batch.lapStart),
+                            static_cast<jfloat>(batch.time));
+        if (text) env->DeleteLocalRef(text);
+        if (binary) env->DeleteLocalRef(binary);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+
+    jobject receiver{};
+    jmethodID onBatch{};
+    tnrp::SecondaryStream stream;   // last: its thread stops before the rest goes
+};
+
+Session::~Session() {
+    engine.reset();
+    secondary.reset();
+}
+
 std::shared_ptr<Session> gSession;
+
+// An engine or stream thread delivers many rows, so it attaches to the VM once
+// and stays attached until it exits.
+JNIEnv* attachedEnvironment() {
+    JNIEnv* env = nullptr;
+    const jint state = gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (state == JNI_OK) return env;
+    if (state != JNI_EDETACHED || gVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+    tAttachment.attached = true;
+    return env;
+}
+
+std::shared_ptr<SecondaryFile> secondaryOf(const std::shared_ptr<Session>& current) {
+    if (!current) return nullptr;
+    std::lock_guard lock(gMutex);
+    return current->secondary;
+}
 
 void stopLocked() {
     gSession.reset();
@@ -531,6 +619,162 @@ std::string jsonString(const std::string& value) {
 
 } // namespace
 
+// ── The second-file comparison ──────────────────────────────────────────────
+// File B plays beside the open recording on one lap-synced timeline
+// (tnrp/MergedLapTimeline.h): the engine owns the merged clock and places B's
+// stream (tnrp::SecondaryStream) at B's time on every state, as the desktop
+// does. Blocking: called off the UI thread. Returns {"timeline","catalog",
+// "trackId"} or {"error"}.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeOpenSecondary(JNIEnv* env, jobject receiver, jstring path) {
+    const auto fail = [env](const std::string& message) {
+        return env->NewStringUTF(("{\"error\":" + jsonString(message) + "}").c_str());
+    };
+    auto current = session();
+    if (!current || current->listening) return fail("No recording is playing");
+    const std::string file = utf8(env, path);
+    auto next = std::make_shared<SecondaryFile>(env, receiver);
+    tnrp::HeaderRow header;
+    std::string catalog;
+    tnrp::TimelineFile b;
+    std::string error;
+    if (!next->stream.open(file, &header, &error))
+        return fail(error.empty() ? "Could not open the recording" : error);
+    next->stream.readRecording([&](const tnrp::TnrdReader& reader) {
+        catalog = tnrp::pairPhoneLapBlocks(reader.lapBlocksMessage());
+        b = tnrp::timelineFileOf(reader);
+    });
+    tnrp::TimelineFile a;
+    current->engine->playerReadRecording([&a](const tnrp::TnrdReader& reader) { a = tnrp::timelineFileOf(reader); });
+    if (a.laps.empty() || b.laps.empty()) return fail("One of the recordings has no complete laps");
+    tnrp::MergedLapTimelineRow timeline = tnrp::buildMergedLapTimeline(a, b);
+    if (timeline.segments.empty()) return fail("The recordings share no laps");
+    std::shared_ptr<SecondaryFile> previous;
+    {
+        std::lock_guard lock(gMutex);
+        if (gSession != current) return fail("The recording was closed");
+        previous = std::move(current->secondary);
+        current->secondary = next;
+    }
+    std::weak_ptr<SecondaryFile> weak = next;
+    current->engine->setMergedPlayheadCallback([weak](float secondTime) {
+        if (auto secondary = weak.lock()) secondary->stream.setTarget(secondTime);
+    });
+    current->engine->playerSetMergedTimeline(timeline);
+    next->stream.configure(true, -1, 0u, 0.0f);
+    previous.reset();
+    const std::string json = "{\"timeline\":" + tnrp::writeJson(timeline) +
+        ",\"catalog\":" + (catalog.empty() ? std::string("null") : catalog) +
+        ",\"trackId\":" + std::to_string(header.track_id) + "}";
+    return env->NewStringUTF(json.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeCloseSecondary(JNIEnv*, jobject) {
+    auto current = session();
+    if (!current) return;
+    std::shared_ptr<SecondaryFile> dropped;
+    {
+        std::lock_guard lock(gMutex);
+        dropped = std::move(current->secondary);
+    }
+    if (!dropped) return;
+    current->engine->setMergedPlayheadCallback({});
+    current->engine->playerSetMergedTimeline(std::nullopt);
+}
+
+// Whether B streams, the car followed in B (-1: its recorded player), and the
+// families B's longer windows need with how far back (seconds, -1 all).
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeConfigureSecondary(
+    JNIEnv*, jobject, jboolean enabled, jint driver, jint longMask, jfloat longSeconds) {
+    if (auto secondary = secondaryOf(session()))
+        secondary->stream.configure(enabled == JNI_TRUE, driver, static_cast<uint32_t>(longMask), longSeconds);
+}
+
+// The car whose lap-times sheet is open on file B (-1: none); its
+// driver_lap_history arrives in B's batches.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSecondaryLapHistoryCar(JNIEnv*, jobject, jint car) {
+    if (auto secondary = secondaryOf(session())) secondary->stream.setLapHistoryCar(car);
+}
+
+// A seek to `mergedTime` on the lap-synced timeline; file A goes wherever it is then.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSeekMerged(
+    JNIEnv*, jobject, jdouble mergedTime, jlong requestId) {
+    if (auto current = session())
+        current->engine->playerSeek(0.0f, false, static_cast<uint64_t>(requestId), 0u, 0.0f, mergedTime);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSecondaryLapData(
+    JNIEnv* env, jobject, jint lapNum, jobjectArray channels, jboolean forCharts, jint driver) {
+    auto secondary = secondaryOf(session());
+    if (!secondary) return nullptr;
+    std::vector<std::string> names;
+    if (channels) {
+        const jsize count = env->GetArrayLength(channels);
+        for (jsize index = 0; index < count; ++index) {
+            auto* name = static_cast<jstring>(env->GetObjectArrayElement(channels, index));
+            names.push_back(utf8(env, name));
+            env->DeleteLocalRef(name);
+        }
+    }
+    std::string data;
+    {
+        secondary->stream.readRecording([&](const tnrp::TnrdReader& reader) {
+            data = tnrp::phoneLapDataJson(reader, lapNum, names, forCharts == JNI_TRUE, driver);
+        });
+    }
+    return data.empty() ? nullptr : env->NewStringUTF(data.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSecondaryDriverLaps(JNIEnv* env, jobject, jint driver) {
+    auto secondary = secondaryOf(session());
+    if (!secondary) return nullptr;
+    std::string data;
+    {
+        secondary->stream.readRecording([&](const tnrp::TnrdReader& reader) {
+            data = tnrp::phoneDriverLapsJson(reader, driver);
+        });
+    }
+    return data.empty() ? nullptr : env->NewStringUTF(data.c_str());
+}
+
+// A lap delta whose laps may come from either file (Analysis with file B).
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeLapDeltaAcross(
+    JNIEnv* env, jobject, jint currentLap, jboolean currentB, jint currentDriver,
+    jint comparisonLap, jboolean comparisonB, jint comparisonDriver, jboolean sectorDelta) {
+    auto current = session();
+    if (!current) return nullptr;
+    auto secondary = secondaryOf(current);
+    const auto progress = [&](int lap, bool fromB, int driver, tnrp::AnalysisLapProgress& out) {
+        if (fromB) {
+            if (!secondary) return false;
+            bool ok = false;
+            secondary->stream.readRecording([&](const tnrp::TnrdReader& reader) {
+                ok = reader.getAnalysisLapProgress(lap, out, driver);
+            });
+            return ok;
+        }
+        bool ok = false;
+        current->engine->playerReadRecording([&](const tnrp::TnrdReader& reader) {
+            ok = reader.getAnalysisLapProgress(lap, out, driver);
+        });
+        return ok;
+    };
+    tnrp::AnalysisLapProgress first;
+    tnrp::AnalysisLapProgress second;
+    if (!progress(currentLap, currentB == JNI_TRUE, currentDriver, first) ||
+        !progress(comparisonLap, comparisonB == JNI_TRUE, comparisonDriver, second)) return nullptr;
+    const std::string data = tnrp::phoneLapDeltaJson(first, second, sectorDelta == JNI_TRUE);
+    return data.empty() ? nullptr : env->NewStringUTF(data.c_str());
+}
+
+
 // A recording's details for the file list, read from its index without
 // loading it: {"protocol","trackName","sessionName","sessionType",
 // "startTime" (ms since the epoch),"duration" (s),"drivers"}, or null.
@@ -540,6 +784,7 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeSummarize(JNIEnv* env, jclass, 
     if (!tnrp::TnrdReader::summarize(utf8(env, path), summary)) return nullptr;
     const auto& header = summary.header;
     const std::string json = "{\"protocol\":" + std::to_string(header.protocol) +
+        ",\"trackId\":" + std::to_string(header.track_id) +
         ",\"trackName\":" + jsonString(header.track_name) +
         ",\"sessionName\":" + jsonString(header.session_name) +
         ",\"sessionType\":" + std::to_string(header.session_type) +

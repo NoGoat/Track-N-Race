@@ -1,5 +1,6 @@
 package com.nogoat.tracknrace.pages
 
+import com.nogoat.tracknrace.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -199,13 +200,7 @@ private fun TimingTower(
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     Column(Modifier.fillMaxSize()) {
         if (order.isEmpty()) {
-            Text(
-                "Waiting for timing data…",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 36.dp),
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            WaitingState(R.drawable.ic_standings, "The running order appears", "timing data")
             return@Column
         }
         // The column names stay put while the rows scroll under them.

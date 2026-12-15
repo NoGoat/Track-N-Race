@@ -73,6 +73,8 @@ internal fun RecordingsSheet(
     onAddFolder: () -> Unit,
     onRemoveFolder: (Uri) -> Unit,
     onDismiss: () -> Unit,
+    /** Picking a recording compares it with the one playing, rather than opening it. */
+    comparing: Boolean = false,
 ) {
     val context = LocalContext.current.applicationContext
     var scans by remember { mutableIntStateOf(0) }
@@ -107,7 +109,8 @@ internal fun RecordingsSheet(
                     Text("Recordings", style = MaterialTheme.typography.titleLarge)
                     recordings?.let {
                         Text(
-                            if (it.size == 1) "1 recording" else "${it.size} recordings",
+                            if (comparing) "Pick a recording to compare with the one playing"
+                            else if (it.size == 1) "1 recording" else "${it.size} recordings",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -241,7 +244,7 @@ private fun RecordingList(recordings: List<RecordingFile>, openTitle: String?, o
 }
 
 /** A session's length as people say it: "48 min", "1 h 12 min", "35 s". */
-private fun sessionLength(seconds: Double): String {
+internal fun sessionLength(seconds: Double): String {
     val whole = seconds.toLong()
     return when {
         whole < 60 -> "$whole s"

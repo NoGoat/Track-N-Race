@@ -254,6 +254,8 @@ internal data class PlaybackTransport(
     val speed: Float = 1f,
     /** The recording's first session time; currentTime is counted from it. */
     val startTime: Double = 0.0,
+    /** With a second file open: the position on the lap-synced timeline, in seconds; NaN otherwise. */
+    val mergedTime: Double = Double.NaN,
 )
 
 internal data class DashboardLapComparisonState(

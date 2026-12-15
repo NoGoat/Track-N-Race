@@ -631,6 +631,7 @@ internal class TelemetryStore {
                     totalTime = row.optDouble("total_time", 0.0),
                     speed = row.optDouble("speed", 1.0).toFloat(),
                     startTime = startTime.takeIf { it.isFinite() } ?: 0.0,
+                    mergedTime = if (row.has("merged_time")) row.optDouble("merged_time", Double.NaN) else Double.NaN,
                 )
                 val previous = transport.getAndSet(next)
                 if (previous.playing != next.playing || previous.speed != next.speed || previous.totalTime != next.totalTime) {

@@ -138,6 +138,8 @@ add_library(tnrp STATIC
     src/PairDiscovery.cpp
     src/PairLapData.cpp
     src/PairServer.cpp
+    src/PhoneRecording.cpp
+    src/BackgroundThread.cpp
     src/TrackMaps.cpp
     src/TrackMapBuilder.cpp
     src/TrackMapTracker.cpp

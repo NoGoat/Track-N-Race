@@ -106,6 +106,11 @@ internal fun AnalysisLapSheet(
     /** The recording's drivers while each lap can have its own; empty for no choice. */
     drivers: List<LapSheetDriver>,
     onDismiss: () -> Unit,
+    /** File B's drivers (indices from FILE_B_DRIVER_BASE) while a second file is open. */
+    driversB: List<LapSheetDriver> = emptyList(),
+    fileLabels: com.nogoat.tracknrace.FileLabels? = null,
+    /** The car followed in file B, as an Analysis driver index. */
+    fileBPlayer: Int = -1,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var colorOpen by remember { mutableStateOf(false) }
@@ -123,8 +128,12 @@ internal fun AnalysisLapSheet(
     // when one of those laps is chosen.
     var driver by remember(catalog.generation) { mutableIntStateOf(ownDriver) }
     var driversOpen by remember { mutableStateOf(false) }
-    val driverChoice = drivers.size > 1
-    val shownDriver = drivers.firstOrNull { it.index == if (driver < 0) catalog.driverIndex else driver }
+    val twoFiles = fileLabels != null && driversB.isNotEmpty()
+    val driverChoice = drivers.size > 1 || twoFiles
+    // Drivers 2: the file switch above the Driver row picks whose roster and laps are listed.
+    val fileB = driver >= com.nogoat.tracknrace.FILE_B_DRIVER_BASE
+    val roster = if (fileB) driversB else drivers
+    val shownDriver = roster.firstOrNull { it.index == if (driver < 0) catalog.driverIndex else driver }
     val laps = analysis.lapsOf(catalog, driver)
     val fastestLap = analysis.fastestLapOf(catalog, driver)
     // Another driver's laps are fetched when first listed; asked again on a
@@ -226,6 +235,19 @@ internal fun AnalysisLapSheet(
             // Whose laps are listed below; the roster opens in place.
             if (driverChoice) {
                 item { SheetHeading("Driver") }
+                if (twoFiles && fileLabels != null) {
+                    item {
+                        FileSwitch(
+                            fileLabels,
+                            if (fileB) 1 else 0,
+                            { file ->
+                                driver = if (file == 1) fileBPlayer else -1
+                                driversOpen = false
+                            },
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 item {
                     DriverRow(
                         driver = shownDriver,
@@ -246,7 +268,7 @@ internal fun AnalysisLapSheet(
                 }
                 if (driversOpen) {
                     item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-                    items(drivers, key = { "driver-${it.index}" }) { option ->
+                    items(roster, key = { "driver-${it.index}" }) { option ->
                         val on = option.index == shownDriver?.index
                         DriverRow(
                             driver = option,

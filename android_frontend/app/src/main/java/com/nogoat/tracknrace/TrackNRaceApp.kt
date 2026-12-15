@@ -1,6 +1,9 @@
 package com.nogoat.tracknrace
 
 import com.nogoat.tracknrace.pages.staticLayer
+import androidx.compose.runtime.key
+import com.nogoat.tracknrace.pages.followedDetail
+import com.nogoat.tracknrace.pages.FileSwitch
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,6 +63,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.background
+import androidx.compose.runtime.CompositionLocalProvider
+import android.text.format.Formatter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +77,17 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import com.nogoat.tracknrace.pages.PlayerStrip
 import com.nogoat.tracknrace.pages.PlayerSheet
 import com.nogoat.tracknrace.pages.PlayerStripHeight
+import com.nogoat.tracknrace.pages.FilesRowHeight
+import com.nogoat.tracknrace.pages.FilesRow
+import com.nogoat.tracknrace.pages.LocalOpeningRecording
+import com.nogoat.tracknrace.pages.LocalWaiting
+import com.nogoat.tracknrace.pages.OpeningGate
+import com.nogoat.tracknrace.pages.OpeningRecording
+import com.nogoat.tracknrace.pages.Waiting
+import com.nogoat.tracknrace.pages.WaitingSource
+import com.nogoat.tracknrace.pages.sessionLength
+import com.nogoat.tracknrace.pages.MergedPlayerStrip
+import com.nogoat.tracknrace.pages.MergedPlayerSheet
 import com.nogoat.tracknrace.pages.PlayerSheetWidthLandscape
 import com.nogoat.tracknrace.pages.AnalysisScreen
 import com.nogoat.tracknrace.pages.AppMenuSheet
@@ -110,6 +127,8 @@ private enum class AppScreen(val telemetryPage: PairedTelemetryPage, val isPrima
 // Matched to the roster retry: both recover a control row the desktop already
 // caches, so asking more often would not make it arrive sooner.
 private const val DRIVER_RESTRICTION_RETRY_DELAY_MS = 3_000L
+/** How long a recording takes to open before the pages say so (Open 1). */
+private const val OPENING_PAGE_DELAY_MS = 300L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +149,12 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
     var recordingsOpen by rememberSaveable { mutableStateOf(false) }
     var foldersVersion by remember { mutableIntStateOf(0) }
     var driverPickerOpen by remember { mutableStateOf(false) }
+    // The second-file comparison: the Recordings sheet picking file B, B's
+    // driver picker, and a pick from another circuit awaiting confirmation.
+    var compareOpen by rememberSaveable { mutableStateOf(false) }
+    var secondaryDriverPickerOpen by remember { mutableStateOf(false) }
+    var circuitWarning by remember { mutableStateOf<RecordingFile?>(null) }
+    val secondary = telemetry.secondary
     var graphWindowOpen by remember { mutableStateOf(false) }
     // The Tyres page's Charts tab is showing: the app bar offers the chart window there too.
     var tyreChartsShown by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +170,35 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(localRecording) {
         if (localRecording == null) playerOpen = false
+    }
+    // Open 1: the pages show the loading page while a recording opens, once
+    // that has taken about 300 ms, so a small file does not flash it.
+    val sourceOpening = store.sourceStatus.state == "opening"
+    var openingShown by remember { mutableStateOf(false) }
+    LaunchedEffect(sourceOpening) {
+        openingShown = false
+        if (sourceOpening) {
+            delay(OPENING_PAGE_DELAY_MS)
+            openingShown = true
+        }
+    }
+    val context = LocalContext.current
+    val openingRecording = telemetry.openingFile?.takeIf { openingShown && sourceOpening }?.let { file ->
+        remember(file) {
+            val line = listOfNotNull(
+                (file.trackName ?: file.detail).ifEmpty { null },
+                file.durationSeconds?.let(::sessionLength),
+                Formatter.formatShortFileSize(context, file.sizeBytes),
+            ).joinToString(" · ")
+            OpeningRecording(file.title, line)
+        }
+    }
+    // Waiting 2: what a page with no data waits for.
+    val waiting = when {
+        localRecording != null || sourceOpening -> Waiting(WaitingSource.RECORDING, onItsWay = true)
+        store.settings.source == PairedTelemetryClient.SOURCE_PAIRED ->
+            Waiting(WaitingSource.PC, onItsWay = store.sourceStatus.state == "paired")
+        else -> Waiting(WaitingSource.GAME, onItsWay = false)
     }
     val appContext = LocalContext.current.applicationContext
     val folderLauncher = rememberLauncherForActivityResult(
@@ -296,7 +350,9 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                 Column {
                     // Room for the player's strip, which is drawn with the page
                     // so the open player can take its place.
-                    if (localRecording != null) Spacer(Modifier.height(PlayerStripHeight))
+                    if (localRecording != null) {
+                        Spacer(Modifier.height(PlayerStripHeight + if (secondary.rowShown) FilesRowHeight else 0.dp))
+                    }
                     AppNavigationBar(selected = screen, onSelected = { screen = it })
                 }
             }
@@ -342,13 +398,15 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
         }
         // Where the player's strip and sheet sit: on the navigation bar in
         // portrait, on the screen's edge in landscape.
-        val playerBottom = if (landscape) 0.dp else (padding.calculateBottomPadding() - PlayerStripHeight).coerceAtLeast(0.dp)
-        val playerRoom = if (landscape && isPrimary && localRecording != null) PlayerStripHeight else 0.dp
+        val stripRoom = PlayerStripHeight + if (secondary.rowShown) FilesRowHeight else 0.dp
+        val playerBottom = if (landscape) 0.dp else (padding.calculateBottomPadding() - stripRoom).coerceAtLeast(0.dp)
+        val playerRoom = if (landscape && isPrimary && localRecording != null) stripRoom else 0.dp
         Box(Modifier.fillMaxSize().then(revealChromeModifier)) {
             // Page content consumes Scaffold's safe-area padding. Landscape
             // app-bar surfaces are separate siblings, so their backgrounds
             // can still draw edge-to-edge behind the cutout.
             Box(Modifier.fillMaxSize().padding(padding).padding(bottom = playerRoom)) {
+              CompositionLocalProvider(LocalOpeningRecording provides openingRecording, LocalWaiting provides waiting) {
                 AnimatedContent(
                     targetState = screen,
                     modifier = Modifier.fillMaxSize(),
@@ -362,22 +420,45 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                         AppScreen.DASHBOARD -> DashboardScreen(
                             store = store,
                             active = destinationActive,
+                            secondary = secondary.store.takeIf { secondary.open },
+                            fileLabels = secondary.labels.takeIf { secondary.open },
                             // Each dashboard tab asks the desktop for its own data.
                             onPage = telemetry::setActivePage,
                         )
-                        AppScreen.TIMING -> TimingScreen(
-                            // Read by the page itself: reading it here would recompose
-                            // this whole switcher on every timing row.
-                            state = { store.timing },
-                            labels = rememberCurrentWhileActive(destinationActive) { coldLabels },
-                            active = destinationActive,
-                            onRequestParticipants = telemetry::requestParticipants,
-                            // A tapped row's laps sheet: read by the sheet itself.
-                            lapHistory = { store.driverLapHistory },
-                            fastestLapCar = { store.raceEvents.lastOrNull { it.code == "FTLP" }?.carIndex },
-                            onRequestLapHistory = telemetry::requestDriverLapHistory,
-                        )
+                        AppScreen.TIMING -> OpeningGate { Column(Modifier.fillMaxSize()) {
+                            // Timing 4: with a second file open, a file switch picks whose tower shows.
+                            var timingFile by rememberSaveable { mutableIntStateOf(0) }
+                            val labels = secondary.labels
+                            val showB = secondary.open && timingFile == 1
+                            if (secondary.open && labels != null) {
+                                FileSwitch(
+                                    labels,
+                                    timingFile,
+                                    { timingFile = it },
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    detailA = followedDetail(store),
+                                    detailB = followedDetail(secondary.store),
+                                )
+                            }
+                            val tower = if (showB) secondary.store else store
+                            key(showB) {
+                                TimingScreen(
+                                    // Read by the page itself: reading it here would recompose
+                                    // this whole switcher on every timing row.
+                                    state = { tower.timing },
+                                    labels = rememberCurrentWhileActive(destinationActive) { coldLabels },
+                                    active = destinationActive,
+                                    onRequestParticipants = telemetry::requestParticipants,
+                                    // A tapped row's laps sheet: read by the sheet itself.
+                                    lapHistory = { tower.driverLapHistory },
+                                    fastestLapCar = { tower.raceEvents.lastOrNull { it.code == "FTLP" }?.carIndex },
+                                    onRequestLapHistory = if (showB) telemetry::requestSecondaryLapHistory else telemetry::requestDriverLapHistory,
+                                )
+                            }
+                        } }
                         AppScreen.TYRES -> TyresScreen(
+                            secondaryDisplay = { tyreDisplay(secondary.store.cold) }.takeIf { secondary.open },
+                            fileLabels = secondary.labels.takeIf { secondary.open },
                             display = { tyreRows },
                             store = store,
                             graphs = telemetry.graphs,
@@ -399,6 +480,8 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                             store = store,
                             analysis = telemetry.analysis,
                             active = destinationActive,
+                            secondary = secondary.store.takeIf { secondary.open },
+                            fileLabels = secondary.labels.takeIf { secondary.open },
                         )
                         AppScreen.SETTINGS -> SettingsScreen(
                             settings = rememberCurrentWhileActive(destinationActive) { store.settings },
@@ -439,6 +522,7 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                         AppScreen.DATA_TABLES -> DataTablesScreen(telemetry.graphs)
                     }
                 }
+              }
 
                 val disconnected = store.settings.source == PairedTelemetryClient.SOURCE_PAIRED &&
                     (store.sourceStatus.state == "error" || store.sourceStatus.state == "disconnected" ||
@@ -475,9 +559,10 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
 
             // The hidden player: on the navigation bar in portrait; along the
             // screen's edge in landscape, under the navigation bar when that is up.
-            if (isPrimary && localRecording != null && !playerOpen) {
-                PlayerStrip(
+            if (isPrimary && localRecording != null && !playerOpen && secondary.open) {
+                MergedPlayerStrip(
                     store,
+                    secondary,
                     onPlay = telemetry::playbackPlay,
                     onPause = telemetry::playbackPause,
                     onOpen = {
@@ -486,6 +571,28 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = playerBottom),
                 )
+            } else if (isPrimary && localRecording != null && !playerOpen) {
+                Column(Modifier.align(Alignment.BottomCenter).padding(bottom = playerBottom)) {
+                    PlayerStrip(
+                        store,
+                        onPlay = telemetry::playbackPlay,
+                        onPause = telemetry::playbackPause,
+                        onOpen = {
+                            playerOpen = true
+                            landscapeChromeVisible = false
+                        },
+                        opening = sourceOpening,
+                    )
+                    // Compare 2: B's chip, loading, in the file row it will have.
+                    if (secondary.rowShown) {
+                        FilesRow(
+                            store,
+                            secondary,
+                            store.playbackSelectedLap,
+                            Modifier.fillMaxWidth().height(FilesRowHeight).background(MaterialTheme.colorScheme.surfaceContainer),
+                        )
+                    }
+                }
             }
             if (landscape) {
                 AnimatedVisibility(
@@ -536,6 +643,45 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
         }
     }
 
+    if (compareOpen && localRecording != null) {
+        RecordingsSheet(
+            openTitle = localRecording,
+            foldersVersion = foldersVersion,
+            onOpen = { file ->
+                compareOpen = false
+                val playing = telemetry.playingFile
+                val other = playing?.trackId != null && file.trackId != null && playing.trackId != file.trackId
+                if (other) circuitWarning = file else telemetry.openSecondary(file)
+            },
+            onAddFolder = { folderLauncher.launch(RecordingLibrary.folderPickerIntent()) },
+            onRemoveFolder = { folder ->
+                RecordingLibrary.removeFolder(appContext, folder)
+                foldersVersion++
+            },
+            onDismiss = { compareOpen = false },
+            comparing = true,
+        )
+    }
+    circuitWarning?.let { file ->
+        // Circuit 1: a recording from another circuit asks before it loads.
+        AlertDialog(
+            onDismissRequest = { circuitWarning = null },
+            title = { Text("Different circuit") },
+            text = {
+                Text(
+                    "${file.trackName ?: "This recording"} is a different circuit from " +
+                        "${telemetry.playingFile?.trackName ?: "the one playing"}, so its laps won't line up with the recording playing.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { circuitWarning = null }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    circuitWarning = null
+                    telemetry.openSecondary(file)
+                }) { Text("Load anyway") }
+            },
+        )
+    }
     if (recordingsOpen) {
         RecordingsSheet(
             openTitle = localRecording,
@@ -554,15 +700,40 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
     }
     if (menuOpen) {
         val status = store.sourceStatus
+        val labels = secondary.labels
+        val fileB = secondary.file
         AppMenuSheet(
             source = when {
+                localRecording != null && fileB != null && labels != null ->
+                    MenuSource.Comparing(localRecording, labels.dateA, fileB.title, labels.dateB)
                 localRecording != null -> MenuSource.Recording(localRecording)
                 paired -> MenuSource.Desktop(store.settings.desktopName, status.state, status.detail)
                 else -> MenuSource.Direct
             },
             driver = selectedDriverName?.takeIf { paired || localRecording != null }?.let { name ->
-                MenuDriver(name, driverRestricted, onPick = { driverPickerOpen = true }.takeIf { localRecording != null })
+                MenuDriver(
+                    name,
+                    driverRestricted,
+                    onPick = { driverPickerOpen = true }.takeIf { localRecording != null },
+                    fileDate = labels?.dateA?.takeIf { fileB != null },
+                    fileColor = FileAColor,
+                )
             },
+            secondDriver = if (fileB != null && labels != null) {
+                MenuDriver(
+                    secondaryDriverName(secondary) ?: "Driver",
+                    // Only file A's engine states the restriction: B's row says nothing rather than "unknown".
+                    secondary.store.selectedDriverRestricted ?: false,
+                    onPick = { secondaryDriverPickerOpen = true },
+                    fileDate = labels.dateB,
+                    fileColor = FileBColor,
+                )
+            } else {
+                null
+            },
+            onCompare = { compareOpen = true }.takeIf { localRecording != null },
+            onCloseSecondary = telemetry::closeSecondary,
+            onSwapFiles = telemetry::swapFiles,
             onOpenRecordings = { recordingsOpen = true },
             onCloseRecording = telemetry::closeRecording,
             onReconnect = telemetry::reconnect,
@@ -588,6 +759,16 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
     }
     // Shown whatever the source is doing; the user decides (Remind me later keeps the session).
     AppUpdater.available?.let { update -> UpdateDialog(update, AppUpdater.progress) }
+    if (secondaryDriverPickerOpen && secondary.file != null) {
+        DriverPicker(
+            store = secondary.store,
+            onPick = { index ->
+                secondaryDriverPickerOpen = false
+                telemetry.setSecondaryDriver(index)
+            },
+            onDismiss = { secondaryDriverPickerOpen = false },
+        )
+    }
     if (driverPickerOpen && localRecording != null) {
         DriverPicker(
             store = store,
@@ -602,6 +783,20 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
 
 @Composable
 private fun RecordingPlayer(telemetry: TelemetryController, onHide: () -> Unit, modifier: Modifier) {
+    if (telemetry.secondary.open) {
+        MergedPlayerSheet(
+            store = telemetry.store,
+            secondary = telemetry.secondary,
+            onPlay = telemetry::playbackPlay,
+            onPause = telemetry::playbackPause,
+            onSeek = telemetry::playbackSeekMerged,
+            onSpeed = telemetry::playbackSetSpeed,
+            onClose = telemetry::closeRecording,
+            onHide = onHide,
+            modifier = modifier,
+        )
+        return
+    }
     PlayerSheet(
         store = telemetry.store,
         onPlay = telemetry::playbackPlay,
@@ -660,6 +855,9 @@ private fun DriverPicker(store: TelemetryStore, onPick: (Int) -> Unit, onDismiss
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** The driver followed in file B, by name, as B's own rows name them. */
+private fun secondaryDriverName(secondary: SecondaryState): String? = secondary.store.selectedDriverName
 
 /** Avoids recomposing an outgoing AnimatedContent destination with live data. */
 @Composable

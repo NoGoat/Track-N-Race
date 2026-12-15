@@ -32,6 +32,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace tnrp::detail {
@@ -114,6 +116,27 @@ uint64_t tellFile(std::FILE* f) {
 }
 bool readAt(std::FILE* f, uint64_t offset, void* p, size_t n) {
     return seekFile(f, offset) && (n == 0 || std::fread(p, 1, n, f) == n);
+}
+// readAt() for a few bytes among many scattered reads, such as each chunk's
+// prefix at open: a positioned read of just those bytes, where a seek and a
+// buffered read would refill the whole stdio buffer for every one. Reads the
+// same bytes; it leaves the stream's position and buffer alone.
+bool readSmallAt(std::FILE* f, uint64_t offset, void* p, size_t n) {
+#ifndef _WIN32
+    const int fd = f ? fileno(f) : -1;
+    if (fd >= 0 && offset <= static_cast<uint64_t>(std::numeric_limits<off_t>::max())) {
+        auto* out = static_cast<char*>(p);
+        size_t done = 0;
+        while (done < n) {
+            const ssize_t got = ::pread(fd, out + done, n - done, static_cast<off_t>(offset + done));
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0) return false;
+            done += static_cast<size_t>(got);
+        }
+        return true;
+    }
+#endif
+    return readAt(f, offset, p, n);
 }
 bool rangeOk(uint64_t size, uint64_t offset, uint64_t bytes) {
     return offset <= size && bytes <= size - offset;
@@ -3491,7 +3514,7 @@ bool TnrdV6Archive::open(const std::string& path, HeaderRow& headerOut, std::str
             fail(errorOut, "invalid V6 chunk directory"); close(); return false;
         }
         std::array<uint8_t, CHUNK_PREFIX_SIZE> prefix{};
-        if (!readAt(impl_->file, chunk.offset - CHUNK_PREFIX_SIZE, prefix.data(), prefix.size()) ||
+        if (!readSmallAt(impl_->file, chunk.offset - CHUNK_PREFIX_SIZE, prefix.data(), prefix.size()) ||
             get32(prefix.data()) != CHUNK_MAGIC || prefix[4] != chunk.driverIndex || prefix[5] != chunk.typeId ||
             prefix[6] != chunk.flags ||
             prefix[7] != static_cast<uint8_t>(chunk.phase) || get32(prefix.data() + 8) != chunk.lapId ||
@@ -3524,7 +3547,7 @@ bool TnrdV6Archive::open(const std::string& path, HeaderRow& headerOut, std::str
             fail(errorOut, "invalid V6 shared-record index"); close(); return false;
         }
         std::array<uint8_t, CHUNK_PREFIX_SIZE> prefix{};
-        if (!readAt(impl_->file, stored.offset - CHUNK_PREFIX_SIZE, prefix.data(), prefix.size()) ||
+        if (!readSmallAt(impl_->file, stored.offset - CHUNK_PREFIX_SIZE, prefix.data(), prefix.size()) ||
             get32(prefix.data()) != SHARED_MAGIC || prefix[4] != static_cast<uint8_t>(stored.phase) ||
             get64(prefix.data() + 8) != stored.compressedSize ||
             get64(prefix.data() + 16) != stored.uncompressedSize || get32(prefix.data() + 24) != stored.checksum) {
@@ -3532,7 +3555,7 @@ bool TnrdV6Archive::open(const std::string& path, HeaderRow& headerOut, std::str
         }
         std::vector<uint8_t> compressed(stored.compressedSize);
         std::string plain(stored.uncompressedSize, '\0');
-        if (!readAt(impl_->file, stored.offset, compressed.data(), compressed.size())) {
+        if (!readSmallAt(impl_->file, stored.offset, compressed.data(), compressed.size())) {
             fail(errorOut, "could not read V6 shared record"); close(); return false;
         }
         const uint8_t type = prefix[5];
@@ -4013,13 +4036,23 @@ bool TnrdV6Archive::rowsForLapRange(uint32_t lap, float from, float to, V6RowTyp
         return std::tie(a.sessionTime, a.sequence, a.sourceOffset) < std::tie(b.sessionTime, b.sequence, b.sourceOffset);
     }); return true;
 }
+std::map<uint32_t, std::vector<size_t>> TnrdV6Archive::playbackLapChunks(uint8_t type) const {
+    std::map<uint32_t, std::vector<size_t>> out;
+    for (size_t i = 0; i < impl_->v6Chunks.size(); ++i) {
+        const auto& chunk = impl_->v6Chunks[i];
+        if (chunk.typeId != type || chunk.driverIndex != impl_->playback) continue;
+        const auto found = impl_->lapById.find(chunk.lapId);
+        if (found == impl_->lapById.end() ||
+            impl_->lapSummaries[found->second].phase != impl_->exposed) continue;
+        out[impl_->lapSummaries[found->second].lapNumber].push_back(i);
+    }
+    return out;
+}
 bool TnrdV6Archive::lapFields(uint32_t lap, const std::vector<uint8_t>& types, float from, float to,
                               V6LapFields& out, std::string* errorOut) {
-    out = {};
     const std::set<uint8_t> wanted(types.begin(), types.end());
     // The chunks rowsForLap() reads for this lap, kept to these types.
-    std::vector<std::shared_ptr<const ChunkData>> held;
-    std::vector<const V6ChunkInfo*> infos;
+    std::vector<size_t> chunks;
     for (size_t i = 0; i < impl_->v6Chunks.size(); ++i) {
         const auto& chunk = impl_->v6Chunks[i];
         const auto found = impl_->lapById.find(chunk.lapId);
@@ -4027,10 +4060,22 @@ bool TnrdV6Archive::lapFields(uint32_t lap, const std::vector<uint8_t>& types, f
             found == impl_->lapById.end() ||
             impl_->lapSummaries[found->second].phase != impl_->exposed ||
             impl_->lapSummaries[found->second].lapNumber != lap) continue;
+        chunks.push_back(i);
+    }
+    return lapFieldsOfChunks(chunks, from, to, out, errorOut);
+}
+bool TnrdV6Archive::lapFieldsOfChunks(const std::vector<size_t>& chunks, float from, float to,
+                                      V6LapFields& out, std::string* errorOut,
+                                      const std::vector<std::string_view>* only) {
+    out = {};
+    std::vector<std::shared_ptr<const ChunkData>> held;
+    std::vector<const V6ChunkInfo*> infos;
+    for (const size_t i : chunks) {
+        if (i >= impl_->v6Chunks.size()) continue;
         std::shared_ptr<const ChunkData> data;
         if (!impl_->load(i, data, errorOut)) return false;
         held.push_back(std::move(data));
-        infos.push_back(&chunk);
+        infos.push_back(&impl_->v6Chunks[i]);
     }
     struct Order { float time; uint64_t sequence; uint32_t row; size_t index; };
     std::vector<Order> order;
@@ -4038,34 +4083,48 @@ bool TnrdV6Archive::lapFields(uint32_t lap, const std::vector<uint8_t>& types, f
     for (size_t c = 0; c < held.size(); ++c) {
         const auto& table = held[c]->table;
         const auto& chunk = *infos[c];
-        std::vector<uint32_t> columnName(table.columns.size());
-        for (size_t k = 0; k < table.columns.size(); ++k) {
-            const auto [it, inserted] = nameIds.try_emplace(table.columns[k].name, static_cast<uint32_t>(out.names.size()));
-            if (inserted) out.names.push_back(table.columns[k].name);
-            columnName[k] = it->second;
+        // Each column's name index and role, decided once per chunk.
+        struct Use {
+            const ColumnarChunk::Column* column;
+            uint32_t name;
+            bool keep;       // its value goes into fields
+            bool sets;       // the tyre-sets Json column
+            bool available;  // the {"available":false} flag
+        };
+        std::vector<Use> uses;
+        uses.reserve(table.columns.size());
+        for (const auto& column : table.columns) {
+            const auto [it, inserted] = nameIds.try_emplace(column.name, static_cast<uint32_t>(out.names.size()));
+            if (inserted) out.names.push_back(column.name);
+            const bool keep = !only || std::find(only->begin(), only->end(), std::string_view(column.name)) != only->end();
+            uses.push_back({&column, it->second, keep, column.name == "sets", column.name == "available"});
         }
         for (uint32_t row = 0; row < table.time.size(); ++row) {
             const float time = table.time[row];
             if (time < from || time > to) continue;
             V6LapFields::Row entry{time, chunk.typeId, false, false, true,
                                    static_cast<uint32_t>(out.fields.size()), 0};
-            for (size_t k = 0; k < table.columns.size(); ++k) {
-                const auto& column = table.columns[k];
+            // A column left out still sets the row's flags: they describe the whole row.
+            for (const Use& use : uses) {
+                const auto& column = *use.column;
                 if (!column.has(row)) continue;
                 switch (column.kind) {
                     case ColumnKind::Json:
-                        if (column.name == "sets") entry.sets = true;
+                        if (use.sets) entry.sets = true;
                         continue;
                     case ColumnKind::Bool:
-                        if (column.name == "available" && column.ints[row] == 0) entry.unavailable = true;
-                        out.fields.push_back({columnName[k], false, column.ints[row] ? 1.0 : 0.0});
+                        if (use.available && column.ints[row] == 0) entry.unavailable = true;
+                        if (!use.keep) continue;
+                        out.fields.push_back({use.name, false, column.ints[row] ? 1.0 : 0.0, true});
                         break;
                     case ColumnKind::Int:
-                        out.fields.push_back({columnName[k], false, static_cast<double>(column.ints[row])});
+                        if (!use.keep) continue;
+                        out.fields.push_back({use.name, false, static_cast<double>(column.ints[row])});
                         break;
                     case ColumnKind::Float32: case ColumnKind::Float64: case ColumnKind::Decimal:
                         if (!std::isfinite(column.reals[row])) entry.finite = false;
-                        out.fields.push_back({columnName[k], true, column.reals[row]});
+                        if (!use.keep) continue;
+                        out.fields.push_back({use.name, true, column.reals[row]});
                         break;
                 }
                 ++entry.count;

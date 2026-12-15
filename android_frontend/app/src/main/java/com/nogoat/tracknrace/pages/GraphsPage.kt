@@ -296,6 +296,7 @@ internal fun GraphsScreen(
             }
         }
         HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 0) { page ->
+          OpeningGate {
             when (GraphsTab.entries[page]) {
                 GraphsTab.SPEED -> SpeedTab(store, graphs, active && current == page, tableOf(GraphsTab.SPEED), editing)
                 GraphsTab.INPUTS -> InputsTab(store, graphs, active && current == page, tableOf(GraphsTab.INPUTS), editing)
@@ -303,6 +304,7 @@ internal fun GraphsScreen(
                 GraphsTab.MISC -> MiscTab(store, graphs, active && current == page, tableOf(GraphsTab.MISC), editing)
                 GraphsTab.TRENDS -> TrendsTab(store, graphs, active && current == page, editing)
             }
+          }
         }
     }
 }
@@ -1130,6 +1132,8 @@ private fun TrendsTab(store: TelemetryStore, graphs: GraphsController, active: B
     val colors = remember(isDark) { TrendColors(isDark) }
     // Changes only when a lap completes or its figures do.
     val data = remember(graphs) { derivedStateOf(structuralEqualityPolicy()) { graphs.trendData() } }
+    // Trends 4: file B's laps, drawn faded beneath A's.
+    val dataB = remember(graphs) { derivedStateOf(structuralEqualityPolicy()) { graphs.secondaryTrendData() } }
     // Landscape has the width for the desktop's combined chart; portrait gives each its own.
     val charts = remember(isDark, landscape, colors) {
         if (landscape) listOf(trendTyreWearSpec(isDark, TREND_CHART_IDS[4], trendOverlay(data, colors)))
@@ -1146,7 +1150,7 @@ private fun TrendsTab(store: TelemetryStore, graphs: GraphsController, active: B
             val divider = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             @Composable
             fun Trend(spec: LapTrendSpec, modifier: Modifier) =
-                LapTrendChart(spec, data, windowFor(graphs, spec.id, TREND_WINDOWS), board, { rangePicker = spec }, modifier)
+                LapTrendChart(spec, data, windowFor(graphs, spec.id, TREND_WINDOWS), board, { rangePicker = spec }, modifier, dataB)
             // Four charts stacked, each the full width, less those Edit layout hides.
             val shownSpecs = lapSpecs.filter { graphs.showsChart(it.id) }
             val wearShown = graphs.showsChart(charts[0].id)
@@ -1186,6 +1190,7 @@ private fun LapTrendChart(
     board: ReadoutBoard,
     onRange: () -> Unit,
     modifier: Modifier,
+    dataB: State<TrendData?>? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dim = colors.onSurfaceVariant
@@ -1198,6 +1203,15 @@ private fun LapTrendChart(
     val style = PlotStyle(colors.outlineVariant.copy(alpha = 0.35f), dim, colors.outline, colors.inverseSurface, colors.inverseOnSurface, labelPaint, emptyPaint, yGutter)
     var inspectLap by remember { mutableStateOf<Int?>(null) }
     val laps = remember(window) { derivedStateOf(structuralEqualityPolicy()) { data.value.lapsFor(window) } }
+    // B's laps over the laps A shows, so both share one lap axis.
+    val lapsB = remember(window, dataB) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val shown = laps.value
+            val b = dataB?.value
+            if (b == null || shown.isEmpty()) emptyList()
+            else b.laps.filter { it.lap in shown.first().lap..shown.last().lap }
+        }
+    }
     NeedYGutter(spec.id, labelPaint) {
         val shown = laps.value
         if (shown.isEmpty()) emptyList() else spec.range(shown).let { (min, max) -> trendTicks(min, max).map(spec.tick) }
@@ -1216,7 +1230,18 @@ private fun LapTrendChart(
             tokens = {
                 val shown = laps.value
                 val lap = inspectLap?.let { number -> shown.firstOrNull { it.lap == number } } ?: shown.lastOrNull()
-                if (lap == null) emptyList() else listOf(HeaderToken(spec.valueText(lap), spec.series.color, lapLabel(lap, data.value)))
+                val other = lap?.let { a -> lapsB.value.firstOrNull { it.lap == a.lap } }
+                if (lap == null) {
+                    emptyList()
+                } else {
+                    listOf(
+                        HeaderToken(
+                            spec.valueText(lap), spec.series.color, lapLabel(lap, data.value),
+                            detail = other?.let { "vs ${spec.valueText(it)}" },
+                            detailColor = spec.series.color.copy(alpha = COMPARISON_ALPHA),
+                        ),
+                    )
+                }
             },
         )
         Box(
@@ -1252,8 +1277,8 @@ private fun LapTrendChart(
                     }
                 },
         ) {
-            Spacer(Modifier.fillMaxSize().staticLayer().drawBehind { drawLapTrend(spec, laps.value, null, style, PlotLayer.AXES) })
-            Spacer(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawLapTrend(spec, laps.value, null, style, PlotLayer.LINES) })
+            Spacer(Modifier.fillMaxSize().staticLayer().drawBehind { drawLapTrend(spec, laps.value, null, style, PlotLayer.AXES, lapsB.value) })
+            Spacer(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawLapTrend(spec, laps.value, null, style, PlotLayer.LINES, lapsB.value) })
             Spacer(Modifier.fillMaxSize().graphicsLayer().drawBehind {
                 val lap = inspectLap ?: return@drawBehind
                 drawLapTrend(spec, laps.value, lap, style, PlotLayer.OVERLAY)
@@ -1263,7 +1288,14 @@ private fun LapTrendChart(
 }
 
 /** A per-lap trend chart's [layer]: axes and lap labels, the joined values, or the lap being read. */
-private fun DrawScope.drawLapTrend(spec: LapTrendSpec, laps: List<TrendLap>, inspectLap: Int?, style: PlotStyle, layer: PlotLayer) {
+private fun DrawScope.drawLapTrend(
+    spec: LapTrendSpec,
+    laps: List<TrendLap>,
+    inspectLap: Int?,
+    style: PlotStyle,
+    layer: PlotLayer,
+    lapsB: List<TrendLap> = emptyList(),
+) {
     val left = style.gutter.px
     val top = PLOT_PAD_DP * density
     val bottom = size.height - X_AXIS_DP * density
@@ -1272,7 +1304,7 @@ private fun DrawScope.drawLapTrend(spec: LapTrendSpec, laps: List<TrendLap>, ins
         if (layer == PlotLayer.AXES) drawEmpty(floatArrayOf(left, top, size.width, bottom), style)
         return
     }
-    val (min, max) = spec.range(laps)
+    val (min, max) = spec.range(laps + lapsB)
     val area = PlotArea(left, top, size.width, bottom, min, max)
     val first = laps.first().lap - 0.5
     val span = laps.last().lap + 0.5 - first
@@ -1301,6 +1333,27 @@ private fun DrawScope.drawLapTrend(spec: LapTrendSpec, laps: List<TrendLap>, ins
             }
         }
         PlotLayer.LINES -> {
+            if (lapsB.isNotEmpty()) {
+                // File B faded beneath, as a comparison lap is drawn.
+                val faded = spec.series.color.copy(alpha = COMPARISON_ALPHA)
+                val pathB = Path()
+                var joinedB = false
+                for (lap in lapsB) {
+                    val value = spec.series.value(lap)
+                    if (value == null || !value.isFinite()) {
+                        joinedB = false
+                        continue
+                    }
+                    val point = Offset(xPx(lap.lap.toDouble()), area.yPx(value))
+                    if (joinedB) pathB.lineTo(point.x, point.y) else pathB.moveTo(point.x, point.y)
+                    joinedB = true
+                }
+                drawPath(pathB, faded, style = Stroke(width = 1f * density, join = StrokeJoin.Round))
+                for (lap in lapsB) {
+                    val value = spec.series.value(lap) ?: continue
+                    if (value.isFinite()) drawCircle(faded, (LAP_DOT_RADIUS_DP - 0.5f) * density, Offset(xPx(lap.lap.toDouble()), area.yPx(value)))
+                }
+            }
             val path = Path()
             var joined = false
             val color = spec.series.color
@@ -1501,6 +1554,7 @@ private fun ChartsTab(
                         if (!window.isDistance) continue
                         add(graphs.currentLap(family))
                         if (window.hasComparison) add(graphs.comparisonLap(family, window, id))
+                        else graphs.syncSecondary(family, graphs.currentLap(family))
                     }
                     for ((_, window) in windows) if (window.isSpan) addAll(graphs.spanLaps(window))
                 }.filter { it > 0 }.distinct()
@@ -2194,7 +2248,11 @@ private fun lapFrame(
     val currentLap = graphs.currentLap(family)
     val current = graphs.lapTrace(family, currentLap)
     val comparisonLap = if (window.hasComparison) graphs.comparisonLap(family, window, chartId) else 0
-    val comparison = if (comparisonLap > 0 && comparisonLap != currentLap) graphs.lapTrace(family, comparisonLap) else null
+    // Charts 5: with a second file open, a lap without a comparison of its own
+    // draws file B's same lap faded beneath it, as a comparison lap is drawn.
+    val comparison = if (comparisonLap > 0 && comparisonLap != currentLap) graphs.lapTrace(family, comparisonLap)
+    else if (window.isDistance && graphs.secondaryOpen) graphs.secondaryLapTrace(family, currentLap)
+    else null
     val playback = store.playbackCatalog.active
     val cutoff = if (playback) right - graphs.lapStartTime(currentLap) else Double.POSITIVE_INFINITY
     var trackLength = store.knownTrackLengthM()

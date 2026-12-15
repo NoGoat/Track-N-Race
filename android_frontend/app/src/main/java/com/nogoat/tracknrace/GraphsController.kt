@@ -101,6 +101,8 @@ internal class GraphsController(
     /** Asks the listening engine for the open page's history, so many seconds back or all of it when infinite; false when not listening for the game. */
     private val liveHistoryRequester: (Double) -> Boolean,
     private val lapRequester: (Long, Int, Collection<String>) -> Boolean,
+    /** File B's laps (the second-file comparison), from B's own reader. */
+    private val secondaryLapRequester: (Long, Int, Collection<String>) -> Boolean = { _, _, _ -> false },
 ) {
     private data class Pending(
         val family: GraphFamily,
@@ -108,6 +110,7 @@ internal class GraphsController(
         val generation: Long,
         val fuelOnly: Boolean,
         val sentAt: Long,
+        val secondary: Boolean = false,
     )
 
     private class SpanCache(val laps: List<Int>, val version: Int, val series: RecordedSeries)
@@ -148,6 +151,76 @@ internal class GraphsController(
     private var liveFamilies = emptyList<GraphFamily>()
     private var liveEpochs = emptyList<Int>()
     private var liveWindow = 0.0
+
+    // File B's laps by family (Charts 5: drawn faded under A's same lap); main thread only.
+    private val secondaryLaps = GraphFamily.entries.associateWith { LinkedHashMap<Int, LapTrace>() }
+    private val secondarySentAt = HashMap<Pair<GraphFamily, Int>, Long>()
+    private var secondaryGeneration = 0L
+
+    /** Whether a second file is open, so charts draw B's lap; set by the controller. */
+    var secondaryOpen by mutableStateOf(false)
+        private set
+
+    /** File B's store while it is open, for Trends 4. */
+    var secondaryStore: TelemetryStore? = null
+
+    /**
+     * File B's completed laps up to B's place on the timeline, with their ERS
+     * figures (Trends 4: drawn faded under A's), or null without B.
+     */
+    fun secondaryTrendData(): TrendData? {
+        val b = secondaryStore?.takeIf { secondaryOpen } ?: return null
+        val catalog = b.playbackCatalog
+        b.playbackSelectedLap
+        val measures = b.lapMeasures
+        val cursor = b.latestPlaybackCursorTime()
+        val laps = catalog.laps
+            .filter { it.startSessionTime.isFinite() && it.endSessionTime.isFinite() && it.lapTimeMs > 0 && (!cursor.isFinite() || it.endSessionTime <= cursor) }
+            .sortedBy { it.startSessionTime }
+        // B's stint: back from its newest lap while the compound is unchanged.
+        var stintLap = laps.firstOrNull()?.lapNumber ?: 1
+        for (index in laps.indices.reversed()) {
+            if (index > 0 && laps[index - 1].tyreCompound != laps[index].tyreCompound) {
+                stintLap = laps[index].lapNumber
+                break
+            }
+        }
+        return TrendData(
+            laps.map { lap ->
+                val measure = measures[lap.lapNumber]
+                TrendLap(lap.lapNumber, lap.startSessionTime, lap.endSessionTime, lap.lapTimeMs, null, measure?.deployedMj, measure?.harvestedMj)
+            },
+            stintLap,
+            catalog.fastestLap,
+        )
+    }
+
+    /** File B opened or closed: its laps start over. */
+    fun onSecondaryChanged(open: Boolean) {
+        secondaryGeneration++
+        secondaryLaps.values.forEach { it.clear() }
+        secondarySentAt.clear()
+        secondaryOpen = open
+        lapsVersion++
+    }
+
+    /** File B's lap [lapNumber] of [family], or null until it arrives ([syncSecondary] asks for it). */
+    fun secondaryLapTrace(family: GraphFamily, lapNumber: Int): LapTrace? =
+        if (secondaryOpen && lapNumber > 0) secondaryLaps.getValue(family)[lapNumber] else null
+
+    /** Main thread, on the slow tick: fetches file B's [lapNumber] of [family] when not held. */
+    fun syncSecondary(family: GraphFamily, lapNumber: Int) {
+        if (!secondaryOpen || lapNumber <= 0) return
+        if (secondaryLaps.getValue(family).containsKey(lapNumber)) return
+        val now = SystemClock.elapsedRealtime()
+        val key = family to lapNumber
+        val sent = secondarySentAt[key]
+        if (sent != null && now - sent < LAP_REQUEST_RETRY_MS) return
+        secondarySentAt[key] = now
+        val requestId = requestIds.incrementAndGet()
+        inFlight[requestId] = Pending(family, lapNumber, secondaryGeneration, fuelOnly = false, sentAt = now, secondary = true)
+        if (!secondaryLapRequester(requestId, lapNumber, families.getValue(family).channels)) inFlight.remove(requestId)
+    }
 
     /** Bumped when a recorded lap arrives, so a chart drawing it redraws. */
     var lapsVersion by mutableIntStateOf(0)
@@ -544,6 +617,15 @@ internal class GraphsController(
     }
 
     private fun install(pending: Pending, lap: LapTrace?) {
+        if (pending.secondary) {
+            if (pending.generation != secondaryGeneration || lap == null) return
+            val laps = secondaryLaps.getValue(pending.family)
+            laps.remove(pending.lapNumber)
+            laps[pending.lapNumber] = lap
+            while (laps.size > MIN_CACHED_LAPS) laps.remove(laps.keys.first())
+            lapsVersion++
+            return
+        }
         // A different recording or driver since; an empty reply is asked again later.
         if (pending.generation != generation || lap == null) return
         if (pending.fuelOnly) {

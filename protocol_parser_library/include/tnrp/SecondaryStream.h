@@ -63,9 +63,15 @@ public:
     SecondaryStream(const SecondaryStream&) = delete;
     SecondaryStream& operator=(const SecondaryStream&) = delete;
 
-    // Loads B (blocking: call off the UI thread). False when it did not open.
-    bool open(const std::string& path);
+    // Loads B (blocking: call off the UI thread). False when it did not open;
+    // [error] then says why. [header]: B's header, when it opened.
+    bool open(const std::string& path, HeaderRow* header = nullptr, std::string* error = nullptr);
     void close();
+
+    // Runs [read] with B's reader under the stream's lock, so B's lap reads
+    // (charts, Analysis, lap pickers) use the reader that streams it instead
+    // of loading B a second time. False, without calling it, when B is not loaded.
+    bool readRecording(const std::function<void(const TnrdReader&)>& read);
 
     // B's session time at the playhead (the engine's merged clock).
     void setTarget(float t) { target_.store(std::isfinite(t) ? t : NAN); }

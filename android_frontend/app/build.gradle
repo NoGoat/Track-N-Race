@@ -111,6 +111,11 @@ android {
     buildTypes {
         debug {
             debuggable = true
+            // -PtnrSideBySide installs the debug build as its own app, beside a
+            // release-signed install it could not replace.
+            if (project.hasProperty("tnrSideBySide")) {
+                applicationIdSuffix = ".debug"
+            }
         }
         release {
             // Compose performance should be evaluated with R8 optimization;

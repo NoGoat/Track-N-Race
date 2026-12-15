@@ -16,6 +16,13 @@ internal class NativeTelemetry(
          * memory, valid only until this returns.
          */
         fun onTelemetryHistory(payload: ByteBuffer)
+
+        /**
+         * One tick of file B's rows (the second-file comparison), on the
+         * stream's thread: newline-joined JSON rows and packed hot rows. A
+         * [flush] restates B at a jump: [lapNum] started at [lapStart].
+         */
+        fun onSecondaryBatch(json: String, binary: ByteArray?, flush: Boolean, lapNum: Int, lapStart: Float, time: Float) {}
     }
 
     companion object {
@@ -191,6 +198,56 @@ internal class NativeTelemetry(
             request.currentColor,
             request.comparisonColor,
         )
+
+    // ── The second-file comparison ──────────────────────────────────────────
+    // File B plays beside the open recording on one lap-synced timeline; the
+    // engine owns the merged clock and places B's stream. stop() or a new
+    // recording closes it.
+
+    /** Opens [path] as file B; blocking. {"timeline","catalog","trackId"} or {"error"}. */
+    fun openSecondary(path: String): String = nativeOpenSecondary(path)
+
+    fun closeSecondary() = nativeCloseSecondary()
+
+    /** Whether B streams, the car followed in B (-1: its recorded player), and its longer windows' history. */
+    fun configureSecondary(enabled: Boolean, driver: Int, longMask: Int, longSeconds: Float) =
+        nativeConfigureSecondary(enabled, driver, longMask, longSeconds)
+
+    /** Moves to [mergedTime] seconds on the lap-synced timeline; slow, so off the UI thread. */
+    fun seekMerged(mergedTime: Double, requestId: Long) = nativeSeekMerged(mergedTime, requestId)
+
+    /** File B's [lapData]. */
+    fun secondaryLapData(lapNumber: Int, channels: Array<String>, forCharts: Boolean, driver: Int): String? =
+        nativeSecondaryLapData(lapNumber, channels, forCharts, driver)
+
+    /** The car whose lap-times sheet is open on file B (-1: none). */
+    fun secondaryLapHistoryCar(car: Int) = nativeSecondaryLapHistoryCar(car)
+
+    /** File B's [driverLaps]. */
+    fun secondaryDriverLaps(driver: Int): String? = nativeSecondaryDriverLaps(driver)
+
+    /** A lap delta whose laps may each come from file A or file B. */
+    fun lapDeltaAcross(
+        currentLap: Int, currentB: Boolean, currentDriver: Int,
+        comparisonLap: Int, comparisonB: Boolean, comparisonDriver: Int, sectorDelta: Boolean,
+    ): String? = nativeLapDeltaAcross(currentLap, currentB, currentDriver, comparisonLap, comparisonB, comparisonDriver, sectorDelta)
+
+    @Suppress("unused") // Invoked by JNI on file B's stream thread.
+    private fun onSecondaryBatch(json: String, binary: ByteArray?, flush: Boolean, lapNum: Int, lapStart: Float, time: Float) {
+        listener.onSecondaryBatch(json, binary, flush, lapNum, lapStart, time)
+    }
+
+    private external fun nativeOpenSecondary(path: String): String
+    private external fun nativeCloseSecondary()
+    private external fun nativeConfigureSecondary(enabled: Boolean, driver: Int, longMask: Int, longSeconds: Float)
+    private external fun nativeSeekMerged(mergedTime: Double, requestId: Long)
+    private external fun nativeSecondaryLapData(lapNumber: Int, channels: Array<String>, forCharts: Boolean, driver: Int): String?
+    private external fun nativeSecondaryDriverLaps(driver: Int): String?
+    private external fun nativeSecondaryLapHistoryCar(car: Int)
+    private external fun nativeLapDeltaAcross(
+        currentLap: Int, currentB: Boolean, currentDriver: Int,
+        comparisonLap: Int, comparisonB: Boolean, comparisonDriver: Int, sectorDelta: Boolean,
+    ): String?
 
     @Suppress("unused") // Invoked by JNI on libtnrp worker threads.
     private fun onNativeRow(json: String) {

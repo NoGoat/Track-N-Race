@@ -2,6 +2,10 @@ package com.nogoat.tracknrace
 
 import android.Manifest
 import android.content.Context
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -46,6 +50,7 @@ internal class TelemetryController(
         Thread(runnable, "tnrp-playback-laps").apply { isDaemon = true }
     }
     private val seekIds = AtomicLong()
+    private val main = android.os.Handler(Looper.getMainLooper())
     private val directTelemetry = NativeTelemetry(this)
     private val pairedTelemetry = PairedTelemetryClient(context, this)
     private val discovery = PairDiscovery(context, this)
@@ -59,14 +64,48 @@ internal class TelemetryController(
         ::requestBrakingZones,
         ::requestAnalysisMap,
     )
-    internal val graphs = GraphsController(context, store, ::requestLiveHistory) { requestId, lapNumber, channels ->
-        requestLapData(requestId, -1, lapNumber, channels)
+    internal val graphs = GraphsController(
+        context,
+        store,
+        ::requestLiveHistory,
+        { requestId, lapNumber, channels -> requestLapData(requestId, -1, lapNumber, channels) },
+        ::requestSecondaryLapData,
+    )
+
+    /** File B's lap columns for Charts and Analysis, from B's own reader. */
+    private fun requestSecondaryLapData(requestId: Long, lapNumber: Int, channels: Collection<String>, driver: Int = secondary.driver): Boolean {
+        if (secondaryHandle == null) return false
+        val names = channels.toTypedArray()
+        lapExecutor.execute {
+            val data = directTelemetry.secondaryLapData(lapNumber, names, forCharts = requestId >= GRAPHS_REQUEST_BASE, driver)
+            onLapData("{\"type\":\"lap_data\",\"requestId\":$requestId,\"lapNum\":$lapNumber,\"data\":${data ?: "null"}}")
+        }
+        return true
     }
 
     /** A recording open on the phone; it replaces the game or desktop source. */
     private class OpenRecording(val file: RecordingFile, val handle: RecordingLibrary.Handle)
 
     @Volatile private var playback: OpenRecording? = null
+    // File B of the second-file comparison; its handle stays open while it plays.
+    @Volatile private var secondaryHandle: RecordingLibrary.Handle? = null
+    @Volatile private var secondaryGeneration = 0
+    /**
+     * File B's lap catalogue as opened, with the recorded player's laps. A
+     * recording before TNRD_V6 has no other driver's catalogue, so it answers
+     * that player's driver-laps request.
+     */
+    @Volatile private var secondaryCatalog: String? = null
+
+    /** File B: which file, the lap-synced timeline, and its rows in a store of their own. */
+    internal val secondary = SecondaryState()
+
+    /** The recording open on the phone, or null. */
+    val playingFile: RecordingFile? get() = playback?.file
+
+    /** The recording last asked to open; the pages name it while the source is "opening". Main thread. */
+    var openingFile by androidx.compose.runtime.mutableStateOf<RecordingFile?>(null)
+        private set
     @Volatile private var activePage = PairedTelemetryPage.DASHBOARD
     // The window the listening engine was last asked to refill the open graph
     // page's histories over, for an engine started since; negative for the
@@ -375,9 +414,11 @@ internal class TelemetryController(
      * paired desktop stops until the recording is closed.
      */
     fun openRecording(file: RecordingFile) {
+        dropSecondary()
         val dropped = playback
         playback = null
         val generation = ++sourceGeneration
+        if (Looper.myLooper() == Looper.getMainLooper()) openingFile = file else main.post { openingFile = file }
         store.updateSource("opening", file.title)
         sourceExecutor.execute {
             directTelemetry.stop()
@@ -411,10 +452,135 @@ internal class TelemetryController(
         restartConfiguredSource()
     }
 
-    /** Closes the recording; the game listener or paired desktop resumes. */
+    /** Closes the recording; the game listener or paired desktop resumes. With file B open, B becomes the recording. */
     fun closeRecording() {
+        val b = secondary.file
         if (playback == null) return
+        if (b != null) {
+            openRecording(b)
+            return
+        }
         restartConfiguredSource()
+    }
+
+    // ── The second-file comparison ──────────────────────────────────────────
+
+    /** Opens [file] beside the recording playing, on one lap-synced timeline. */
+    fun openSecondary(file: RecordingFile) {
+        val primary = playback ?: return
+        val generation = ++secondaryGeneration
+        secondary.loading = true
+        // B's chip shows in the player's file row while B is indexed (Compare 2).
+        secondary.pending = file
+        secondary.pendingLabels = FileLabels.of(primary.file.name, file.name)
+        sourceExecutor.execute {
+            if (generation != secondaryGeneration || playback !== primary) return@execute
+            val handle = try {
+                RecordingLibrary.open(context, file)
+            } catch (error: Exception) {
+                failSecondary(file, error.message)
+                return@execute
+            }
+            val result = try {
+                JSONObject(directTelemetry.openSecondary(handle.path))
+            } catch (error: Exception) {
+                JSONObject().put("error", error.message ?: "unknown error")
+            }
+            val error = result.optString("error").ifEmpty { null }
+            val timeline = result.optJSONObject("timeline")?.let(MergedTimeline::parse)
+            if (error != null || timeline == null || generation != secondaryGeneration || playback !== primary) {
+                handle.close()
+                if (generation == secondaryGeneration) failSecondary(file, error ?: "the recordings share no laps")
+                return@execute
+            }
+            secondaryHandle?.close()
+            secondaryHandle = handle
+            val catalog = result.optJSONObject("catalog")?.toString()
+            secondaryCatalog = catalog
+            val labels = FileLabels.of(primary.file.name, file.name)
+            main.post {
+                if (generation != secondaryGeneration) return@post
+                secondary.store.endLocalPlayback()
+                secondary.store.beginLocalPlayback(file.title)
+                catalog?.let(secondary.store::acceptColdRow)
+                secondary.file = file
+                secondary.timeline = timeline
+                secondary.labels = labels
+                secondary.driver = -1
+                secondary.loading = false
+                secondary.pending = null
+                secondary.pendingLabels = null
+                graphs.secondaryStore = secondary.store
+                graphs.onSecondaryChanged(true)
+            }
+        }
+    }
+
+    private fun failSecondary(file: RecordingFile, error: String?) {
+        main.post {
+            secondary.loading = false
+            secondary.pending = null
+            secondary.pendingLabels = null
+            store.showMessage("Could not compare with ${file.title}: ${error ?: "unknown error"}")
+        }
+    }
+
+    /** Closes file B; the recording plays alone again. */
+    fun closeSecondary() {
+        if (secondary.file == null && !secondary.loading) return
+        dropSecondary()
+        sourceExecutor.execute { directTelemetry.closeSecondary() }
+    }
+
+    /** Swaps the files: B becomes the recording and A is compared with it. */
+    fun swapFiles() {
+        val a = playback?.file ?: return
+        val b = secondary.file ?: return
+        openRecording(b)
+        // After the open, on the same queue.
+        sourceExecutor.execute { main.post { openSecondary(a) } }
+    }
+
+    private fun dropSecondary() {
+        ++secondaryGeneration
+        secondaryCatalog = null
+        val handle = secondaryHandle
+        secondaryHandle = null
+        val clear = {
+            secondary.file = null
+            secondary.timeline = null
+            secondary.labels = null
+            secondary.loading = false
+            secondary.pending = null
+            secondary.pendingLabels = null
+            secondary.driver = -1
+            secondary.store.endLocalPlayback()
+            graphs.onSecondaryChanged(false)
+            graphs.secondaryStore = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) clear() else main.post(clear)
+        if (handle != null) sourceExecutor.execute { handle.close() }
+    }
+
+    /** The car followed in file B; -1 for its recorded player. */
+    fun setSecondaryDriver(index: Int) {
+        if (secondary.file == null) return
+        secondary.driver = index
+        playbackCommand { directTelemetry.configureSecondary(true, index, 0, 0f) }
+    }
+
+    /** File B's lap-times sheet for [car]; its laps arrive in B's store. */
+    fun requestSecondaryLapHistory(car: Int) {
+        if (secondary.file == null) return
+        playbackCommand { directTelemetry.secondaryLapHistoryCar(car) }
+    }
+
+    /** Moves to [mergedTime] seconds on the lap-synced timeline; a newer seek overtakes this one. */
+    fun playbackSeekMerged(mergedTime: Double) {
+        if (playback == null) return
+        val id = seekIds.incrementAndGet()
+        directTelemetry.requestSeek(id)
+        playbackExecutor.execute { if (playback != null) directTelemetry.seekMerged(mergedTime, id) }
     }
 
     fun playbackPlay() = playbackCommand { directTelemetry.play() }
@@ -442,7 +608,18 @@ internal class TelemetryController(
      * Lap columns for Analysis or Graphs: from the phone's recording when one
      * is open, else the desktop. [driver] is a car index, -1 the selected driver.
      */
+    /**
+     * File B's car for its reader: -1 for the car B follows as its recorded
+     * player, as file A's laps of the driver playing are read; a recording
+     * before TNRD_V6 has only that car's laps.
+     */
+    private fun readerDriverB(analysisDriver: Int): Int {
+        val index = analysisDriver - FILE_B_DRIVER_BASE
+        return if (secondary.driver < 0 && index == secondary.store.selectedDriverIndex) -1 else index
+    }
+
     private fun requestLapData(requestId: Long, driver: Int, lapNumber: Int, channels: Collection<String>): Boolean {
+        if (driver >= FILE_B_DRIVER_BASE) return requestSecondaryLapData(requestId, lapNumber, channels, readerDriverB(driver))
         if (playback == null) return pairedTelemetry.requestLapData(requestId, lapNumber, channels, driver)
         val names = channels.toTypedArray()
         lapExecutor.execute {
@@ -455,6 +632,21 @@ internal class TelemetryController(
     /** A lap delta: from the phone's recording when one is open, else the desktop. */
     private fun requestLapDelta(request: PlaybackLapDeltaRequest): Boolean {
         if (playback == null) return pairedTelemetry.requestLapDelta(request)
+        val currentB = request.currentDriver >= FILE_B_DRIVER_BASE
+        val comparisonB = request.comparisonDriver >= FILE_B_DRIVER_BASE
+        if (currentB || comparisonB) {
+            val currentDriverB = if (currentB) readerDriverB(request.currentDriver) else -1
+            val comparisonDriverB = if (comparisonB) readerDriverB(request.comparisonDriver) else -1
+            lapExecutor.execute {
+                val data = directTelemetry.lapDeltaAcross(
+                    request.currentLap, currentB, if (currentB) currentDriverB else request.currentDriver,
+                    request.comparisonLap, comparisonB, if (comparisonB) comparisonDriverB else request.comparisonDriver,
+                    request.sectorDelta,
+                )
+                store.acceptColdRow("{\"type\":\"lap_delta\",\"requestId\":${request.requestId},\"data\":${data ?: "null"}}")
+            }
+            return true
+        }
         lapExecutor.execute {
             val data = directTelemetry.lapDelta(
                 request.currentLap,
@@ -471,8 +663,15 @@ internal class TelemetryController(
     /** Another driver's lap catalogue: from the phone's recording when one is open, else the desktop. */
     private fun requestDriverLaps(requestId: Long, driver: Int): Boolean {
         if (playback == null) return pairedTelemetry.requestDriverLaps(requestId, driver)
+        // B's recorded player while B follows it: the car its catalogue's laps are.
+        val playerB = if (secondary.driver < 0) secondary.store.selectedDriverIndex else -1
         lapExecutor.execute {
-            val data = directTelemetry.driverLaps(driver)
+            val data = if (driver >= FILE_B_DRIVER_BASE) {
+                val index = driver - FILE_B_DRIVER_BASE
+                directTelemetry.secondaryDriverLaps(index) ?: secondaryCatalog?.takeIf { index == playerB && playerB >= 0 }
+            } else {
+                directTelemetry.driverLaps(driver)
+            }
             store.acceptColdRow(
                 "{\"type\":\"driver_laps\",\"requestId\":$requestId,\"driverIndex\":$driver,\"data\":${data ?: "null"}}",
             )
@@ -484,7 +683,8 @@ internal class TelemetryController(
     private fun requestBrakingZones(request: BrakingZonesRequest): Boolean {
         if (playback == null) return pairedTelemetry.requestBrakingZones(request)
         lapExecutor.execute {
-            val data = directTelemetry.brakingZones(
+            // A lap of file B: its braking zones are not read yet.
+            val data = if (request.currentDriver >= FILE_B_DRIVER_BASE || request.comparisonDriver >= FILE_B_DRIVER_BASE) null else directTelemetry.brakingZones(
                 request.currentLap,
                 request.comparisonLap,
                 request.currentDriver,
@@ -499,7 +699,8 @@ internal class TelemetryController(
     private fun requestAnalysisMap(request: AnalysisMapRequest): Boolean {
         if (playback == null) return pairedTelemetry.requestAnalysisMap(request)
         lapExecutor.execute {
-            val data = directTelemetry.analysisMap(request)
+            // A lap of file B: its map layers are not painted yet.
+            val data = if (request.currentDriver >= FILE_B_DRIVER_BASE || request.comparisonDriver >= FILE_B_DRIVER_BASE) null else directTelemetry.analysisMap(request)
             store.acceptColdRow("{\"type\":\"analysis_map\",\"requestId\":${request.requestId},\"data\":${data ?: "null"}}")
         }
         return true
@@ -805,6 +1006,25 @@ internal class TelemetryController(
 
     override fun onTelemetryHistory(payload: ByteBuffer) = store.acceptLiveHistory(payload)
 
+    // File B's rows go into its own store exactly as A's rows go into the
+    // app's: a flush restates B at a jump, as A's seek flush does, and B's
+    // place is stated as a playback_state in B's own session time.
+    override fun onSecondaryBatch(json: String, binary: ByteArray?, flush: Boolean, lapNum: Int, lapStart: Float, time: Float) {
+        if (secondaryHandle == null) return
+        val target = secondary.store
+        if (flush) target.acceptColdRow("{\"type\":\"playback_seek_flush\",\"currentLapStart\":$lapStart,\"lapNum\":$lapNum}")
+        var start = 0
+        while (start < json.length) {
+            var end = json.indexOf('\n', start)
+            if (end < 0) end = json.length
+            if (end > start) target.acceptColdRow(json.substring(start, end))
+            start = end + 1
+        }
+        if (binary != null && binary.isNotEmpty()) target.acceptBinary(binary)
+        val playing = store.transportPlaying
+        target.acceptColdRow("{\"type\":\"playback_state\",\"playing\":$playing,\"current_time\":$time,\"start_time\":0,\"total_time\":0}")
+    }
+
     override fun onRow(json: String) = store.acceptColdRow(json)
 
     override fun onBinary(bytes: ByteArray) = store.acceptBinary(bytes)
@@ -905,6 +1125,7 @@ internal class TelemetryController(
     private fun publishSettings() = store.updateSettings(currentSettings())
 
     private fun restartConfiguredSource() {
+        dropSecondary()
         val generation = ++sourceGeneration
         val dropped = playback
         playback = null

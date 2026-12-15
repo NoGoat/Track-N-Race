@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -134,6 +135,7 @@ struct V6LapFields {
         uint32_t name{};
         bool real{};  // a real column, which JSON renders with "%.9g"
         double value{};
+        bool boolean{};  // a Bool column, which JSON renders as true/false
     };
     struct Row {
         float time{};
@@ -333,6 +335,15 @@ public:
     // JSON. Json columns are not carried; a row holding tyre sets is flagged.
     bool lapFields(uint32_t lap, const std::vector<uint8_t>& types, float from, float to,
                    V6LapFields& out, std::string* errorOut);
+    // lapFields() for chunks already chosen: v6Chunks() indices in ascending
+    // order, as playbackLapChunks() lists a lap's. With `only`, the rows
+    // carry just those fields; every column still sets each row's flags.
+    bool lapFieldsOfChunks(const std::vector<size_t>& chunks, float from, float to,
+                           V6LapFields& out, std::string* errorOut,
+                           const std::vector<std::string_view>* only = nullptr);
+    // The chunks lapFields() reads for each lap of the playback driver, for
+    // one type, in one pass over the index: lap number to v6Chunks() indices.
+    std::map<uint32_t, std::vector<size_t>> playbackLapChunks(uint8_t type) const;
     // True when this recording was opened by rebuilding its index from the
     // chunk stream, because the writer was interrupted before writing one.
     // Callers should surface this: the final lap of each driver may be absent.

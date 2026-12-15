@@ -24,6 +24,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import com.nogoat.tracknrace.FileBColor
+import com.nogoat.tracknrace.FileAColor
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -59,6 +67,9 @@ internal sealed interface MenuSource {
 
     /** The game's UDP straight to this phone. */
     data object Direct : MenuSource
+
+    /** Two recordings on one lap-synced timeline (the second-file comparison). */
+    data class Comparing(val titleA: String, val dateA: String, val titleB: String, val dateB: String) : MenuSource
 }
 
 /** The driver the app shows, as the menu sheet's driver row reads it. */
@@ -68,6 +79,9 @@ internal class MenuDriver(
     val restricted: Boolean?,
     /** Opens the driver picker; null where the desktop chooses the driver. */
     val onPick: (() -> Unit)?,
+    /** With two files open: the file this driver is followed in, by its date and colour. */
+    val fileDate: String? = null,
+    val fileColor: Color = Color.Unspecified,
 )
 
 /**
@@ -82,6 +96,12 @@ internal fun AppMenuSheet(
     driver: MenuDriver?,
     onOpenRecordings: () -> Unit,
     onCloseRecording: () -> Unit,
+    /** The driver followed in file B, with two files open. */
+    secondDriver: MenuDriver? = null,
+    /** While a recording plays: offered in Open recording's place. */
+    onCompare: (() -> Unit)? = null,
+    onCloseSecondary: () -> Unit = {},
+    onSwapFiles: () -> Unit = {},
     onReconnect: () -> Unit,
     /** Starts Edit layout on the page behind the sheet; null where the page has none. */
     onEditLayout: (() -> Unit)?,
@@ -99,15 +119,30 @@ internal fun AppMenuSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            SourceCard(
-                source,
-                onCloseRecording = { close(onCloseRecording) },
-                onReconnect = { close(onReconnect) },
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            if (source is MenuSource.Comparing) {
+                ComparingCard(
+                    source,
+                    onCloseA = { close(onCloseRecording) },
+                    onCloseB = { close(onCloseSecondary) },
+                    onSwap = { close(onSwapFiles) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            } else {
+                SourceCard(
+                    source,
+                    onCloseRecording = { close(onCloseRecording) },
+                    onReconnect = { close(onReconnect) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
             Spacer(Modifier.height(8.dp))
             driver?.let { DriverRow(it, it.onPick?.let { pick -> { close(pick) } }) }
-            MenuRow(R.drawable.ic_folder_open, "Open recording", "Play a session saved on this phone") { close(onOpenRecordings) }
+            secondDriver?.let { DriverRow(it, it.onPick?.let { pick -> { close(pick) } }) }
+            if (onCompare != null) {
+                MenuRow(R.drawable.ic_view_split, "Compare with a recording", "Play a second session of this circuit beside it") { close(onCompare) }
+            } else {
+                MenuRow(R.drawable.ic_folder_open, "Open recording", "Play a session saved on this phone") { close(onOpenRecordings) }
+            }
             onEditLayout?.let { edit -> MenuRow(R.drawable.ic_tune, "Edit layout", "Show or hide this page's charts") { close(edit) } }
             MenuRow(R.drawable.ic_settings, "Settings", "Source, pairing and recording") { close(onSettings) }
         }
@@ -152,6 +187,7 @@ private fun SourceCard(source: MenuSource, onCloseRecording: () -> Unit, onRecon
                 }
             }
         }
+        is MenuSource.Comparing -> return
         MenuSource.Direct -> {
             icon = R.drawable.ic_sensors
             heading = "Live"
@@ -209,6 +245,61 @@ private fun SourceCard(source: MenuSource, onCloseRecording: () -> Unit, onRecon
     }
 }
 
+/**
+ * Files 4: with two recordings open, the card names both, each by its date in
+ * its file's colour with its own Close, and swaps them.
+ */
+@Composable
+private fun ComparingCard(
+    source: MenuSource.Comparing,
+    onCloseA: () -> Unit,
+    onCloseB: () -> Unit,
+    onSwap: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh) {
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(
+                    Modifier.size(44.dp).background(colors.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(R.drawable.ic_view_split), contentDescription = null, tint = colors.onPrimaryContainer)
+                }
+                Text(
+                    "COMPARING RECORDINGS",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+                IconButton(onClick = onSwap) {
+                    Icon(painterResource(R.drawable.ic_swap_horiz), contentDescription = "Swap the files", tint = colors.onSurfaceVariant)
+                }
+            }
+            ComparingFile(source.dateA, FileAColor, source.titleA, onCloseA)
+            ComparingFile(source.dateB, FileBColor, source.titleB, onCloseB)
+        }
+    }
+}
+
+@Composable
+private fun ComparingFile(date: String, color: Color, title: String, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(date, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        FilledTonalButton(onClick = onClose) { Text("Close") }
+    }
+}
+
 @Composable
 private fun MenuRow(@DrawableRes icon: Int, title: String, supporting: String, onClick: () -> Unit) {
     ListItem(
@@ -235,7 +326,19 @@ private fun DriverRow(driver: MenuDriver, onPick: (() -> Unit)?) {
     val supporting = listOfNotNull(access, if (onPick == null) "Chosen on the desktop" else null).joinToString(" · ")
     ListItem(
         overlineContent = { Text("Driver") },
-        headlineContent = { Text(driver.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = {
+            Text(
+                buildAnnotatedString {
+                    append(driver.name)
+                    driver.fileDate?.let { date ->
+                        append("  ")
+                        withStyle(SpanStyle(color = driver.fileColor, fontWeight = FontWeight.Medium, fontSize = 13.sp)) { append(date) }
+                    }
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         supportingContent = if (supporting.isEmpty()) null else {
             { Text(supporting) }
         },

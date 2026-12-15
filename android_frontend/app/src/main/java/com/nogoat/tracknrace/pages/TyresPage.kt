@@ -1,5 +1,6 @@
 package com.nogoat.tracknrace.pages
 
+import com.nogoat.tracknrace.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -159,8 +161,12 @@ internal fun TyresScreen(
     onChartsShown: (Boolean) -> Unit = {},
     /** Edit layout is on: the Charts tab shows its charts as blocks to show or hide. */
     editing: Boolean = false,
+    /** File B's rows while a second file is open: the allocation gets a file switch (Tyres 4). */
+    secondaryDisplay: (() -> TyreDisplay)? = null,
+    fileLabels: com.nogoat.tracknrace.FileLabels? = null,
 ) {
     var saved by rememberSaveable { mutableIntStateOf(0) }
+    var file by rememberSaveable { mutableIntStateOf(0) }
     val pager = rememberPagerState(initialPage = saved) { TyresTab.entries.size }
     val scope = rememberCoroutineScope()
     val current = pager.currentPage
@@ -188,10 +194,26 @@ internal fun TyresScreen(
             }
         }
         HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 0) { page ->
+          OpeningGate {
             when (TyresTab.entries[page]) {
-                TyresTab.ALLOCATION -> TyreAllocation(display)
+                TyresTab.ALLOCATION -> if (secondaryDisplay != null && fileLabels != null) {
+                    Column(Modifier.fillMaxSize()) {
+                        FileSwitch(
+                            fileLabels,
+                            file,
+                            { file = it },
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            detailA = fittedDetail(display()),
+                            detailB = fittedDetail(secondaryDisplay()),
+                        )
+                        key(file) { TyreAllocation(if (file == 1) secondaryDisplay else display) }
+                    }
+                } else {
+                    TyreAllocation(display)
+                }
                 TyresTab.CHARTS -> TyreChartsTab(store, graphs, active && current == page, onPage, editing)
             }
+          }
         }
     }
 }
@@ -235,13 +257,7 @@ private fun TyreAllocation(display: () -> TyreDisplay) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         if (empty) {
-            Text(
-                "Waiting for tyre allocation data…",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            WaitingState(R.drawable.ic_tyres, "Your tyre sets appear", "tyre data")
             return@Column
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
@@ -503,6 +519,10 @@ private fun WearBar(wear: Float, color: Color, modifier: Modifier) {
         },
     )
 }
+
+/** "C4 · 38%": the set on the car, for a file switch segment. */
+private fun fittedDetail(display: TyreDisplay): String? =
+    (display.dry + display.wet).firstOrNull { it.status == "FITTED" }?.let { "${it.compound} · ${it.wear.roundToInt()}%" }
 
 private fun statusLabel(status: String) = status.lowercase().replaceFirstChar { it.titlecase() }
 

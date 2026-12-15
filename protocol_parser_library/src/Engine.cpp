@@ -4,6 +4,7 @@
 #include "tnrp/BinaryRows.h"
 #include "tnrp/DriverLapHistory.h"
 #include "tnrp/LapDelta.h"
+#include "tnrp/PhoneRecording.h"
 #include "tnrp/TimeUtils.h"
 #include "tnrp/TyreStints.h"
 #include "tnrp/control_rows.h"
@@ -1325,22 +1326,14 @@ std::string Engine::playerLapDeltaJson(int currentLap, int comparisonLap, bool s
             return std::string{};
         }
     }
-    std::string response = writeJson(
-        calculateLapDelta(current, comparison, sectorDelta));
-    if (response.empty() || response.back() != '}') return std::string{};
-    response.pop_back();
-    response += ",\"currentStartSessionTime\":" +
-        std::to_string(current.startSessionTime) +
-        ",\"currentEndSessionTime\":" +
-        std::to_string(current.endSessionTime) +
-        ",\"currentProgress\":" + writeJson(current.points) + "}";
-    return response;
+    return phoneLapDeltaJson(current, comparison, sectorDelta);
 }
 
 std::string Engine::playerPhoneLapDataJson(int lapNum, const std::vector<std::string>& channels,
                                            bool forCharts, int driverIndex) {
     // The driver's indexed lap, read without moving the shared playback
-    // cursor; the phone only chooses which columns.
+    // cursor; the phone only chooses which columns. The reduction to those
+    // columns runs after the lock is released.
     std::string lapData;
     {
         std::lock_guard<std::mutex> lock(mutex_);

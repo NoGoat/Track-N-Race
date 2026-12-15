@@ -24,7 +24,7 @@ void SecondaryStream::setBatchCallback(BatchCallback callback) {
     callback_ = std::move(callback);
 }
 
-bool SecondaryStream::open(const std::string& path) {
+bool SecondaryStream::open(const std::string& path, HeaderRow* outHeader, std::string* outError) {
     std::lock_guard<std::mutex> lock(mutex_);
     history_.reset();
     reader_.close();
@@ -39,6 +39,8 @@ bool SecondaryStream::open(const std::string& path) {
     hasMguh_ = loaded_ && hasMguh(presentationFormat(
         header.protocol >= 2024 ? static_cast<uint16_t>(header.protocol) : 2025,
         header.regulations_2026, header.formula));
+    if (outHeader && loaded_) *outHeader = header;
+    if (outError && !loaded_) *outError = reader_.lastError();
     if (!loaded_) {
         std::fprintf(stderr, "[secondary] second file stream did not open: %s\n", reader_.lastError().c_str());
     } else {
@@ -55,6 +57,13 @@ bool SecondaryStream::open(const std::string& path) {
     // A load starts with no focus car; the one selected is applied again.
     focusPending_ = true;
     return loaded_;
+}
+
+bool SecondaryStream::readRecording(const std::function<void(const TnrdReader&)>& read) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!loaded_) return false;
+    read(reader_);
+    return true;
 }
 
 void SecondaryStream::close() {

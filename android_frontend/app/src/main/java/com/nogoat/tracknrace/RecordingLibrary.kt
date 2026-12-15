@@ -29,6 +29,9 @@ internal data class RecordingFile(
     val path: String?,
     /** A content URI, for files in a folder picked through the system picker. */
     val uri: Uri?,
+    /** The circuit, from the header, when it has an index; the second-file check compares it. */
+    val trackId: Int? = null,
+    val trackName: String? = null,
 )
 
 /**
@@ -115,7 +118,14 @@ internal object RecordingLibrary {
     /** Header details by file key; a file's details never change while it keeps its size and time. */
     private val details = ConcurrentHashMap<String, Details>()
 
-    private class Details(val title: String, val detail: String, val recordedMs: Long?, val durationSeconds: Double?)
+    private class Details(
+        val title: String,
+        val detail: String,
+        val recordedMs: Long?,
+        val durationSeconds: Double?,
+        val trackId: Int? = null,
+        val trackName: String? = null,
+    )
 
     private var detailsLoaded = false
 
@@ -129,6 +139,8 @@ internal object RecordingLibrary {
             val saved = JSONObject(file.readText())
             for (key in saved.keys()) {
                 val row = saved.getJSONObject(key)
+                // Saved before the circuit was kept: read the header again.
+                if (!row.has("trackId")) continue
                 details.putIfAbsent(
                     key,
                     Details(
@@ -136,6 +148,8 @@ internal object RecordingLibrary {
                         detail = row.optString("detail"),
                         recordedMs = row.optLong("recordedMs").takeIf { it > 0 },
                         durationSeconds = row.optDouble("duration", 0.0).takeIf { it > 0.0 },
+                        trackId = row.optInt("trackId", -1).takeIf { it >= 0 },
+                        trackName = row.optString("trackName").ifEmpty { null },
                     ),
                 )
             }
@@ -155,7 +169,9 @@ internal object RecordingLibrary {
                     .put("title", known.title)
                     .put("detail", known.detail)
                     .put("recordedMs", known.recordedMs ?: 0L)
-                    .put("duration", known.durationSeconds ?: 0.0),
+                    .put("duration", known.durationSeconds ?: 0.0)
+                    .put("trackId", known.trackId ?: -1)
+                    .put("trackName", known.trackName ?: ""),
             )
         }
         try {
@@ -177,6 +193,8 @@ internal object RecordingLibrary {
             detail = known.detail.ifEmpty { file.detail },
             recordedMs = known.recordedMs ?: file.recordedMs,
             durationSeconds = known.durationSeconds,
+            trackId = known.trackId,
+            trackName = known.trackName,
         )
     }
 
@@ -204,6 +222,8 @@ internal object RecordingLibrary {
             detail = detail,
             recordedMs = row.optLong("startTime").takeIf { it > 0 },
             durationSeconds = row.optDouble("duration", 0.0).takeIf { it > 0.0 },
+            trackId = if (row.has("trackId")) row.optInt("trackId", -1).takeIf { it >= 0 } else null,
+            trackName = track,
         )
     }
 
