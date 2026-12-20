@@ -823,6 +823,7 @@ public:
             InstanceMethod("setLoggingZstd", &TNRPAddon::SetLoggingZstd),
             InstanceMethod("setLoggingGzip", &TNRPAddon::SetLoggingGzip),
             InstanceMethod("setRecordingScopes", &TNRPAddon::SetRecordingScopes),
+            InstanceMethod("setRecordingDiscard", &TNRPAddon::SetRecordingDiscard),
             InstanceMethod("flushRecording", &TNRPAddon::FlushRecording),
             InstanceMethod("setDataRequirements", &TNRPAddon::SetDataRequirements),
             InstanceMethod("playerLoad", &TNRPAddon::PlayerLoad),
@@ -2024,6 +2025,23 @@ private:
             scopes.race       = read("race");
             scopes.timeTrial  = read("timeTrial");
             engine->setRecordingScopes(scopes);
+        }
+        return info.Env().Undefined();
+    }
+
+    // { rule, minimumSeconds }: rule is "never", "no_complete_lap" or
+    // "shorter_than". A missing or unknown rule deletes nothing.
+    Napi::Value SetRecordingDiscard(const Napi::CallbackInfo& info) {
+        if (engine && info.Length() >= 1 && info[0].IsObject()) {
+            const Napi::Object object = info[0].As<Napi::Object>();
+            const Napi::Value rule = object.Get("rule");
+            const Napi::Value seconds = object.Get("minimumSeconds");
+            tnrp::RecordingDiscard discard;
+            if (rule.IsString())
+                discard.rule = tnrp::recordingDiscardRuleFromString(rule.As<Napi::String>().Utf8Value());
+            if (seconds.IsNumber())
+                discard.minimumSeconds = tnrp::clampDiscardSeconds(seconds.As<Napi::Number>().Int32Value());
+            engine->setRecordingDiscard(discard);
         }
         return info.Env().Undefined();
     }

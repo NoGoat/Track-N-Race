@@ -15,6 +15,7 @@
 #include <optional>
 
 #include <tnrp/AnyRow.h>
+#include <tnrp/RecordingDiscard.h>
 #include <tnrp/RecordingScope.h>
 
 #include "PlaybackPatchMerger.h"
@@ -124,6 +125,9 @@ public:
     // or ask (tnrp::RecordingScope).
     QString recordingScope(const QString& category) const;
     void    setRecordingScope(const QString& category, const QString& scope);
+    // Which finished recordings are deleted.
+    tnrp::RecordingDiscard recordingDiscard() const;
+    void    setRecordingDiscard(const tnrp::RecordingDiscard& discard);
     QString currentTheme() const { return settings.value("theme", "system").toString(); }
     void    setTheme(const QString& theme);
     QString currentStyleName() const { return settings.value("style", "system").toString(); }

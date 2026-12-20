@@ -396,9 +396,26 @@ internal data class TimingTowerState(
 internal fun TimingTowerState.needsParticipantsRefresh(): Boolean =
     !hasParticipants || drivers.isEmpty()
 
+/** Which finished recordings are deleted; [key] is libtnrp's name for the rule. */
+internal enum class DiscardRule(val key: String) {
+    NEVER("never"),
+    NO_COMPLETE_LAP("no_complete_lap"),
+    SHORTER_THAN("shorter_than");
+
+    companion object {
+        fun fromKey(key: String?): DiscardRule = entries.firstOrNull { it.key == key } ?: NEVER
+    }
+}
+
+/** libtnrp's kDefaultDiscardSeconds and kMaxDiscardSeconds. */
+internal const val DEFAULT_DISCARD_SECONDS = 60
+internal const val MAX_DISCARD_SECONDS = 3600
+
 internal data class AndroidSettings(
     val source: String = PairedTelemetryClient.SOURCE_DIRECT,
     val recordingEnabled: Boolean = false,
+    val discardRule: DiscardRule = DiscardRule.NEVER,
+    val discardSeconds: Int = DEFAULT_DISCARD_SECONDS,
     val hasSavedDesktop: Boolean = false,
     val desktopName: String = "",
     val recordingDirectory: String = "",

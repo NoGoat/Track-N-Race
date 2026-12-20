@@ -48,6 +48,8 @@ enum ControlId : int {
     ErrorValue,
     AttributionButton,
     ForwardTargetsEdit,
+    DiscardCombo,
+    DiscardSecondsEdit,
 };
 
 std::string utf8(std::wstring_view value) {
@@ -131,6 +133,11 @@ AppSettings loadSettings() {
     settings.forwardTargets = utf8(readRegistryString(L"ForwardTargets", L""));
     settings.protocol = tnrp::overrideFromString(
         utf8(readRegistryString(L"Protocol", L"auto")));
+    settings.discard.rule = tnrp::recordingDiscardRuleFromString(
+        utf8(readRegistryString(L"DiscardRule", L"never")));
+    settings.discard.minimumSeconds = tnrp::clampDiscardSeconds(static_cast<int>(
+        std::min<DWORD>(readRegistryDword(L"DiscardSeconds", tnrp::kDefaultDiscardSeconds),
+                        tnrp::kMaxDiscardSeconds)));
     return settings;
 }
 
@@ -166,6 +173,8 @@ struct AppState {
     HWND window{};
     HWND folder{};
     HWND protocol{};
+    HWND discardRule{};
+    HWND discardSeconds{};
     HWND address{};
     HWND port{};
     HWND forwardTargets{};
@@ -764,44 +773,64 @@ void layout(AppState& state) {
                                static_cast<int>(client.right) - margin);
     const int fieldWidth = right - valueX;
 
-    const int rows[] = {margin, margin + rowHeight + rowGap,
-                        margin + 2 * (rowHeight + rowGap),
-                        margin + 3 * (rowHeight + rowGap),
-                        margin + 5 * (rowHeight + rowGap),
-                        margin + 6 * (rowHeight + rowGap),
-                        margin + 7 * (rowHeight + rowGap),
-                        margin + 8 * (rowHeight + rowGap)};
+    // One row per entry of `labels` below.
+    int rows[10]{};
+    for (int i = 0; i < static_cast<int>(std::size(rows)); ++i)
+        rows[i] = margin + i * (rowHeight + rowGap);
 
     auto move = [](HWND control, int x, int y, int width, int height) {
         SetWindowPos(control, nullptr, x, y, width, height,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     };
-    const int labels[] = {200, 201, 202, 203, 204, 205, 206, 207};
+    const int labels[] = {200, 201, 209, 202, 203, 208, 204, 205, 206, 207};
     for (size_t i = 0; i < std::size(labels); ++i) {
         move(GetDlgItem(state.window, labels[i]), margin, rows[i],
              labelWidth - gap, rowHeight);
     }
-    move(state.folder, valueX, rows[0], fieldWidth - buttonWidth - gap, rowHeight);
-    move(GetDlgItem(state.window, BrowseButton), right - buttonWidth, rows[0],
-         buttonWidth, rowHeight);
+    const int besideButton = fieldWidth - buttonWidth - gap;
+    const int buttonX = right - buttonWidth;
+    move(state.folder, valueX, rows[0], besideButton, rowHeight);
+    move(GetDlgItem(state.window, BrowseButton), buttonX, rows[0], buttonWidth, rowHeight);
     move(state.protocol, valueX, rows[1], fieldWidth, scaled(state, 220));
-    move(state.address, valueX, rows[2], fieldWidth, rowHeight);
-    move(state.port, valueX, rows[3], fieldWidth - buttonWidth - gap, rowHeight);
-    move(GetDlgItem(state.window, ApplyButton), right - buttonWidth, rows[3],
-         buttonWidth, rowHeight);
-    move(GetDlgItem(state.window, 208), margin, margin + 4 * (rowHeight + rowGap), labelWidth - gap, rowHeight);
-    move(state.forwardTargets, valueX, margin + 4 * (rowHeight + rowGap), fieldWidth, rowHeight);
-    move(state.circuit, valueX, rows[4], fieldWidth, rowHeight);
-    move(state.session, valueX, rows[5], fieldWidth - buttonWidth - gap, rowHeight);
-    move(GetDlgItem(state.window, AttributionButton), right - buttonWidth, rows[5],
-         buttonWidth, rowHeight);
-    move(state.recording, valueX, rows[6], fieldWidth, rowHeight);
-    move(state.error, valueX, rows[7], fieldWidth, rowHeight);
+    const int unitWidth = scaled(state, 55);
+    const int unitGap = scaled(state, 5);
+    move(state.discardRule, valueX, rows[2], besideButton, scaled(state, 220));
+    move(state.discardSeconds, buttonX, rows[2], buttonWidth - unitWidth, rowHeight);
+    move(GetDlgItem(state.window, 210), right - unitWidth + unitGap, rows[2],
+         unitWidth - unitGap, rowHeight);
+    move(state.address, valueX, rows[3], fieldWidth, rowHeight);
+    move(state.port, valueX, rows[4], besideButton, rowHeight);
+    move(GetDlgItem(state.window, ApplyButton), buttonX, rows[4], buttonWidth, rowHeight);
+    move(state.forwardTargets, valueX, rows[5], fieldWidth, rowHeight);
+    move(state.circuit, valueX, rows[6], fieldWidth, rowHeight);
+    move(state.session, valueX, rows[7], besideButton, rowHeight);
+    move(GetDlgItem(state.window, AttributionButton), buttonX, rows[7], buttonWidth, rowHeight);
+    move(state.recording, valueX, rows[8], fieldWidth, rowHeight);
+    move(state.error, valueX, rows[9], fieldWidth, rowHeight);
 }
 
 void showError(HWND owner, std::string_view error) {
     MessageBoxW(owner, wide(error).c_str(), L"Track N Race Minimal Recorder",
                 MB_OK | MB_ICONERROR);
+}
+
+// Applies the delete rule and its seconds, read once editing them has ended.
+void applyDiscard(AppState& state) {
+    tnrp::RecordingDiscard discard;
+    switch (SendMessageW(state.discardRule, CB_GETCURSEL, 0, 0)) {
+        case 1: discard.rule = tnrp::RecordingDiscardRule::NoCompleteLap; break;
+        case 2: discard.rule = tnrp::RecordingDiscardRule::ShorterThan; break;
+        default: break;
+    }
+    const unsigned long seconds = wcstoul(windowText(state.discardSeconds).c_str(), nullptr, 10);
+    if (seconds > 0)
+        discard.minimumSeconds = static_cast<int>(
+            std::min<unsigned long>(seconds, tnrp::kMaxDiscardSeconds));
+    state.controller.setRecordingDiscard(discard);
+    SetWindowTextW(state.discardSeconds, std::to_wstring(discard.minimumSeconds).c_str());
+    EnableWindow(state.discardSeconds, discard.rule == tnrp::RecordingDiscardRule::ShorterThan);
+    writeRegistryString(L"DiscardRule", wide(tnrp::toString(discard.rule)));
+    writeRegistryDword(L"DiscardSeconds", static_cast<DWORD>(discard.minimumSeconds));
 }
 
 void chooseFolder(AppState& state) {
@@ -897,6 +926,16 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             for (const wchar_t* item : {L"Auto", L"F1 24", L"F1 25", L"F1 26"}) {
                 SendMessageW(state->protocol, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
             }
+            addControl(*state, L"STATIC", L"Delete recordings", SS_CENTERIMAGE, 209);
+            state->discardRule = addControl(*state, WC_COMBOBOXW, L"",
+                WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, DiscardCombo);
+            for (const wchar_t* item : {L"Never", L"No full lap", L"Shorter than"}) {
+                SendMessageW(state->discardRule, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item));
+            }
+            state->discardSeconds = addControl(*state, L"EDIT", L"",
+                WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_NUMBER, DiscardSecondsEdit);
+            SendMessageW(state->discardSeconds, EM_SETLIMITTEXT, 4, 0);
+            addControl(*state, L"STATIC", L"seconds", SS_CENTERIMAGE, 210);
             state->address = addControl(*state, L"EDIT", L"",
                 WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, AddressEdit);
             state->port = addControl(*state, L"EDIT", L"",
@@ -934,6 +973,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             SetWindowTextW(state->port, std::to_wstring(settings.port).c_str());
             SetWindowTextW(state->forwardTargets, wide(settings.forwardTargets).c_str());
             SendMessageW(state->protocol, CB_SETCURSEL, protocolIndex(settings.protocol), 0);
+            SendMessageW(state->discardRule, CB_SETCURSEL, static_cast<WPARAM>(settings.discard.rule), 0);
+            SetWindowTextW(state->discardSeconds, std::to_wstring(settings.discard.minimumSeconds).c_str());
+            EnableWindow(state->discardSeconds,
+                         settings.discard.rule == tnrp::RecordingDiscardRule::ShorterThan);
             state->initializing = false;
             layout(*state);
 
@@ -1028,6 +1071,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 case AttributionButton:
                     if (HIWORD(wParam) == BN_CLICKED) showAttributions(*state);
                     return 0;
+                case DiscardCombo:
+                    if (HIWORD(wParam) == CBN_SELCHANGE && !state->initializing) applyDiscard(*state);
+                    return 0;
+                case DiscardSecondsEdit:
+                    if (HIWORD(wParam) == EN_KILLFOCUS && !state->initializing) applyDiscard(*state);
+                    return 0;
                 case ProtocolCombo:
                     if (HIWORD(wParam) == CBN_SELCHANGE && !state->initializing) {
                         const int index = static_cast<int>(
@@ -1059,6 +1108,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             return 0;
         case WM_DESTROY:
             if (state) {
+                // Focus leaving the controls as they close must not save from them.
+                state->initializing = true;
                 state->uiSettings.ColorValuesChanged(state->colorValuesChangedToken);
                 state->controller.setSessionCallback({});
                 state->controller.setRecordingCallback({});
@@ -1102,7 +1153,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     auto state = std::make_unique<AppState>(loadSettings());
     const UINT dpi = GetDpiForSystem();
     const int width = MulDiv(646, static_cast<int>(dpi), 96);
-    const int height = MulDiv(332, static_cast<int>(dpi), 96);
+    const int height = MulDiv(363, static_cast<int>(dpi), 96);
     HWND window = CreateWindowExW(0, kWindowClass, L"Track N Race Minimal Recorder",
                                   WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                   CW_USEDEFAULT, CW_USEDEFAULT,

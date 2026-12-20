@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 
+#include "tnrp/RecordingDiscard.h"
 #include "tnrp/RecordingScope.h"
 #include "tnrp/TnrdFormat.h"
 #include "tnrp/control_rows.h"
@@ -158,6 +159,11 @@ public:
     // recording file; one already open keeps the scope it started with.
     // Only a retained session honours it; other recordings keep every driver.
     void setRecordingScopes(const RecordingScopes& scopes);
+    // Which finished recordings are deleted, judged as each file closes, for
+    // any reason. Only V6 files that closed without an error are judged.
+    void setRecordingDiscard(const RecordingDiscard& discard);
+    // Exempts one file from that rule (see Engine::keepRecording).
+    void keepRecording(const std::string& path);
 
     // Cheap atomic mirror of "logging enabled" intent, updated synchronously in
     // setLogging(). The engine checks this before doing any per-packet recording
@@ -203,12 +209,13 @@ private:
     struct BufferEntry { std::string line; float sessionTime; };
 
     enum class EventType { SetLogging, Rewind, NotePacket, Record, Flush, Close,
-                           SetRetain, ResetSession, MemoryImage, SetScopes };
+                           SetRetain, ResetSession, MemoryImage, SetScopes,
+                           SetDiscard, KeepRecording };
 
     struct WriterEvent {
         EventType             type;
         bool                  enabled;
-        std::string           outputDir;
+        std::string           outputDir;  // KeepRecording: the file
         TnrdFormat            tnrdFormat{TnrdFormat::ChunkedV6};
         uint16_t              format;
         uint8_t               packetId;
@@ -223,6 +230,7 @@ private:
         std::shared_ptr<const detail::V6ImageFilter> imageFilter;
         MemoryImageCallback   imageDone;
         RecordingScopes       scopes;
+        RecordingDiscard      discard;
         std::string           reason;  // Close: why, for RecordingFinishedRow
     };
 
@@ -263,6 +271,11 @@ private:
     // the scope it started with, and what the finished row reports.
     RecordingScopes scopes_;
     RecordingScope activeScope_ = RecordingScope::AllDrivers;
+    // Deleting recordings not worth keeping. A file with an error reported
+    // against it is kept, since what it holds cannot be judged.
+    RecordingDiscard discard_;
+    std::string keepPath_;
+    std::unordered_set<std::string> failedPaths_;
     std::string activeAllPath_;
     std::string activeDriverPath_;
     int         activeSessionType_  = -1;
@@ -336,7 +349,8 @@ private:
     void discardRollingPrefix(size_t entryCount);
     void flushToDiskOnWriterThread();
     void closeActiveStreamOnWriterThread(const char* reason = "closed");
-    void reportFinished(const char* reason);
+    void reportFinished(const char* reason, bool intact);
+    bool discardIfUnwanted(const std::string& path);
     void flushOldBufferEntries();
     void truncateTimeline(float newSessionTime, uint64_t wallClockMs);
     bool isDuplicate(const std::string& type, const std::string& json);

@@ -223,6 +223,7 @@ Engine::Engine(const Config& config, Sink* sink)
     enqueueLiveStrategyWork({StrategyWorkKind::Reset, liveStrategyGeneration_,
                              2025, config_.strategyMinimumStops, false, {}});
     writer_.setRecordingScopes(config_.recordingScopes);
+    writer_.setRecordingDiscard(config_.recordingDiscard);
     writer_.setLogging(config.loggingEnabled, config.outputDirectory);
     TRACE("Engine ctor: writer_.setLogging done");
     pairServer_.setDriverLapHistoryCallback([this](int carIdx) {
@@ -1282,6 +1283,17 @@ void Engine::setRecordingScopes(const RecordingScopes& scopes) {
     writer_.setRecordingScopes(scopes);
 }
 
+void Engine::setRecordingDiscard(const RecordingDiscard& discard) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    config_.recordingDiscard = discard;
+    writer_.setRecordingDiscard(discard);
+}
+
+void Engine::keepRecording(const std::string& path) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    writer_.keepRecording(path);
+}
+
 void Engine::setLoggingGzip(bool enabled, const std::string& outputDir) {
     std::lock_guard<std::mutex> lk(mutex_);
     config_.loggingEnabled  = enabled;
@@ -1717,7 +1729,9 @@ bool Engine::playerLoad(const std::string& path, std::string* errorOut) {
         std::lock_guard<std::mutex> lk(mutex_);
         // The selected file may be the recording currently being written.
         // Drain queued rows and make its newest buffered data recoverable before
-        // the reader snapshots/decompresses it.
+        // the reader snapshots/decompresses it. Closing it below must not
+        // delete what is being opened.
+        writer_.keepRecording(path);
         writer_.flushToDisk();
         reader_.setBinaryPlayback(config_.binaryPlayback);
         reader_.setSparseV6Playback(config_.sparseV6Playback);

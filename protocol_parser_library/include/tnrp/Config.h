@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "tnrp/RecordingDiscard.h"
 #include "tnrp/RecordingScope.h"
 #include "tnrp/TeamColors.h"
 
@@ -49,6 +50,8 @@ struct Config {
     // Which drivers each session category records (desktop hosts only; see
     // TnrdWriter::setRecordingScopes). Every category defaults to all drivers.
     RecordingScopes recordingScopes;
+    // Which finished recordings are deleted; none by default.
+    RecordingDiscard recordingDiscard;
     int         strategyMinimumStops = 1;
     TeamColorOverrides teamColorOverrides;
 

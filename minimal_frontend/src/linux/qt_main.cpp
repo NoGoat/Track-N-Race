@@ -83,6 +83,10 @@ AppSettings loadSettings(QSettings& settings) {
     result.forwardTargets = settings.value("forward-targets").toString().toStdString();
     result.protocol = tnrp::overrideFromString(
         settings.value("protocol", "auto").toString().toStdString());
+    result.discard.rule = tnrp::recordingDiscardRuleFromString(
+        settings.value("discard-rule", "never").toString().toStdString());
+    result.discard.minimumSeconds = tnrp::clampDiscardSeconds(
+        settings.value("discard-seconds", tnrp::kDefaultDiscardSeconds).toInt());
     return result;
 }
 
@@ -279,7 +283,7 @@ public:
         // Qt sizes top-level widgets in device-independent pixels. At 125%
         // display scaling this produces an approximately 777x525 decorated
         // window in physical pixels (the target size used for this frontend).
-        setFixedSize(620, 450);
+        setFixedSize(620, 490);
 
         auto* grid = new QGridLayout(this);
         grid->setContentsMargins(20, 20, 20, 20);
@@ -295,32 +299,41 @@ public:
         protocol_->addItems({"Auto", "F1 24", "F1 25", "F1 26"});
         addRow(grid, 1, "Protocol override", protocol_);
 
+        discardRule_ = new QComboBox;
+        discardRule_->addItems({"Never", "No full lap", "Shorter than"});
+        discardSeconds_ = new QSpinBox;
+        discardSeconds_->setRange(tnrp::kMinDiscardSeconds, tnrp::kMaxDiscardSeconds);
+        discardSeconds_->setSuffix(" s");
+        // A half-typed number must not become the limit.
+        discardSeconds_->setKeyboardTracking(false);
+        addRow(grid, 2, "Delete recordings", discardRule_, discardSeconds_);
+
         addressEntry_ = new QLineEdit;
-        addRow(grid, 2, "IPv4 bind address", addressEntry_);
+        addRow(grid, 3, "IPv4 bind address", addressEntry_);
 
         port_ = new QSpinBox;
         port_->setRange(1, 65535);
         auto* apply = new QPushButton("Apply network");
-        addRow(grid, 3, "UDP port", port_, apply);
+        addRow(grid, 4, "UDP port", port_, apply);
 
         forwardTargets_ = new QLineEdit;
         forwardTargets_->setPlaceholderText("127.0.0.1:20778, 192.168.1.20:20779");
         forwardTargets_->setToolTip("Up to 15 IPv4:port destinations; empty disables forwarding. Use a different receiving port on this computer.");
-        addRow(grid, 4, "UDP forwarding", forwardTargets_);
+        addRow(grid, 5, "UDP forwarding", forwardTargets_);
 
         auto* separator = new QFrame;
         separator->setFrameShape(QFrame::HLine);
-        grid->addWidget(separator, 5, 0, 1, 3);
+        grid->addWidget(separator, 6, 0, 1, 3);
 
         circuit_ = new QLabel("Unavailable");
-        addRow(grid, 6, "Circuit name", circuit_);
+        addRow(grid, 7, "Circuit name", circuit_);
         session_ = new QLabel("Unavailable");
         auto* attributions = new QPushButton("Attributions...");
-        addRow(grid, 7, "Session", session_, attributions);
+        addRow(grid, 8, "Session", session_, attributions);
         recording_ = new QLabel("Not recording");
-        addRow(grid, 8, "Recording status", recording_);
+        addRow(grid, 9, "Recording status", recording_);
         error_ = new QLabel("None");
-        addRow(grid, 9, "Error", error_);
+        addRow(grid, 10, "Error", error_);
 
         const AppSettings& current = controller_->settings();
         folderEntry_->setText(QString::fromStdString(current.outputFolder));
@@ -331,7 +344,15 @@ public:
                                  : current.protocol == tnrp::Override::F1_25 ? 2
                                  : current.protocol == tnrp::Override::F1_26 ? 3 : 0);
 
+        discardRule_->setCurrentIndex(static_cast<int>(current.discard.rule));
+        discardSeconds_->setValue(current.discard.minimumSeconds);
+        discardSeconds_->setEnabled(current.discard.rule == tnrp::RecordingDiscardRule::ShorterThan);
+
         connect(browse, &QPushButton::clicked, this, [this] { chooseFolder(); });
+        connect(discardRule_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                [this](int) { applyDiscard(); });
+        connect(discardSeconds_, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                [this](int) { applyDiscard(); });
         connect(apply, &QPushButton::clicked, this, [this] { applyNetwork(); });
         connect(attributions, &QPushButton::clicked, this, [this] { showAttributions(this); });
         connect(protocol_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -394,6 +415,16 @@ private:
         settings_.setValue("output-folder", folder);
     }
 
+    void applyDiscard() {
+        tnrp::RecordingDiscard discard;
+        discard.rule = static_cast<tnrp::RecordingDiscardRule>(discardRule_->currentIndex());
+        discard.minimumSeconds = discardSeconds_->value();
+        discardSeconds_->setEnabled(discard.rule == tnrp::RecordingDiscardRule::ShorterThan);
+        controller_->setRecordingDiscard(discard);
+        settings_.setValue("discard-rule", QString::fromLatin1(tnrp::toString(discard.rule)));
+        settings_.setValue("discard-seconds", discard.minimumSeconds);
+    }
+
     void applyNetwork() {
         std::string error;
         if (!controller_->applyNetwork(addressEntry_->text().toStdString(),
@@ -414,6 +445,8 @@ private:
     std::unique_ptr<MinimalController>& controller_;
     QLineEdit* folderEntry_{};
     QComboBox* protocol_{};
+    QComboBox* discardRule_{};
+    QSpinBox* discardSeconds_{};
     QLineEdit* addressEntry_{};
     QSpinBox* port_{};
     QLineEdit* forwardTargets_{};

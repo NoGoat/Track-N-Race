@@ -294,6 +294,14 @@ const RECORDING_SCOPE_CATEGORIES: { key: RecordingScopeCategory; label: string }
   { key: 'timeTrial', label: 'Time Trial' },
 ]
 
+// Which finished recordings are deleted (tnrp::RecordingDiscard).
+type RecordingDiscardRule = 'never' | 'no_complete_lap' | 'shorter_than'
+const RECORDING_DISCARD_OPTIONS: { value: RecordingDiscardRule; label: string }[] = [
+  { value: 'never', label: 'Never' },
+  { value: 'no_complete_lap', label: 'No Full Lap' },
+  { value: 'shorter_than', label: 'Too Short' },
+]
+
 type TeamColorCatalog = Record<string, TeamColorPreset[]>
 type TeamColorOverrides = Record<string, Record<string, string>>
 const TEAM_COLOR_SOURCE_OPTIONS: Option<'fixed' | 'livery'>[] = [
@@ -463,6 +471,14 @@ const Settings = memo(function Settings({
     return { practice: read('practice'), qualifying: read('qualifying'), race: read('race'), timeTrial: read('timeTrial') }
   })
   
+  const [discardRule, setDiscardRule] = useState<RecordingDiscardRule>(() => {
+    const value = window.electronStore.get('logging.discard.rule', 'never')
+    return RECORDING_DISCARD_OPTIONS.some(option => option.value === value) ? value as RecordingDiscardRule : 'never'
+  })
+  const [discardSeconds, setDiscardSeconds] = useState<string>(
+    () => String(window.electronStore.get('logging.discard.seconds', 60)),
+  )
+
   const [port, setPort]         = useState<number>(() => window.electronStore.get('udp.port', 20777) as number)
   const [addr, setAddr]         = useState<string>(() => window.electronStore.get('udp.bindAddress', '0.0.0.0') as string)
   const pcInterfaces = useNetworkInterfaces()
@@ -600,6 +616,19 @@ const Settings = memo(function Settings({
   function handleRecordingScopeChange(category: RecordingScopeCategory, scope: RecordingScope) {
     setRecordingScopes(current => ({ ...current, [category]: scope }))
     window.electronStore.set(`logging.scope.${category}`, scope)
+  }
+
+  function handleDiscardRuleChange(rule: RecordingDiscardRule) {
+    setDiscardRule(rule)
+    window.electronStore.set('logging.discard.rule', rule)
+  }
+
+  // Saved when editing ends, so a half-typed number never becomes the limit.
+  function commitDiscardSeconds() {
+    const parsed = Math.round(Number(discardSeconds))
+    const seconds = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 3600) : 60
+    setDiscardSeconds(String(seconds))
+    window.electronStore.set('logging.discard.seconds', seconds)
   }
 
   function handleLoggingToggle(val: boolean) {
@@ -1588,6 +1617,27 @@ const Settings = memo(function Settings({
           />
         </Row>
       ))}
+      <Row label="Delete Recordings" description="Which finished recordings to delete.">
+        <SegmentedControl<RecordingDiscardRule>
+          options={RECORDING_DISCARD_OPTIONS}
+          value={discardRule}
+          onChange={handleDiscardRuleChange}
+        />
+      </Row>
+      {discardRule === 'shorter_than' && (
+        <Row label="Shorter Than" description="Seconds of session time.">
+          <div className="w-28">
+            <input
+              type="number" min={1} max={3600} value={discardSeconds}
+              aria-label="Delete recordings shorter than, in seconds"
+              onChange={event => setDiscardSeconds(event.target.value)}
+              onBlur={commitDiscardSeconds}
+              onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+              className={inputCls}
+            />
+          </div>
+        </Row>
+      )}
     </div>
   )
 

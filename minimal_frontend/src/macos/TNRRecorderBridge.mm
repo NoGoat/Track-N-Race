@@ -5,6 +5,7 @@
 
 #import <AppKit/AppKit.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -40,6 +41,11 @@ NSInteger indexFromProtocol(tnrp::Override protocol) {
         case tnrp::Override::F1_26: return 3;
         default: return 0;
     }
+}
+
+int discardSecondsFrom(NSInteger seconds) {
+    return static_cast<int>(std::clamp<NSInteger>(
+        seconds, tnrp::kMinDiscardSeconds, tnrp::kMaxDiscardSeconds));
 }
 
 } // namespace
@@ -84,6 +90,8 @@ NSInteger indexFromProtocol(tnrp::Override protocol) {
 @property(nonatomic, readwrite) NSInteger port;
 @property(nonatomic, copy, readwrite) NSString* forwardTargets;
 @property(nonatomic, readwrite) NSInteger protocolIndex;
+@property(nonatomic, readwrite) NSInteger discardRuleIndex;
+@property(nonatomic, readwrite) NSInteger discardSeconds;
 
 @end
 
@@ -113,6 +121,14 @@ NSInteger indexFromProtocol(tnrp::Override protocol) {
     _forwardTargets = [defaults stringForKey:@"forward-targets"] ?: @"";
     settings.forwardTargets = cppString(_forwardTargets);
     settings.protocol = protocol;
+    NSString* storedDiscardRule = [defaults stringForKey:@"discard-rule"];
+    const NSInteger storedDiscardSeconds = [defaults integerForKey:@"discard-seconds"];
+    settings.discard.rule = tnrp::recordingDiscardRuleFromString(
+        storedDiscardRule ? cppString(storedDiscardRule) : std::string("never"));
+    if (storedDiscardSeconds > 0)
+        settings.discard.minimumSeconds = discardSecondsFrom(storedDiscardSeconds);
+    _discardRuleIndex = static_cast<NSInteger>(settings.discard.rule);
+    _discardSeconds = settings.discard.minimumSeconds;
     _controller = std::make_unique<MinimalController>(std::move(settings));
 
     __weak TNRRecorderBridge* weakSelf = self;
@@ -186,6 +202,19 @@ NSInteger indexFromProtocol(tnrp::Override protocol) {
     _controller->setProtocol(protocol);
     self.protocolIndex = safeIndex;
     [_defaults setObject:nsString(tnrp::toString(protocol)) forKey:@"protocol"];
+}
+
+- (void)setDiscardRuleIndex:(NSInteger)index seconds:(NSInteger)seconds {
+    tnrp::RecordingDiscard discard;
+    discard.rule = index == 1 ? tnrp::RecordingDiscardRule::NoCompleteLap
+                 : index == 2 ? tnrp::RecordingDiscardRule::ShorterThan
+                              : tnrp::RecordingDiscardRule::Never;
+    discard.minimumSeconds = discardSecondsFrom(seconds);
+    _controller->setRecordingDiscard(discard);
+    self.discardRuleIndex = static_cast<NSInteger>(discard.rule);
+    self.discardSeconds = discard.minimumSeconds;
+    [_defaults setObject:nsString(tnrp::toString(discard.rule)) forKey:@"discard-rule"];
+    [_defaults setInteger:discard.minimumSeconds forKey:@"discard-seconds"];
 }
 
 - (NSArray<TNRAttribution*>*)attributions {

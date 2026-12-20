@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: RecorderViewModel
+    @FocusState private var discardSecondsFocused: Bool
 
     private var alertIsPresented: Binding<Bool> {
         Binding(
@@ -21,7 +22,7 @@ struct ContentView: View {
             }
         }
         .padding(16)
-        .frame(width: 620, height: 326, alignment: .topLeading)
+        .frame(width: 620, height: 360, alignment: .topLeading)
         .sheet(isPresented: $model.showsAttributions) {
             AttributionsView(attributions: model.attributions)
         }
@@ -57,6 +58,32 @@ struct ContentView: View {
                 .labelsHidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: 1, height: 1)
+            }
+
+            GridRow {
+                fieldLabel("Delete recordings")
+                Picker("Delete recordings", selection: Binding(
+                    get: { model.discardRuleIndex },
+                    set: { model.updateDiscardRule($0) }
+                )) {
+                    ForEach(RecorderViewModel.discardRules) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    TextField("60", text: $model.discardSecondsText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                        .focused($discardSecondsFocused)
+                        .onSubmit { model.commitDiscardSeconds() }
+                        .onChange(of: discardSecondsFocused) { focused in
+                            if !focused { model.commitDiscardSeconds() }
+                        }
+                    Text("s")
+                }
+                .disabled(model.discardRuleIndex != 2)
             }
 
             GridRow {

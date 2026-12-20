@@ -29,6 +29,7 @@ public:
 
     bool setOutputFolder(const std::string& folder, std::string& error);
     void setProtocol(tnrp::Override protocol);
+    void setRecordingDiscard(const tnrp::RecordingDiscard& discard);
     bool applyNetwork(const std::string& bindAddress, uint16_t port,
                       const std::string& forwardTargets, std::string& error);
 

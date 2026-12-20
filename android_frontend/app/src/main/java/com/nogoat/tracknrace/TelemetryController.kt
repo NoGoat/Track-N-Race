@@ -31,6 +31,8 @@ internal class TelemetryController(
         private const val PREF_UDP_FORWARDING = "udp.forwardingEnabled"
         // One "address:port" per line.
         private const val PREF_UDP_FORWARD_TARGETS = "udp.forwardTargets"
+        private const val PREF_DISCARD_RULE = "recording_discard_rule"
+        private const val PREF_DISCARD_SECONDS = "recording_discard_seconds"
         private const val PREF_THEME_MODE = "theme_mode"
         private const val PREF_WHEEL_DISPLAY = "wheel_display"
         private const val PREF_SETUP_COMPLETE = "setup.completed"
@@ -436,6 +438,8 @@ internal class TelemetryController(
         if (Looper.myLooper() == Looper.getMainLooper()) openingFile = file else main.post { openingFile = file }
         store.updateSource("opening", file.title)
         sourceExecutor.execute {
+            // The file may be the one still being recorded, which stopping closes.
+            file.path?.let(directTelemetry::keepRecording)
             directTelemetry.stop()
             pairedTelemetry.close()
             dropped?.handle?.close()
@@ -807,6 +811,20 @@ internal class TelemetryController(
         publishSettings()
     }
 
+    fun setRecordingDiscard(rule: DiscardRule, seconds: Int) {
+        preferences().edit()
+            .putString(PREF_DISCARD_RULE, rule.key)
+            .putInt(PREF_DISCARD_SECONDS, seconds.coerceIn(1, MAX_DISCARD_SECONDS))
+            .apply()
+        applyRecordingDiscard()
+        publishSettings()
+    }
+
+    private fun applyRecordingDiscard() = directTelemetry.setRecordingDiscard(
+        preferences().getString(PREF_DISCARD_RULE, null) ?: DiscardRule.NEVER.key,
+        preferences().getInt(PREF_DISCARD_SECONDS, DEFAULT_DISCARD_SECONDS),
+    )
+
     /**
      * The Direct UDP listener's port and forwarding destinations. A listener
      * that is running is rebound to them in place, keeping its session.
@@ -1165,6 +1183,8 @@ internal class TelemetryController(
             PairedTelemetryClient.SOURCE_DIRECT,
         ) ?: PairedTelemetryClient.SOURCE_DIRECT,
         recordingEnabled = preferences().getBoolean(RecordingStorage.PREF_RECORDING, false),
+        discardRule = DiscardRule.fromKey(preferences().getString(PREF_DISCARD_RULE, null)),
+        discardSeconds = preferences().getInt(PREF_DISCARD_SECONDS, DEFAULT_DISCARD_SECONDS),
         hasSavedDesktop = PairedTelemetryClient.hasSavedDesktop(context),
         desktopName = PairedTelemetryClient.savedDesktopName(context),
         recordingDirectory = RecordingStorage.selectedDirectoryLabel(context),
@@ -1223,6 +1243,7 @@ internal class TelemetryController(
                 return@execute
             }
             val recording = preferences().getBoolean(RecordingStorage.PREF_RECORDING, false)
+            applyRecordingDiscard()
             directTelemetry.setRecording(recording && recordingPath.isNotEmpty(), recordingPath)
             applyLiveStrategy()
             applyLiveHistory()

@@ -1241,6 +1241,32 @@ QWidget* SettingsDialog::buildRecordingPage() {
             mainWindow_->setRecordingScope(key, combo->currentData().toString());
         });
     }
+
+    addSection(form, "Delete Recordings");
+    const tnrp::RecordingDiscard discard = mainWindow_->recordingDiscard();
+    auto* discardCombo = new QComboBox;
+    discardCombo->addItem("Never", static_cast<int>(tnrp::RecordingDiscardRule::Never));
+    discardCombo->addItem("No Full Lap", static_cast<int>(tnrp::RecordingDiscardRule::NoCompleteLap));
+    discardCombo->addItem("Too Short", static_cast<int>(tnrp::RecordingDiscardRule::ShorterThan));
+    discardCombo->setCurrentIndex(discardCombo->findData(static_cast<int>(discard.rule)));
+    form->addRow("Delete:", discardCombo);
+    auto* discardSpin = new QSpinBox;
+    discardSpin->setRange(tnrp::kMinDiscardSeconds, tnrp::kMaxDiscardSeconds);
+    discardSpin->setSuffix(QStringLiteral(" s"));
+    // A half-typed number must not become the limit.
+    discardSpin->setKeyboardTracking(false);
+    discardSpin->setValue(discard.minimumSeconds);
+    discardSpin->setEnabled(discard.rule == tnrp::RecordingDiscardRule::ShorterThan);
+    form->addRow("Shorter than:", discardSpin);
+    const auto applyDiscard = [this, discardCombo, discardSpin] {
+        tnrp::RecordingDiscard next;
+        next.rule = static_cast<tnrp::RecordingDiscardRule>(discardCombo->currentData().toInt());
+        next.minimumSeconds = discardSpin->value();
+        discardSpin->setEnabled(next.rule == tnrp::RecordingDiscardRule::ShorterThan);
+        mainWindow_->setRecordingDiscard(next);
+    };
+    connect(discardCombo, &QComboBox::currentIndexChanged, this, [applyDiscard](int) { applyDiscard(); });
+    connect(discardSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [applyDiscard](int) { applyDiscard(); });
     return page;
 }
 

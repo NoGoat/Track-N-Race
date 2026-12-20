@@ -107,6 +107,7 @@ add_library(tnrp STATIC
     src/LapMeasures.cpp
     src/MergedLapTimeline.cpp
     src/RecordingNames.cpp
+    src/RecordingDiscard.cpp
     src/SecondaryStream.cpp
     src/RowPairing.cpp
     src/LiveV6Store.cpp

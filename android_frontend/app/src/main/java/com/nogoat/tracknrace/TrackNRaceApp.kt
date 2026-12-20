@@ -491,6 +491,7 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                             onPairing = { screen = AppScreen.PAIRING },
                             onUdp = { screen = AppScreen.UDP },
                             onRecording = telemetry::setRecording,
+                            onRecordingDiscard = telemetry::setRecordingDiscard,
                             onThemeMode = telemetry::setThemeMode,
                             onWheelDisplay = telemetry::setWheelDisplay,
                             onChooseDirectory = { directoryLauncher.launch(telemetry.recordingDirectoryIntent()) },

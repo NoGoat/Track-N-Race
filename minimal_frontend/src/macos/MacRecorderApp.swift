@@ -16,7 +16,7 @@ struct TrackNRaceMinimalRecorderApp: App {
         WindowGroup("Track N Race Minimal Recorder") {
             ContentView(model: model)
         }
-        .defaultSize(width: 620, height: 286)
+        .defaultSize(width: 620, height: 320)
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .appInfo) {

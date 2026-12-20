@@ -1367,6 +1367,22 @@ void MainWindow::setRecordingScope(const QString& category, const QString& scope
     if (engine_) engine_->setRecordingScopes(recordingScopes());
 }
 
+tnrp::RecordingDiscard MainWindow::recordingDiscard() const {
+    tnrp::RecordingDiscard discard;
+    discard.rule = tnrp::recordingDiscardRuleFromString(
+        settings.value(QStringLiteral("recording/discard/rule")).toString().toStdString());
+    discard.minimumSeconds = tnrp::clampDiscardSeconds(
+        settings.value(QStringLiteral("recording/discard/seconds"), tnrp::kDefaultDiscardSeconds).toInt());
+    return discard;
+}
+
+void MainWindow::setRecordingDiscard(const tnrp::RecordingDiscard& discard) {
+    settings.setValue(QStringLiteral("recording/discard/rule"),
+                      QString::fromLatin1(tnrp::toString(discard.rule)));
+    settings.setValue(QStringLiteral("recording/discard/seconds"), discard.minimumSeconds);
+    if (engine_) engine_->setRecordingDiscard(discard);
+}
+
 tnrp::RecordingScopes MainWindow::recordingScopes() const {
     const auto read = [this](const char* category) {
         return tnrp::recordingScopeFromString(recordingScope(QString::fromLatin1(category)).toStdString());
@@ -2320,6 +2336,7 @@ QString MainWindow::recreateEngine() {
     cfg.loggingEnabled  = wantRecord && !outputDirectory.isEmpty() && !inPlayback_;
     cfg.outputDirectory = outputDirectory.toStdString();
     cfg.recordingScopes = recordingScopes();
+    cfg.recordingDiscard = recordingDiscard();
     cfg.udpForwardTargets = engineForwardTargets(udpForwardingEnabled(), udpForwardTargets());
 
     try {
@@ -2391,6 +2408,8 @@ bool MainWindow::handleRecordingFinishedRow(const QByteArray& json) {
     qInfo("[recording] Finished (%s): all='%s' driver='%s'",
           qUtf8Printable(object.value("reason").toString()),
           qUtf8Printable(choice.allPath), qUtf8Printable(choice.driverPath));
+    for (const QJsonValue& path : object.value("discarded_paths").toArray())
+        qInfo("[recording] Deleted by the delete rule: '%s'", qUtf8Printable(path.toString()));
     if (!object.value("ask").toBool() || choice.allPath.isEmpty() || choice.driverPath.isEmpty())
         return true;
     pendingRecordingChoices_.append(choice);

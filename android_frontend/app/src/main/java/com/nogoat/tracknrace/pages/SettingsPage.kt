@@ -9,28 +9,38 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nogoat.tracknrace.AndroidSettings
+import com.nogoat.tracknrace.DiscardRule
+import com.nogoat.tracknrace.MAX_DISCARD_SECONDS
 import com.nogoat.tracknrace.PairedTelemetryClient
 import com.nogoat.tracknrace.R
 import com.nogoat.tracknrace.ui.theme.ThemeMode
@@ -48,6 +58,7 @@ internal fun SettingsScreen(
     onPairing: () -> Unit,
     onUdp: () -> Unit,
     onRecording: (Boolean) -> Unit,
+    onRecordingDiscard: (DiscardRule, Int) -> Unit,
     onThemeMode: (ThemeMode) -> Unit,
     onWheelDisplay: (Boolean) -> Unit,
     onChooseDirectory: () -> Unit,
@@ -169,6 +180,37 @@ internal fun SettingsScreen(
                     GroupDivider()
                     ActionRow("Use the app Documents folder", onDefaultDirectory)
                 }
+                GroupDivider()
+                ChoiceRow(
+                    title = "Delete recordings",
+                    supporting = when (settings.discardRule) {
+                        DiscardRule.NEVER -> "Every recording is kept"
+                        DiscardRule.NO_COMPLETE_LAP -> "When no driver finished a lap"
+                        DiscardRule.SHORTER_THAN -> "When shorter than the limit below"
+                    },
+                    options = listOf("Never", "No full lap", "Too short"),
+                    selected = settings.discardRule.ordinal,
+                    onSelect = { onRecordingDiscard(DiscardRule.entries[it], settings.discardSeconds) },
+                )
+                if (settings.discardRule == DiscardRule.SHORTER_THAN) {
+                    GroupDivider()
+                    var editing by remember { mutableStateOf(false) }
+                    LinkRow(
+                        title = "Shorter than",
+                        supporting = "${settings.discardSeconds} seconds",
+                        onClick = { editing = true },
+                    )
+                    if (editing) {
+                        DiscardSecondsDialog(
+                            seconds = settings.discardSeconds,
+                            onDismiss = { editing = false },
+                            onSave = {
+                                editing = false
+                                onRecordingDiscard(DiscardRule.SHORTER_THAN, it)
+                            },
+                        )
+                    }
+                }
             }
         }
         item {
@@ -194,6 +236,32 @@ internal fun SettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun DiscardSecondsDialog(seconds: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var text by remember { mutableStateOf(seconds.toString()) }
+    val value = text.toIntOrNull()?.takeIf { it in 1..MAX_DISCARD_SECONDS }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete recordings shorter than") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { input -> text = input.filter(Char::isDigit).take(4) },
+                label = { Text("Seconds") },
+                supportingText = { Text("1 to $MAX_DISCARD_SECONDS") },
+                isError = value == null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { value?.let(onSave) }, enabled = value != null) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** A group's label, then its rows in one container. */

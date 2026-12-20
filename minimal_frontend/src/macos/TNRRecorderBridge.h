@@ -25,6 +25,9 @@ typedef void (^TNRRecordingUpdateHandler)(NSString* status, NSString* error);
 @property(nonatomic, readonly) NSInteger port;
 @property(nonatomic, copy, readonly) NSString* forwardTargets;
 @property(nonatomic, readonly) NSInteger protocolIndex;
+/// Which finished recordings are deleted: 0 none, 1 no full lap, 2 shorter than discardSeconds.
+@property(nonatomic, readonly) NSInteger discardRuleIndex;
+@property(nonatomic, readonly) NSInteger discardSeconds;
 @property(nonatomic, copy, nullable) TNRSessionUpdateHandler sessionUpdateHandler;
 @property(nonatomic, copy, nullable) TNRRecordingUpdateHandler recordingUpdateHandler;
 
@@ -36,6 +39,7 @@ typedef void (^TNRRecordingUpdateHandler)(NSString* status, NSString* error);
 - (nullable NSString*)selectOutputFolder:(NSString*)folder;
 - (nullable NSString*)applyNetworkAddress:(NSString*)address port:(NSInteger)port forwardTargets:(NSString*)forwardTargets;
 - (void)setProtocolIndex:(NSInteger)index;
+- (void)setDiscardRuleIndex:(NSInteger)index seconds:(NSInteger)seconds;
 - (NSArray<TNRAttribution*>*)attributions;
 
 @end

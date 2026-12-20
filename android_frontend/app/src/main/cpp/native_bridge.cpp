@@ -423,6 +423,34 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeSetRecording(
     gSession->engine->setLogging(enabled == JNI_TRUE, directory);
 }
 
+// Which finished recordings are deleted: "never", "no_complete_lap" or
+// "shorter_than" with its seconds.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSetRecordingDiscard(
+    JNIEnv* env, jobject, jstring rule, jint minimumSeconds) {
+    std::lock_guard lock(gMutex);
+    if (!gSession || !rule) return;
+    tnrp::RecordingDiscard discard;
+    if (const char* utf = env->GetStringUTFChars(rule, nullptr)) {
+        discard.rule = tnrp::recordingDiscardRuleFromString(utf);
+        env->ReleaseStringUTFChars(rule, utf);
+    }
+    discard.minimumSeconds = tnrp::clampDiscardSeconds(minimumSeconds);
+    gSession->engine->setRecordingDiscard(discard);
+}
+
+// Exempts a file about to be opened from that rule, before the session that
+// may still be recording it stops.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeKeepRecording(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard lock(gMutex);
+    if (!gSession || !path) return;
+    if (const char* utf = env->GetStringUTFChars(path, nullptr)) {
+        gSession->engine->keepRecording(utf);
+        env->ReleaseStringUTFChars(path, utf);
+    }
+}
+
 
 // ── Recording playback ───────────────────────────────────────────────────
 // A recording on the phone plays through the same engine the desktop uses,

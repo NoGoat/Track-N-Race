@@ -54,6 +54,14 @@ std::unique_ptr<detail::TnrdOutputStream> openVersionWriter(
     }
 }
 
+std::filesystem::path recordingPath(const std::string& path) {
+#ifdef _WIN32
+    return std::filesystem::path(detail::windowsExtendedPath(path));
+#else
+    return std::filesystem::u8path(path);
+#endif
+}
+
 void prepareVersionHeader(TnrdFormat format, HeaderRow& header) {
     switch (format) {
         case TnrdFormat::GzipV1: detail::TNRD_V1::prepareHeader(header); break;
@@ -250,6 +258,7 @@ TnrdWriter::TnrdWriter(ErrorHandler errorHandler, FinishedHandler finishedHandle
 
 void TnrdWriter::reportError(const std::string& operation, const std::string& message,
                              const std::string& path) {
+    if (!path.empty()) failedPaths_.insert(path);
     const std::string key = operation + '\n' + message + '\n' + path;
     if (key == lastReportedError_) return;
     lastReportedError_ = key;
@@ -334,6 +343,28 @@ void TnrdWriter::setRecordingScopes(const RecordingScopes& scopes) {
     cv_.notify_one();
 }
 
+void TnrdWriter::setRecordingDiscard(const RecordingDiscard& discard) {
+    {
+        std::unique_lock<std::mutex> lk(mu_);
+        WriterEvent ev;
+        ev.type = EventType::SetDiscard;
+        ev.discard = discard;
+        pushEventLocked(std::move(ev));
+    }
+    cv_.notify_one();
+}
+
+void TnrdWriter::keepRecording(const std::string& path) {
+    {
+        std::unique_lock<std::mutex> lk(mu_);
+        WriterEvent ev;
+        ev.type = EventType::KeepRecording;
+        ev.outputDir = path;
+        pushEventLocked(std::move(ev));
+    }
+    cv_.notify_one();
+}
+
 void TnrdWriter::setRetainSession(bool retain) {
     retainRequested_.store(retain, std::memory_order_relaxed);
     {
@@ -404,15 +435,19 @@ void TnrdWriter::dropSession(bool damaged) {
     if (v6Writer_) {
         const bool hadFile = v6Writer_->hasFile();
         std::string error;
+        bool intact = !damaged;
         if (damaged) v6Writer_->abort();
-        else if (!v6Writer_->finish(&error)) reportError("close", error, activePath_);
+        else if (!v6Writer_->finish(&error)) {
+            intact = false;
+            reportError("close", error, activePath_);
+        }
         accumulateV6Activity();
         v6Writer_.reset();
         if (hadFile && !activeStream_) {
             activePath_.clear();
             currentTrackId_ = -1;
             currentSessionType_ = -1;
-            reportFinished("reset");
+            reportFinished("reset", intact);
         }
     }
     sessionLatest_ = -std::numeric_limits<float>::infinity();
@@ -545,6 +580,10 @@ void TnrdWriter::writerLoop() {
                 closeActiveStreamOnWriterThread(reason);
         } else if (ev.type == EventType::SetScopes) {
             scopes_ = ev.scopes;
+        } else if (ev.type == EventType::SetDiscard) {
+            discard_ = ev.discard;
+        } else if (ev.type == EventType::KeepRecording) {
+            keepPath_ = std::move(ev.outputDir);
         } else if (ev.type == EventType::SetRetain) {
             // Only before a session or file exists; the engine sets it first.
             if (!v6Writer_) retainSession_ = ev.enabled;
@@ -669,9 +708,34 @@ void TnrdWriter::flushToDiskOnWriterThread() {
     rowsSinceFlush_ = 0;
 }
 
-void TnrdWriter::reportFinished(const char* reason) {
+// Deletes a closed recording the discard rule does not want kept.
+bool TnrdWriter::discardIfUnwanted(const std::string& path) {
+    if (discard_.rule == RecordingDiscardRule::Never || path.empty() || failedPaths_.contains(path))
+        return false;
+    const std::filesystem::path file = recordingPath(path);
+    std::error_code error;
+    if (!keepPath_.empty() && std::filesystem::equivalent(file, recordingPath(keepPath_), error))
+        return false;
+    if (!shouldDiscardRecording(path, discard_)) return false;
+    error.clear();
+    std::filesystem::remove(file, error);
+    if (error) {
+        reportError("delete", "The recording could not be deleted.", path);
+        return false;
+    }
+    return true;
+}
+
+// `intact`: the files closed without an error, so the discard rule may judge them.
+void TnrdWriter::reportFinished(const char* reason, bool intact) {
     if (activeAllPath_.empty() && activeDriverPath_.empty()) return;
     RecordingFinishedRow row;
+    for (std::string* path : {&activeAllPath_, &activeDriverPath_}) {
+        if (!intact || !discardIfUnwanted(*path)) continue;
+        row.discarded_paths.push_back(std::move(*path));
+        path->clear();
+    }
+    failedPaths_.clear();
     row.reason = reason;
     row.ask = activeScope_ == RecordingScope::Ask &&
         !activeAllPath_.empty() && !activeDriverPath_.empty();
@@ -696,14 +760,21 @@ void TnrdWriter::closeActiveStreamOnWriterThread(const char* reason) {
     if (v6Writer_ && retainSession_) {
         // The session stays in memory; only its files are finished.
         std::string err;
-        if (v6Writer_->hasFile() && !v6Writer_->detachFile(&err)) reportError("close", err, activePath_);
+        bool intact = true;
+        if (v6Writer_->hasFile() && !v6Writer_->detachFile(&err)) {
+            intact = false;
+            reportError("close", err, activePath_);
+        }
         noteV6FileError();
-        reportFinished(reason);
+        reportFinished(reason, intact);
     } else if (v6Writer_) {
         std::string err;
-        if (!v6Writer_->finish(&err)) reportError("close", err, activePath_);
+        const bool intact = v6Writer_->finish(&err);
+        if (!intact) reportError("close", err, activePath_);
         accumulateV6Activity();
         v6Writer_.reset();
+        if (intact) (void)discardIfUnwanted(activePath_);
+        failedPaths_.clear();
     }
     if (activeStream_) {
         (void)flushBufferToDisk(rollingBuffer_.size());

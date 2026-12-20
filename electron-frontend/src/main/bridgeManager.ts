@@ -259,6 +259,7 @@ interface NativeEngine extends NativePairEngine {
   flushRecording(): void
   setLogging(enabled: boolean, dir: string): void
   setRecordingScopes?(scopes: RecordingScopes): void
+  setRecordingDiscard?(discard: RecordingDiscard): void
   setDiagnosticsEnabled?(enabled: boolean): void
   setNativeExceptionReporting?(enabled: boolean): void
   liveDiagnostics?(): unknown
@@ -727,6 +728,21 @@ function storedRecordingScopes(): RecordingScopes {
   }
 }
 
+// Which finished recordings are deleted (tnrp::RecordingDiscard).
+export interface RecordingDiscard {
+  rule: 'never' | 'no_complete_lap' | 'shorter_than'
+  minimumSeconds: number
+}
+
+// The engine keeps every file for a rule it does not know and clamps the seconds.
+function storedRecordingDiscard(): RecordingDiscard {
+  const seconds = Number(store.get('logging.discard.seconds', 60))
+  return {
+    rule: store.get('logging.discard.rule', 'never') as RecordingDiscard['rule'],
+    minimumSeconds: Number.isFinite(seconds) ? seconds : 60,
+  }
+}
+
 // An Ask-scope recording finished with both files on disk; the renderer asks
 // which to keep. Only paths the engine reported here can ever be deleted.
 export type RecordingChoice = 'driver_only' | 'all_drivers' | 'both'
@@ -744,7 +760,9 @@ function handleRecordingFinished(row: Record<string, unknown>): void {
   const text = (value: unknown): string => typeof value === 'string' ? value : ''
   const allPath = text(row.all_path)
   const driverPath = text(row.driver_path)
-  console.info('[recording] Finished:', { reason: text(row.reason), allPath, driverPath })
+  console.info('[recording] Finished:', {
+    reason: text(row.reason), allPath, driverPath, discarded: row.discarded_paths,
+  })
   if (row.ask !== true || !allPath || !driverPath) return
   const choice: PendingRecordingChoice = {
     id: nextRecordingChoiceId++,
@@ -825,11 +843,13 @@ function pushLogging(): void {
     const enabled = store.get('logging.enabled', false) as boolean
     const dir = store.get('logging.directory', '') as string
     const scopes = storedRecordingScopes()
+    const discard = storedRecordingDiscard()
     if (additionalLoggingEnabled) {
-      console.info('[telemetry-diagnostics][main] applying recording settings:', { enabled, directory: dir || '<default>', scopes })
+      console.info('[telemetry-diagnostics][main] applying recording settings:', { enabled, directory: dir || '<default>', scopes, discard })
     }
-    // Scopes first, so a file the logging change opens already follows them.
+    // These first, so a file the logging change opens or closes already follows them.
     engine.setRecordingScopes?.(scopes)
+    engine.setRecordingDiscard?.(discard)
     engine.setLogging(enabled, dir)
   }
 }
@@ -1043,6 +1063,7 @@ export function startBridge(): BridgeStartResult {
       store.onDidChange('logging.enabled', () => pushLogging()),
       store.onDidChange('logging.directory', () => pushLogging()),
       store.onDidChange('logging.scope', () => pushLogging()),
+      store.onDidChange('logging.discard', () => pushLogging()),
       store.onDidChange('debug.additionalLogging', value => configureAdditionalLogging(value === true)),
       store.onDidChange('debug.nodeApiExceptions', value =>
         engine?.setNativeExceptionReporting?.(value === true)),

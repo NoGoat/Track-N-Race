@@ -307,6 +307,8 @@ struct RecordingFinishedRow {
     std::string track_name;
     std::string all_path;
     std::string driver_path;
+    // Files the RecordingDiscard rule deleted; their path above is empty.
+    std::vector<std::string> discarded_paths;
 };
 
 // ── TNRD file header (writer emits, reader parses) ─────────────────────────

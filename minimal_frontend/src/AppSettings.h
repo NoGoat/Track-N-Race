@@ -11,4 +11,5 @@ struct AppSettings {
     uint16_t port{20777};
     std::string forwardTargets;
     tnrp::Override protocol{tnrp::Override::Auto};
+    tnrp::RecordingDiscard discard;
 };

@@ -19,6 +19,14 @@ recording resumes in a new file when session telemetry arrives.
 Invalid entries are rejected; if the new listener cannot start, the app attempts
 to restore the previous network settings.
 
+## Deleting unwanted recordings
+
+**Delete recordings** removes a finished file automatically. It is off (**Never**)
+by default. **No full lap** deletes a file in which no driver completed a lap.
+**Shorter than** deletes a file holding less session time than the number of
+seconds beside it. The rule is checked whenever a file closes, including when the
+app exits, and deleted files do not go to the recycle bin.
+
 ## Windows
 
 Prerequisites: Windows 10 or newer, Visual Studio with the Desktop development

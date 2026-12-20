@@ -71,6 +71,7 @@ bool MinimalController::start(std::string& error) {
     config.protocol = settings_.protocol;
     config.loggingEnabled = true;
     config.outputDirectory = settings_.outputFolder;
+    config.recordingDiscard = settings_.discard;
     config.binaryPlayback = false;
     config.hotRowsAsJson = false;
 
@@ -112,6 +113,12 @@ bool MinimalController::setOutputFolder(const std::string& folder, std::string& 
 void MinimalController::setProtocol(tnrp::Override protocol) {
     settings_.protocol = protocol;
     if (engine_) engine_->setOverride(protocol);
+}
+
+void MinimalController::setRecordingDiscard(const tnrp::RecordingDiscard& discard) {
+    settings_.discard = discard;
+    settings_.discard.minimumSeconds = tnrp::clampDiscardSeconds(discard.minimumSeconds);
+    if (engine_) engine_->setRecordingDiscard(settings_.discard);
 }
 
 bool MinimalController::applyNetwork(const std::string& bindAddress, uint16_t port,

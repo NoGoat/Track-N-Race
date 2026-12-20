@@ -15,11 +15,19 @@ final class RecorderViewModel: ObservableObject {
         ProtocolOption(id: 3, title: "F1 26")
     ]
 
+    static let discardRules = [
+        ProtocolOption(id: 0, title: "Never"),
+        ProtocolOption(id: 1, title: "No full lap"),
+        ProtocolOption(id: 2, title: "Shorter than")
+    ]
+
     @Published var outputFolder: String
     @Published var bindAddress: String
     @Published var forwardTargets: String
     @Published var portText: String
     @Published var protocolIndex: Int
+    @Published var discardRuleIndex: Int
+    @Published var discardSecondsText: String
     @Published var circuit = "Unavailable"
     @Published var session = "Unavailable"
     @Published var recordingStatus = "Not recording"
@@ -37,6 +45,8 @@ final class RecorderViewModel: ObservableObject {
         bindAddress = bridge.bindAddress
         portText = String(bridge.port)
         protocolIndex = bridge.protocolIndex
+        discardRuleIndex = bridge.discardRuleIndex
+        discardSecondsText = String(bridge.discardSeconds)
 
         bridge.sessionUpdateHandler = { [weak self] circuit, session in
             self?.circuit = circuit
@@ -94,5 +104,16 @@ final class RecorderViewModel: ObservableObject {
     func updateProtocol(_ index: Int) {
         protocolIndex = index
         bridge.setProtocolIndex(index)
+    }
+
+    func updateDiscardRule(_ index: Int) {
+        discardRuleIndex = index
+        commitDiscardSeconds()
+    }
+
+    /// Called when editing ends, so a half-typed number never becomes the limit.
+    func commitDiscardSeconds() {
+        bridge.setDiscardRuleIndex(discardRuleIndex, seconds: Int(discardSecondsText) ?? bridge.discardSeconds)
+        discardSecondsText = String(bridge.discardSeconds)
     }
 }

@@ -124,6 +124,12 @@ internal class NativeTelemetry(
         nativeSetRecording(enabled, outputDirectory)
     }
 
+    /** Which finished recordings are deleted ([DiscardRule.key]); applies to the one in progress too. */
+    fun setRecordingDiscard(rule: String, minimumSeconds: Int) = nativeSetRecordingDiscard(rule, minimumSeconds)
+
+    /** Keeps [path], about to be opened, whatever that rule says; called before [stop]. */
+    fun keepRecording(path: String) = nativeKeepRecording(path)
+
     // ── A recording played on the phone ─────────────────────────────────────
     // The same engine as the desktop, with no UDP listener; stop() closes it.
 
@@ -271,6 +277,10 @@ internal class NativeTelemetry(
     private external fun nativeStop()
 
     private external fun nativeSetRecording(enabled: Boolean, outputDirectory: String)
+
+    private external fun nativeSetRecordingDiscard(rule: String, minimumSeconds: Int)
+
+    private external fun nativeKeepRecording(path: String)
 
     private external fun nativeOpenRecording(path: String): String?
 

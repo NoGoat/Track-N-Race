@@ -199,6 +199,12 @@ public:
     void setLoggingGzip(bool enabled, const std::string& outputDir);
     // Which drivers each session category records, from the next recording.
     void setRecordingScopes(const RecordingScopes& scopes);
+    // Which finished recordings are deleted. Applies to the recording in
+    // progress too, when it closes.
+    void setRecordingDiscard(const RecordingDiscard& discard);
+    // Exempts one file from that rule: a host about to open it calls this
+    // before anything closes it. playerLoad() does so itself.
+    void keepRecording(const std::string& path);
     // Blocks until queued recording rows and the rolling buffer have reached a
     // recoverable codec/stdio flush point. Used before playback and by host
     // shutdown/crash hooks.
