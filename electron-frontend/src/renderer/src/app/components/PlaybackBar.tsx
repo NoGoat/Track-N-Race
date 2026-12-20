@@ -208,17 +208,18 @@ const MergedProgressTracker = memo(function MergedProgressTracker({ timeline, ti
         {timeline.segments.map(segment => {
           const x = toX(segment.start)
           const segmentWidth = Math.max(devicePixel, toX(segment.start + segment.duration) - x - gap)
-          const oneFile = !segment.a || !segment.b
+          // A compare-only file never plays, so its absence is not a gap.
+          const oneFile = !timeline.compare_only && (!segment.a || !segment.b)
           const playedWidth = Math.max(0, Math.min(segmentWidth, Math.round(playheadX * dpr) / dpr - x))
           return (
             <g key={`${segment.kind}:${segment.lap_num}:${segment.start}`}>
-              <title>{segment.kind === 'lap' ? `Lap ${segment.lap_num}${!segment.b ? ' · not in file B' : !segment.a ? ' · not in file A' : ''}` : segment.kind === 'pre' ? 'Before lap 1' : 'After the race'}</title>
+              <title>{segment.kind === 'lap' ? `Lap ${segment.lap_num}${!oneFile ? '' : !segment.b ? ' · not in file B' : ' · not in file A'}` : segment.kind === 'pre' ? 'Before lap 1' : 'After the race'}</title>
               <rect x={x} y={4} width={segmentWidth} height={6} fill={oneFile ? 'url(#merged-lap-hatch)' : upcomingColor} />
               {!oneFile && playedWidth > 0 && <rect x={x} y={4} width={playedWidth} height={6} fill={playedColor} />}
             </g>
           )
         })}
-        <circle cx={playheadX} cy={7} r={PLAYHEAD_RADIUS} fill="var(--file-a)" shapeRendering="geometricPrecision" />
+        <circle cx={playheadX} cy={7} r={PLAYHEAD_RADIUS} fill={timeline.lead === 'b' ? 'var(--file-b)' : 'var(--file-a)'} shapeRendering="geometricPrecision" />
       </svg>}
     </div>
   )
@@ -276,9 +277,18 @@ export default memo(function PlaybackBar({ compact, currentLapNum = null, export
     window.playerBridge.seek(clampedRatio)
   }, [sessionFileStart, speedRpmBlocks])
 
-  // Two files: every lap up to the longer race's last, each a jump to the start of that merged lap.
-  const mergedLastLap = merged ? Math.max(merged.timeline.a_last_lap, merged.timeline.b_last_lap) : 0
-  const mergedLapOptions = useMemo(() => Array.from({ length: mergedLastLap }, (_, i) => ({ value: i + 1, label: String(i + 1) })), [mergedLastLap])
+  // Two files: every lap up to the longer race's last, each a jump to the start
+  // of that merged lap. With one file leading (session rules), the leader's laps.
+  const mergedTimeline = merged?.timeline ?? null
+  const mergedLapOptions = useMemo(() => {
+    if (!mergedTimeline) return []
+    if (mergedTimeline.lead !== 'both') {
+      return mergedTimeline.segments.filter(segment => segment.kind === 'lap')
+        .map(segment => ({ value: segment.lap_num, label: String(segment.lap_num) }))
+    }
+    const last = Math.max(mergedTimeline.a_last_lap, mergedTimeline.b_last_lap)
+    return Array.from({ length: last }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
+  }, [mergedTimeline])
   const mergedRef = useRef(merged)
   mergedRef.current = merged
   const handleMergedLap = useCallback((option: SingleValue<LapOption>) => {

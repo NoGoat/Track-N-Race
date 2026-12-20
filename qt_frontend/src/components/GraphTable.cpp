@@ -2,6 +2,7 @@
 #include "ChartView.h"
 
 #include <QAbstractTableModel>
+#include <QApplication>
 #include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
@@ -11,9 +12,12 @@
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QLayoutItem>
+#include <QPainter>
 #include <QScrollBar>
+#include <QStyledItemDelegate>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // Model behind GraphTable's QTableView. Rows are stored as raw doubles (row-major,
 // in the order callers feed them — i.e. newest-first) and a cell is formatted only
@@ -44,11 +48,37 @@ public:
         if (role == Qt::TextAlignmentRole)
             return int(idx.column() == 0 ? (Qt::AlignLeft  | Qt::AlignVCenter)
                                          : (Qt::AlignRight | Qt::AlignVCenter));
-        if (role != Qt::DisplayRole) return QVariant();
+        if (role != Qt::DisplayRole && role != kSecondaryRole) return QVariant();
         // Display runs oldest-first (row 0 at the top); storage is newest-first.
         const int src = rows_ - 1 - idx.row();
         if (src < 0 || src >= rows_) return QVariant();
-        return format(data_[src * cols_.size() + idx.column()], cols_[idx.column()].fmt);
+        const qsizetype at = src * cols_.size() + idx.column();
+        if (role == kSecondaryRole) {
+            // File B's value under A's; none in the coordinate column.
+            if (!secondary_ || idx.column() == 0 || at >= dataB_.size()) return QVariant();
+            return format(dataB_[at], cols_[idx.column()].fmt);
+        }
+        return format(data_[at], cols_[idx.column()].fmt);
+    }
+
+    static constexpr int kSecondaryRole = Qt::UserRole + 1;
+
+    void setSecondary(bool on) {
+        if (secondary_ == on) return;
+        beginResetModel();
+        secondary_ = on;
+        dataB_.clear();
+        endResetModel();
+    }
+    bool secondary() const { return secondary_; }
+    // One row of A's values and, when `b` is given, B's for the columns after the coordinate.
+    void addPaired(const double* a, const double* b, int n) {
+        const int c = int(cols_.size());
+        const int base = fill_ * c;
+        if (base + c > dataB_.size()) dataB_.resize(base + c);
+        for (int i = 0; i < c; ++i)
+            dataB_[base + i] = b && i > 0 && i < n ? b[i - 1] : std::numeric_limits<double>::quiet_NaN();
+        add(a, n);
     }
 
     // ── Feed (driven by GraphTable::beginRebuild/addRow/endRebuild) ──
@@ -101,8 +131,44 @@ private:
 
     QVector<GraphTable::Column> cols_;
     QVector<double> data_;   // row-major, capacity reused across rebuilds
+    QVector<double> dataB_;  // file B's values in the same cells, while secondary_
+    bool secondary_ = false;
     int rows_ = 0;           // committed row count (== model rowCount)
     int fill_ = 0;           // rows written so far in the current rebuild cycle
+};
+
+// Paints a cell's value with file B's a size smaller under it (secondary rows).
+class PairedCellDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const QVariant secondary = index.data(GraphTableModel::kSecondaryRole);
+        if (!secondary.isValid()) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QString a = opt.text;
+        opt.text.clear();
+        QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+        const QRect area = opt.rect.adjusted(4, 1, -4, -1);
+        const Qt::Alignment horizontal = Qt::Alignment(opt.displayAlignment) & Qt::AlignHorizontal_Mask;
+        painter->save();
+        painter->setFont(opt.font);
+        painter->setPen(opt.palette.color(QPalette::Text));
+        painter->drawText(QRect(area.left(), area.top(), area.width(), area.height() / 2),
+                          int(horizontal | Qt::AlignBottom), a);
+        QFont small = opt.font;
+        small.setPointSizeF(std::max(1.0, opt.font.pointSizeF() - 1.5));
+        painter->setFont(small);
+        painter->setPen(opt.palette.color(QPalette::PlaceholderText));
+        painter->drawText(QRect(area.left(), area.top() + area.height() / 2, area.width(), area.height() - area.height() / 2),
+                          int(horizontal | Qt::AlignTop), secondary.toString());
+        painter->restore();
+    }
 };
 
 GraphTable::GraphTable(const QVector<Column>& columns, QWidget* parent)
@@ -275,7 +341,29 @@ void GraphTable::beginRebuild(double lowerTime, double upperTime, bool allLapsMo
 }
 
 void GraphTable::addRowImpl(const double* values, int n) {
-    if (acceptingRows_) model_->add(values, n);
+    if (!acceptingRows_) return;
+    if (secondaryRows_) model_->addPaired(values, nullptr, n);
+    else model_->add(values, n);
+}
+
+void GraphTable::addPairedRow(const double* a, const double* b, int n) {
+    if (!acceptingRows_) return;
+    if (secondaryRows_) model_->addPaired(a, b, n);
+    else model_->add(a, n);
+}
+
+void GraphTable::setSecondaryRows(bool on) {
+    if (secondaryRows_ == on) return;
+    secondaryRows_ = on;
+    model_->setSecondary(on);
+    // Room for B's line under A's.
+    verticalHeader()->setDefaultSectionSize(on ? 32 : 18);
+    QAbstractItemDelegate* previous = itemDelegate();
+    setItemDelegate(on ? static_cast<QAbstractItemDelegate*>(new PairedCellDelegate(this))
+                       : static_cast<QAbstractItemDelegate*>(new QStyledItemDelegate(this)));
+    if (previous && previous->parent() == this) previous->deleteLater();
+    haveCommittedRange_ = false;
+    setPinned(true);
 }
 
 void GraphTable::endRebuild() {

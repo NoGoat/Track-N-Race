@@ -23,6 +23,7 @@ export interface PendingCircuitMismatch {
   data: AnalysisFilePayload
   trackId: number | null
   trackName: string
+  sessionType: number | null
   rpmAxisMax: number
 }
 
@@ -31,6 +32,7 @@ export function toSecondaryFileData(
   data: AnalysisFilePayload,
   trackId: number | null,
   trackName: string | null,
+  sessionType: number | null,
   rpmAxisMax: number,
 ): SecondaryFileData {
   const times: Record<number, number> = {}
@@ -44,6 +46,7 @@ export function toSecondaryFileData(
     filePath,
     trackId,
     trackName,
+    sessionType,
     rpmAxisMax,
     blocks: Array.isArray(data?.blocks) ? data.blocks : [],
     fastestLapNum: typeof data?.fastestLapNum === 'number' && Number.isFinite(data.fastestLapNum) ? data.fastestLapNum : null,

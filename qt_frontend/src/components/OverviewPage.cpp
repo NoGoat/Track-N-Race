@@ -12,6 +12,7 @@
 #include "TyreHelpers.h"
 #include "GraphTable.h"
 
+#include <iterator>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLayout>
@@ -37,6 +38,22 @@
 
 namespace {
 
+// The Speed/RPM/ERS chart's raw-values table (Settings ▸ Graphs ▸ Table).
+// GraphTable is borderless/edge-to-edge (see its constructor), so this table needs
+// no frame. But it overlays the chart in the same cell, so it must stay opaque:
+// fill the base background here. (An opaque background is doubly required because
+// once a QTableView carries a stylesheet its scrollbar groove renders transparent,
+// which would otherwise let the chart show through that strip.)
+GraphTable* makeTelemetryTable(QWidget* parent) {
+    auto* table = new GraphTable({ { "Time",        GraphTable::Time },
+                                   { "Speed (kph)", GraphTable::Fixed0 },
+                                   { "RPM",         GraphTable::Fixed0 },
+                                   { "ERS (%)",     GraphTable::Fixed1 } }, parent);
+    table->setStyleSheet(QStringLiteral(
+        "QTableView, QTableView:hover { border: none; background: palette(base); }"));
+    return table;
+}
+
 // Fixed height for the tyre-cards widget at each density level (see
 // TyreCardsWidget::Level): Full keeps the tall stacked cards; the compact levels
 // shrink as rows are dropped (Ultra Compact 1/2 are a single value row).
@@ -49,6 +66,20 @@ int tyreCardsHeight(int level) {
         case TyreCardsWidget::UltraCompact2: return 24;
         case TyreCardsWidget::UltraCompact3: return 24;
         default:                             return 160;   // Full
+    }
+}
+
+// With a second file open, room for B's line under A's values: the Full card's
+// four rows, or the compact strips' one 7pt line.
+int tyreCardsHeight(int level, bool secondary) {
+    if (!secondary) return tyreCardsHeight(level);
+    switch (level) {
+        case TyreCardsWidget::Full:          return tyreCardsHeight(level) + 36;
+        case TyreCardsWidget::Compact:
+        case TyreCardsWidget::UltraCompact1:
+        case TyreCardsWidget::UltraCompact2:
+        case TyreCardsWidget::UltraCompact3: return tyreCardsHeight(level) + 12;
+        default:                             return tyreCardsHeight(level);
     }
 }
 
@@ -409,17 +440,7 @@ OverviewPage::OverviewPage(SessionModel* model, QWidget* parent)
     // cell and toggled by setTelemetryTable. (A QStackedWidget was tried here but it
     // fills its own background, which squared off the table's rounded frame corners —
     // the grid host is transparent, so the table renders identically to the others.)
-    telemetryTable_ = new GraphTable({ { "Time",        GraphTable::Time },
-                                       { "Speed (kph)", GraphTable::Fixed0 },
-                                       { "RPM",         GraphTable::Fixed0 },
-                                       { "ERS (%)",     GraphTable::Fixed1 } }, chartWrap);
-    // GraphTable is borderless/edge-to-edge (see its constructor), so this table needs
-    // no frame. But it overlays the chart in the same cell, so it must stay opaque:
-    // fill the base background here. (An opaque background is doubly required because
-    // once a QTableView carries a stylesheet its scrollbar groove renders transparent,
-    // which would otherwise let the chart show through that strip.)
-    telemetryTable_->setStyleSheet(QStringLiteral(
-        "QTableView, QTableView:hover { border: none; background: palette(base); }"));
+    telemetryTable_ = makeTelemetryTable(chartWrap);
 
     chartWrapLay->addWidget(chart_,          0, 0);
     chartWrapLay->addWidget(telemetryTable_, 0, 0);
@@ -679,7 +700,7 @@ void OverviewPage::setTyresLevel(int level) {
     if (tyresLevel_ == level) return;
     tyresLevel_ = level;
     if (tyreCards_) {
-        tyreCards_->setFixedHeight(tyreCardsHeight(level));
+        tyreCards_->setFixedHeight(tyreCardsHeight(level, secondaryCards_));
         tyreCards_->setLevel(static_cast<TyreCardsWidget::Level>(level));   // rebuilds the corner cards; applyLayout re-applies visibility
     }
     applyLayout(loadLayout());
@@ -995,6 +1016,9 @@ void OverviewPage::setTelemetryTable(bool table) {
     // opaque background, so it needs nothing painted behind it.
     if (chart_)          chart_->setVisible(!table);
     if (telemetryTable_) { telemetryTable_->setVisible(table); if (table) telemetryTable_->raise(); }
+    // File B's half follows: its own table beside A's.
+    if (chartB_)          chartB_->setVisible(!table);
+    if (telemetryTableB_) { telemetryTableB_->setVisible(table); if (table) telemetryTableB_->raise(); }
     // The mode bar (Default/Current Lap/… chart-mode buttons, lap-compare combo and
     // the Speed/RPM/ERS legend) only applies to the chart — hide it in table mode.
     if (modeBar_) modeBar_->hide();
@@ -1002,7 +1026,10 @@ void OverviewPage::setTelemetryTable(bool table) {
 }
 
 void OverviewPage::setTyreGraphTable(int section, bool table) {
+    if (section >= 0 && section < int(std::size(tyreGraphTable_))) tyreGraphTable_[section] = table;
     if (tyreCharts_) tyreCharts_->setSectionViewMode(section, table);
+    // File B's half shows its own table beside A's.
+    if (tyreChartsB_) tyreChartsB_->setSectionViewMode(section, table);
 }
 
 void OverviewPage::setCardTable(int corner, bool table) {
@@ -1010,17 +1037,22 @@ void OverviewPage::setCardTable(int corner, bool table) {
 }
 
 void OverviewPage::refreshTelemetryTable() {
-    if (!telemetryTable_ || !model_) return;
-    const SessionData& d = model_->data();
-    const float endTime = playback_ ? currentTime_ : d.latestTime;
+    if (model_) fillTelemetryTable(telemetryTable_, model_, playback_ ? currentTime_ : model_->data().latestTime);
+    // File B's half: its own table, on B's clock (always playback).
+    if (modelB_) fillTelemetryTable(telemetryTableB_, modelB_, currentTimeB_);
+}
+
+void OverviewPage::fillTelemetryTable(GraphTable* table, SessionModel* model, float endTime) {
+    if (!table || !model) return;
+    const SessionData& d = model->data();
     const auto section = tnr::GraphSection::OverviewTelemetry;
-    const ChartWindow window = model_->effectiveChartWindow(section);
-    const int selectedLap = model_->referenceLap(section);
+    const ChartWindow window = model->effectiveChartWindow(section);
+    const int selectedLap = model->referenceLap(section);
     const ChartDomain domain = resolveChartDomain(
-        d, window, selectedLap, endTime, model_->sectorBoundaries(),
-        model_->chartPrimaryLap(endTime),
-        model_->chartReferenceLap(window, selectedLap, endTime));
-    telemetryTable_->setDistanceMode(domain.distance);
+        d, window, selectedLap, endTime, model->sectorBoundaries(),
+        model->chartPrimaryLap(endTime),
+        model->chartReferenceLap(window, selectedLap, endTime));
+    table->setDistanceMode(domain.distance);
     const SampleRange<TelSample> telemetry = domain.distance && domain.primary
         ? SampleRange<TelSample>(domain.primary->tel) : d.tel();
     const SampleRange<StsSample> status = domain.distance && domain.primary
@@ -1036,17 +1068,16 @@ void OverviewPage::refreshTelemetryTable() {
         return (it - 1)->ers;
     };
 
-    telemetryTable_->beginRebuild(domain.lower, domain.upper,
-                                  chartWindowAccumulatesLaps(domain.window));
-    for (int i = telemetry.size() - 1; i >= 0 && !telemetryTable_->full(); --i) {
+    table->beginRebuild(domain.lower, domain.upper, chartWindowAccumulatesLaps(domain.window));
+    for (int i = telemetry.size() - 1; i >= 0 && !table->full(); --i) {
         const TelSample& sample = telemetry[i];
         if (sample.t > domain.currentTime) continue;
         const double coordinate = domain.distance
             ? d.distanceAtTime(domain.primary, sample.t) : sample.t;
         if (!qIsFinite(coordinate) || coordinate < domain.lower || coordinate > domain.upper) continue;
-        telemetryTable_->addRow(coordinate, sample.speed, sample.rpm, ersAt(sample.t));
+        table->addRow(coordinate, sample.speed, sample.rpm, ersAt(sample.t));
     }
-    telemetryTable_->endRebuild();
+    table->endRebuild();
 }
 
 // ── Layout persistence ────────────────────────────────────────────────────
@@ -1172,28 +1203,49 @@ void OverviewPage::setTyreGraphLifeMode(bool life) {
 void OverviewPage::setSecondaryModel(SessionModel* model) {
     if (!model) {
         chartB_ = nullptr;
+        telemetryTableB_ = nullptr;
+        modelB_ = nullptr;
         tyreChartsB_ = nullptr;
         chartHost_->setSecondary(nullptr);
         tyreChartHost_->setSecondary(nullptr);
         return;
     }
     if (chartB_) return;
-    chartB_ = new TelemetryChart;
+    modelB_ = model;
+    // B's chart and its table share one cell, as A's (setTelemetryTable swaps them).
+    auto* chartWrapB = new QWidget;
+    auto* chartWrapLayB = new QGridLayout(chartWrapB);
+    chartWrapLayB->setContentsMargins(0, 0, 0, 0);
+    chartWrapLayB->setSpacing(0);
+    chartB_ = new TelemetryChart(chartWrapB);
     chartB_->setModel(model);
     chartB_->setPlaybackMode(true);
     chartB_->setWindowSeconds(windowS_);
-    chartHost_->setSecondary(chartB_);
+    telemetryTableB_ = makeTelemetryTable(chartWrapB);
+    chartWrapLayB->addWidget(chartB_, 0, 0);
+    chartWrapLayB->addWidget(telemetryTableB_, 0, 0);
+    chartB_->setVisible(!telemetryTableMode_);
+    telemetryTableB_->setVisible(telemetryTableMode_);
+    if (telemetryTableMode_) telemetryTableB_->raise();
+    connect(model, &SessionModel::telemetryAppended, telemetryTableB_, [this] {
+        if (telemetryTableMode_) fillTelemetryTable(telemetryTableB_, modelB_, currentTimeB_);
+    });
+    chartHost_->setSecondary(chartWrapB);
     tyreChartsB_ = new TyreChartsWidget;
     tyreChartsB_->setModel(model);
     tyreChartsB_->setTyreLifeMode(tyreGraphLifeMode());
     tyreChartsB_->setPlaybackMode(true);
     tyreChartsB_->setWindowSeconds(windowS_);
+    for (int section = 0; section < int(std::size(tyreGraphTable_)); ++section)
+        if (tyreGraphTable_[section]) tyreChartsB_->setSectionViewMode(section, true);
     tyreChartHost_->setSecondary(tyreChartsB_);
     applyLayout(loadLayout());
 }
 
 void OverviewPage::setSecondaryTime(float t) {
+    currentTimeB_ = t;
     if (chartB_) chartB_->setCurrentTime(t);
+    if (telemetryTableMode_ && telemetryTableB_) fillTelemetryTable(telemetryTableB_, modelB_, t);
     if (tyreChartsB_) tyreChartsB_->setCurrentTime(t);
 }
 
@@ -1208,7 +1260,7 @@ void OverviewPage::setSecondaryCardsShown(bool on) {
     cardValueB_.clear();
     if (tyreCards_) {
         tyreCards_->setSecondaryShown(on);
-        tyreCards_->setFixedHeight(tyreCardsHeight(tyresLevel_) + (on && tyresLevel_ == 0 ? 36 : 0));
+        tyreCards_->setFixedHeight(tyreCardsHeight(tyresLevel_, on));
     }
     buildStatCards();
     buildDamageCards();

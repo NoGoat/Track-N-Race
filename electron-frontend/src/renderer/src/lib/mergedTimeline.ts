@@ -22,6 +22,16 @@ export interface MergedTimeline {
   total: number
   a_last_lap: number
   b_last_lap: number
+  /** Whose laps the timeline is made of (session rules, tnrp/MergedLapTimeline.h). */
+  lead: 'both' | 'a' | 'b'
+  /**
+   * The file that never plays (a race against a non-race session): it sits at
+   * its final frame (`a_hold` / `b_hold`) throughout, and its laps are only
+   * comparison laps on the chart pages. Null when both play.
+   */
+  compare_only: 'a' | 'b' | null
+  a_hold: number | null
+  b_hold: number | null
   segments: MergedSegment[]
 }
 
@@ -47,7 +57,14 @@ export function parseMergedTimeline(json: string | null): MergedTimeline | null 
   try {
     const value = JSON.parse(json) as Partial<MergedTimeline> & { type?: string }
     if (value.type !== 'merged_lap_timeline' || !Array.isArray(value.segments) || value.segments.length === 0) return null
-    return { total: value.total ?? 0, a_last_lap: value.a_last_lap ?? 0, b_last_lap: value.b_last_lap ?? 0, segments: value.segments }
+    const raw = value as { lead?: string; compare_only?: string; a_hold?: number; b_hold?: number }
+    const lead = raw.lead === 'a' || raw.lead === 'b' ? raw.lead : 'both'
+    const compareOnly = raw.compare_only === 'a' || raw.compare_only === 'b' ? raw.compare_only : null
+    const hold = (time: number | undefined) => typeof time === 'number' && Number.isFinite(time) ? time : null
+    return {
+      total: value.total ?? 0, a_last_lap: value.a_last_lap ?? 0, b_last_lap: value.b_last_lap ?? 0,
+      lead, compare_only: compareOnly, a_hold: hold(raw.a_hold), b_hold: hold(raw.b_hold), segments: value.segments,
+    }
   } catch {
     return null
   }
@@ -68,8 +85,10 @@ export function segmentIndexAt(timeline: MergedTimeline, time: number): number {
 /**
  * One file's position at a merged time: inside its span it plays; after its
  * span (or in a segment it has no part in) it holds the last frame it showed.
+ * A compare-only file is at its final frame throughout.
  */
 function filePosition(timeline: MergedTimeline, index: number, offset: number, pick: 'a' | 'b'): FilePosition {
+  if (timeline.compare_only === pick) return { time: pick === 'a' ? timeline.a_hold : timeline.b_hold, holding: true }
   const span = timeline.segments[index][pick]
   if (span) {
     const length = span.end - span.start

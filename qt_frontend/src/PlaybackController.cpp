@@ -3,6 +3,7 @@
 #include "SessionModel.h"
 #include "EngineSink.h"
 #include "IconUtils.h"
+#include "components/CardColors.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -143,7 +144,8 @@ protected:
         QPainter p(this);
         const double pad = 8.0, inner = std::max(1.0, width() - 2 * pad);
         const double total = timeline_->total;
-        const QColor fileA = QColor(isDark() ? "#5794F2" : "#0B57D0");
+        // The recording's colour: file A's, or B's while a race file B leads.
+        const QColor fileA = tnr::fileColor(true);
         const QColor panel = palette().color(QPalette::Window);
         auto mix = [&](const QColor& a, const QColor& b, double t) {
             return QColor::fromRgbF(a.redF() * t + b.redF() * (1 - t), a.greenF() * t + b.greenF() * (1 - t),
@@ -158,7 +160,8 @@ protected:
             const double x1 = pad + (segment.start + segment.duration) / total * inner - 2.0;
             if (x1 <= x0) continue;
             const QRectF box(x0, y, x1 - x0, 6);
-            if (!segment.a || !segment.b) {
+            // A compare-only file never plays, so its absence is not a gap.
+            if (timeline_->compare_only.empty() && (!segment.a || !segment.b)) {
                 p.fillRect(box, hatch);
                 continue;
             }
@@ -167,7 +170,8 @@ protected:
         }
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        p.setBrush(fileA);
+        // The playhead takes the colour of the file the timeline follows.
+        p.setBrush(timeline_->lead == "b" ? tnr::fileColor(false) : fileA);
         p.drawEllipse(QPointF(playheadX, height() / 2.0), 6, 6);
     }
     void mousePressEvent(QMouseEvent* e) override { seekAt(e->position().x()); }
@@ -179,8 +183,10 @@ protected:
             const tnrp::MergedSegment& segment = timeline_->segments[position.segment];
             QString tip = segment.kind == "lap" ? QStringLiteral("Lap %1").arg(segment.lap_num)
                           : segment.kind == "pre" ? QStringLiteral("Before lap 1") : QStringLiteral("After the race");
-            if (segment.kind == "lap" && !segment.b) tip += QStringLiteral(" · not in file B");
-            else if (segment.kind == "lap" && !segment.a) tip += QStringLiteral(" · not in file A");
+            if (segment.kind == "lap" && timeline_->compare_only.empty()) {
+                if (!segment.b) tip += QStringLiteral(" · not in file B");
+                else if (!segment.a) tip += QStringLiteral(" · not in file A");
+            }
             setToolTip(tip);
         }
     }

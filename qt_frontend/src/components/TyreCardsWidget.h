@@ -5,6 +5,8 @@
 #include <QProgressBar>
 #include <QPointer>
 
+#include <functional>
+#include <optional>
 #include <vector>
 
 #include <tnrp/rows.h>
@@ -42,6 +44,11 @@ public:
     void setCurrentTime(float t);
     void setWindowSeconds(float secs);
     void setCornerTable(int i, bool table);   // Settings-driven Card ⇄ Table swap
+    // Second file (Tyre tables 1): a corner's Table pairs each of A's rows with
+    // file B's at the same lap-synced moment, B's values a size smaller under
+    // A's. `bTimeForA` maps A's session time to B's (absent where B has none).
+    // nullptr removes it.
+    void setSecondarySource(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA);
     // A corner shows its Table, which lists the tyre history of the last
     // windowSeconds() (the cards themselves need only the latest values).
     bool anyCornerTable() const {
@@ -105,6 +112,8 @@ private:
     // swaps the card body for cornerTable_. All null on the Overview strip and at
     // compact levels. The mode is set externally (Settings), not persisted here.
     QPointer<SessionModel> model_;
+    QPointer<SessionModel> modelB_;             // file B's, while a second file is open
+    std::function<std::optional<float>(float)> bTimeForA_;
     bool            dirty_        = false;
     bool            refreshQueued_ = false;
     bool            playback_     = false;

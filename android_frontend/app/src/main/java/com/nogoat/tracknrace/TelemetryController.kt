@@ -413,7 +413,22 @@ internal class TelemetryController(
      * Opens [file] in place of the current source: the game listener or the
      * paired desktop stops until the recording is closed.
      */
+    // A race opened as file B against a non-race file A leads (FilesSwap): the
+    // files swap places and keep their labels. The two files while that holds,
+    // and whether the swap is still reopening them. Main thread.
+    private var swapRecording: RecordingFile? = null
+    private var swapCompared: RecordingFile? = null
+    private var swapping = false
+
+    private fun clearSwap() {
+        swapRecording = null
+        swapCompared = null
+        swapping = false
+        if (Looper.myLooper() == Looper.getMainLooper()) FilesSwap.swapped = false else main.post { FilesSwap.swapped = false }
+    }
+
     fun openRecording(file: RecordingFile) {
+        if (!swapping) clearSwap()
         dropSecondary()
         val dropped = playback
         playback = null
@@ -496,6 +511,7 @@ internal class TelemetryController(
             secondaryHandle?.close()
             secondaryHandle = handle
             val catalog = result.optJSONObject("catalog")?.toString()
+            val rpmAxisMax = result.optInt("rpmAxisMax", 0)
             secondaryCatalog = catalog
             val labels = FileLabels.of(primary.file.name, file.name)
             main.post {
@@ -505,12 +521,31 @@ internal class TelemetryController(
                 catalog?.let(secondary.store::acceptColdRow)
                 secondary.file = file
                 secondary.timeline = timeline
+                // A race file B against a non-race file A: the race leads, so the
+                // files swap places (B reopens as the recording), keeping their labels.
+                if (timeline.compareOnly == "a" && !swapping) {
+                    swapRecording = file
+                    swapCompared = primary.file
+                    swapping = true
+                    reloadSwapped()
+                    return@post
+                }
+                if (swapping) {
+                    swapping = false
+                    FilesSwap.swapped = file == swapCompared && primary.file == swapRecording
+                    if (!FilesSwap.swapped) clearSwap()
+                }
                 secondary.labels = labels
                 secondary.driver = -1
+                secondary.rpmAxisMax = rpmAxisMax
                 secondary.loading = false
                 secondary.pending = null
                 secondary.pendingLabels = null
                 graphs.secondaryStore = secondary.store
+                graphs.secondaryRpmAxisMax = rpmAxisMax
+                graphs.secondaryLabels = labels
+                // A race file A against a non-race file B: B's laps are Selected laps only.
+                graphs.secondarySameLap = !timeline.bCompareOnly
                 graphs.onSecondaryChanged(true)
             }
         }
@@ -518,6 +553,7 @@ internal class TelemetryController(
 
     private fun failSecondary(file: RecordingFile, error: String?) {
         main.post {
+            if (swapping) clearSwap()
             secondary.loading = false
             secondary.pending = null
             secondary.pendingLabels = null
@@ -532,8 +568,26 @@ internal class TelemetryController(
         sourceExecutor.execute { directTelemetry.closeSecondary() }
     }
 
-    /** Swaps the files: B becomes the recording and A is compared with it. */
+    /**
+     * Swaps the files: B becomes the recording and A is compared with it. A race
+     * against a non-race session always leads, so there Swap only trades the
+     * labels (which file is called A).
+     */
     fun swapFiles() {
+        if (secondary.timeline?.bCompareOnly == true && playback != null && secondary.file != null) {
+            if (FilesSwap.swapped) {
+                clearSwap()
+            } else {
+                swapRecording = playback?.file
+                swapCompared = secondary.file
+                FilesSwap.swapped = true
+            }
+            return
+        }
+        reloadSwapped()
+    }
+
+    private fun reloadSwapped() {
         val a = playback?.file ?: return
         val b = secondary.file ?: return
         openRecording(b)
@@ -542,6 +596,8 @@ internal class TelemetryController(
     }
 
     private fun dropSecondary() {
+        // Closing or replacing a file ends a swap, except the swap's own reopening.
+        if (!swapping) clearSwap()
         ++secondaryGeneration
         secondaryCatalog = null
         val handle = secondaryHandle
@@ -554,9 +610,13 @@ internal class TelemetryController(
             secondary.pending = null
             secondary.pendingLabels = null
             secondary.driver = -1
+            secondary.rpmAxisMax = 0
             secondary.store.endLocalPlayback()
             graphs.onSecondaryChanged(false)
+            graphs.secondarySameLap = true
             graphs.secondaryStore = null
+            graphs.secondaryRpmAxisMax = 0
+            graphs.secondaryLabels = null
         }
         if (Looper.myLooper() == Looper.getMainLooper()) clear() else main.post(clear)
         if (handle != null) sourceExecutor.execute { handle.close() }

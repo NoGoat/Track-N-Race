@@ -41,6 +41,8 @@ interface AppHeaderProps {
   sectorBoundariesEnabled: boolean
   /** Side-by-side A | B charts; off by default, B's laps then sit in the lap selectors. */
   fileSplitEnabled: boolean
+  /** A race against a non-race session: the other file's laps are comparison laps only, never side by side. */
+  fileSplitLocked?: boolean
   setFileSplitEnabled: (enabled: boolean) => void
   onClosePlayback: () => void
   onSelectPlaybackFile: () => void
@@ -79,7 +81,7 @@ interface AppHeaderProps {
 
 export default memo(function AppHeader({
   actualNativeTitlebar, activeBanner, editOpen, filename, headerVisible, isFullscreen, inputCursorSyncEnabled, sectorBoundariesEnabled, fileSplitEnabled, setFileSplitEnabled,
-  isMaximized, onClosePlayback, onSelectPlaybackFile, secondaryFile, secondaryLoading, secondaryError, onSelectSecondaryFile, onCloseSecondaryFile, chartWindow, clAvailable, driverOptions, driverSelectorVisible, driverSelectorDisabled, selectedDriverIdx, secondaryDriverIdx, setSecondaryDriverIdx, setEditOpen,
+  isMaximized, onClosePlayback, onSelectPlaybackFile, secondaryFile, fileSplitLocked = false, secondaryLoading, secondaryError, onSelectSecondaryFile, onCloseSecondaryFile, chartWindow, clAvailable, driverOptions, driverSelectorVisible, driverSelectorDisabled, selectedDriverIdx, secondaryDriverIdx, setSecondaryDriverIdx, setEditOpen,
   referenceLapNum, referenceLapOptions, setHeaderVisible, setInputCursorSyncEnabled, setSectorBoundariesEnabled, setChartWindow, setSelectedDriverIdx, setReferenceLapNum, setSettingsOpen, setTab, settingsOpen, tab, theme,
   titlebarUpdateInterval, udpListenerError, onOpenUdpSettings,
 }: AppHeaderProps) {
@@ -87,7 +89,7 @@ export default memo(function AppHeader({
   const editable = tab === 'core' || tab === 'input' || tab === 'misc' || tab === 'power' || tab === 'tyres' || tab === 'session' || tab === 'timing_tower' || tab === 'stint' || tab === 'damage'
   const sectorBoundariesAvailable = tab === 'core' || tab === 'input' || tab === 'misc' || tab === 'power' || tab === 'tyres'
   // Needs a second file and a page whose charts split (Trends included).
-  const fileSplitAvailable = !!secondaryFile && (sectorBoundariesAvailable || tab === 'stint')
+  const fileSplitAvailable = !!secondaryFile && !fileSplitLocked && (sectorBoundariesAvailable || tab === 'stint')
   // Trends plots per-lap graphs: no sectors, but its graphs share a tooltip.
   const cursorSyncAvailable = sectorBoundariesAvailable || tab === 'stint'
   const accent = sessionType !== undefined ? sessionAccent(sessionType, theme !== 'light') : null

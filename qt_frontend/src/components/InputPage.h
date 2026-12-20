@@ -50,6 +50,8 @@ private:
 
     InputChartsWidget* charts_ = nullptr;   // gear / throttle-brake / steering, one plot
     InputChartsWidget* chartsB_ = nullptr;  // file B's copy, while a second file is open
+    // Each graph section's Chart / Table choice, so file B's half follows it.
+    bool sectionTable_[8] = {};
     class SplitChartHost* chartHost_ = nullptr;
     float windowSeconds_ = 30.0f;
     template <typename F> void eachChart(F f) { if (charts_) f(charts_); if (chartsB_) f(chartsB_); }

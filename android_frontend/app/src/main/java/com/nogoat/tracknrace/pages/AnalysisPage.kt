@@ -168,6 +168,8 @@ internal fun AnalysisScreen(
     /** File B's store while a second file is open: each lap sheet gets a file switch (Drivers 2). */
     secondary: TelemetryStore? = null,
     fileLabels: com.nogoat.tracknrace.FileLabels? = null,
+    /** File B's RPM axis top while it is open (0 otherwise): the RPM panel uses the higher of A's and B's. */
+    secondaryRpmAxisMax: Int = 0,
 ) {
     // The recording analysed: one open on the phone (Direct mode), else the
     // one the paired desktop is playing.
@@ -177,7 +179,9 @@ internal fun AnalysisScreen(
     // fuel) changes several times a second and would recompose this screen.
     val trackId by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.trackId } }
     val aeroMode by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.aeroMode } }
-    val rpmAxisMax by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.rpmAxisMax.toDouble() } }
+    val rpmAxisMax by remember(store, secondaryRpmAxisMax) {
+        derivedStateOf(structuralEqualityPolicy()) { maxOf(store.cold.rpmAxisMax, secondaryRpmAxisMax).toDouble() }
+    }
     val slmTrackStatus by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.slmTrackStatus } }
     val catalog = store.playbackCatalog
     val config = analysis.config

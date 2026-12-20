@@ -1330,6 +1330,7 @@ void SessionModel::installPlaybackHistory(SessionData&& incoming,
         tyreDirty_ = false;
         emit telemetryAppended();
         emit tyreAppended();
+        if (installedAny) emit referenceLapsInstalled();
         return;
     }
 
@@ -1465,7 +1466,31 @@ const LapBlock* SessionModel::chartReferenceLap(ChartWindow window, int selected
     else if (window == ChartWindow::FastestLap) lapNum = d_.fastestLapNum;
     else if (window == ChartWindow::SelectedLap) lapNum = selectedLap;
     if (lapNum <= 0) return nullptr;
+    // File B's lap, from B's model once read (MainWindow requests it).
+    if (isSecondaryReferenceLap(lapNum)) {
+        const SessionModel* b = secondaryReferenceModel_;
+        return b && secondaryReferenceCatalog_ ? b->playbackLapData(lapNum - kSecondaryReferenceLapBase) : nullptr;
+    }
     return playbackMode_ ? playbackLapData(lapNum) : d_.lapByNum(lapNum);
+}
+
+void SessionModel::setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow> catalog,
+                                         const QString& date, SessionModel* model) {
+    if (secondaryReferenceCatalog_ == catalog && secondaryReferenceModel_ == model && secondaryReferenceDate_ == date) return;
+    disconnect(secondaryReferenceConnection_);
+    secondaryReferenceCatalog_ = catalog ? std::move(catalog) : nullptr;
+    secondaryReferenceDate_ = secondaryReferenceCatalog_ ? date : QString();
+    secondaryReferenceModel_ = secondaryReferenceCatalog_ ? model : nullptr;
+    // A B lap arriving redraws the charts that show it as their reference.
+    if (secondaryReferenceModel_)
+        secondaryReferenceConnection_ = connect(secondaryReferenceModel_, &SessionModel::referenceLapsInstalled, this, [this] {
+            ++playbackDataRevision_;
+            emit telemetryAppended();
+            emit tyreAppended();
+        });
+    ++playbackDataRevision_;
+    emit lapsChanged();
+    emit chartConfigurationChanged();
 }
 
 void SessionModel::copyChartConfiguration(const SessionModel& other) {

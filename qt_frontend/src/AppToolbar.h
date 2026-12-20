@@ -12,6 +12,8 @@ class QLabel;
 class QMenu;
 class QPropertyAnimation;
 class QToolButton;
+struct LapBlock;
+class SessionModel;
 
 struct PlaybackDriverOption {
     int index = -1;
@@ -51,8 +53,12 @@ public:
     // Lap-comparison delta in seconds. A non-finite value hides the readout.
     void updateSessionDelta(double deltaSeconds);
     void resetSessionTimer();
-    void setChartLapAvailability(const QVector<int>& laps, bool playback,
-                                 bool lapCoordinatesAvailable);
+    // The laps the Selected-lap picker offers, as the chart headers' menus list
+    // them (lap · time · compound · check); fastestLapNum marks the fastest.
+    // `secondary`: file B's laps follow A's while they are Selected laps.
+    void setChartLapAvailability(const QVector<const LapBlock*>& laps, int fastestLapNum,
+                                 bool playback, bool lapCoordinatesAvailable,
+                                 const SessionModel* secondary = nullptr);
     void setChartOptions(ChartWindow window, int referenceLap,
                          bool sectorBoundaries, bool cursorSync);
     // Sector Boundaries / Synchronize Tooltip only apply to chart pages; like
@@ -67,8 +73,9 @@ public:
     // Red "UDP ERROR" beside the page dropdown with the full error as its tooltip;
     // clicking it requests Settings on its Connection page. An empty string hides it.
     void setUdpError(const QString& error);
-    // The Open File split button. With a second file open it shows both files'
-    // dates in their colours (`dateB` empty: the plain Open File icon).
+    // Both files' dates (File button 4): with a second file open, each date is
+    // its own drop-down button before Open File, A's in blue and B's in orange.
+    // `dateB` empty: no file buttons. `toolTip`: A's file name, a newline, B's.
     void setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip);
 
 signals:
@@ -78,8 +85,9 @@ signals:
     void sectorBoundariesChanged(bool enabled);
     void cursorSyncChanged(bool enabled);
     void openRecordingRequested();
-    // The Open File button's menu is about to open; the owner fills it.
-    void fileMenuAboutToShow(QMenu* menu);
+    // A file menu is about to open; the owner fills it. `file`: -1 for the
+    // Open File button's, 0 for file A's date button, 1 for file B's.
+    void fileMenuAboutToShow(QMenu* menu, int file);
     void editLayoutRequested();
     void settingsRequested();
     void connectionSettingsRequested();   // the UDP ERROR button
@@ -106,7 +114,7 @@ private:
     void rebuildChartWindowOptions();  // omit modes unavailable in the current session
     void refreshThemedIcons();
     void setDeltaShown(bool shown);    // animated reveal/collapse, as Electron's delta slot
-    void refreshFileButton();          // Open File's face: icon, or both files' dates
+    void refreshFileButton();          // Open File's icon and the two file date buttons
 
     QComboBox*    pageBtn_      = nullptr;   // compact page-navigation dropdown
     QToolButton*  udpErrorBtn_  = nullptr;   // "UDP ERROR", hidden while the listener is fine
@@ -145,6 +153,11 @@ private:
     QAction*  openRecordingAct_ = nullptr;
     QMenu*    fileMenu_      = nullptr;
     QString   fileDateA_, fileDateB_;
+    QWidget*     filesBox_  = nullptr;   // divider + one date button per file
+    QAction*     filesAct_  = nullptr;   // its toolbar slot, shown with two files
+    QToolButton* fileABtn_  = nullptr;
+    QToolButton* fileBBtn_  = nullptr;
+    bool         filesShown_ = false;
     bool      showLabels_    = false;
     QAction*  editLayoutAct_ = nullptr;
     QAction*  settingsAct_   = nullptr;

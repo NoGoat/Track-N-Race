@@ -128,7 +128,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLaps(
         val left = edge + (segment.start / timeline.total * span).toFloat()
         val right = edge + (segment.end / timeline.total * span).toFloat() - gap
         if (right <= left) continue
-        val both = segment.hasA && segment.hasB
+        // A compare-only file never plays, so its absence is not a gap.
+        val both = timeline.compareOnly != null || (segment.hasA && segment.hasB)
         val done = segment.end <= at
         val color = when {
             done -> played
@@ -251,8 +252,12 @@ internal fun FilesRow(store: TelemetryStore, secondary: SecondaryState, lap: Int
     val lapA = store.playbackCatalog.laps.firstOrNull { it.lapNumber == lap }?.lapTimeMs
     val lapB = secondary.store.playbackCatalog.laps.firstOrNull { it.lapNumber == lap }?.lapTimeMs
     Row(modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(side(labels.dateA, FileAColor, driverCode(store.selectedDriverName), lapA), Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(side(labels.dateB, FileBColor, driverCode(secondary.store.selectedDriverName), lapB), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val sideA = side(labels.dateA, FileAColor, driverCode(store.selectedDriverName), lapA)
+        val sideB = side(labels.dateB, FileBColor, driverCode(secondary.store.selectedDriverName), lapB)
+        // In label order: while a race file B leads, the compared file (A) is on the left.
+        val (left, right) = if (com.nogoat.tracknrace.FilesSwap.swapped) sideB to sideA else sideA to sideB
+        Text(left, Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(right, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -327,6 +332,14 @@ internal fun MergedPlayerSheet(
         onSeek(clamped)
     }
     fun step(by: Int) {
+        if (timeline.lead != "both") {
+            // One file leads: its laps, which need not start at 1 (practice).
+            val laps = timeline.laps
+            val index = laps.indexOfFirst { it.lap == lap }
+            val target = if (index < 0) laps.firstOrNull()?.takeIf { by > 0 } else laps.getOrNull((index + by).coerceIn(0, laps.size - 1))
+            target?.let { seekTo(it.start) }
+            return
+        }
         val target = (if (lap <= 0 && by > 0) 1 else lap + by).coerceIn(1, timeline.lastLap)
         timeline.lapSegment(target)?.let { seekTo(it.start) }
     }

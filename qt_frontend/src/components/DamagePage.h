@@ -29,7 +29,7 @@ public:
     // kPlaybackMissingInt and show as unavailable, never as 0.
     void update(const DamageRow* damage);
     // Second file (Damage 9): file B's car beside file A's, at B's newest damage.
-    void setSecondaryShown(bool on);
+    void setSecondaryShown(bool on, const QString& dateA = {}, const QString& dateB = {});
     void updateSecondary(const DamageRow* damage);
     // Re-resolve the format-dependent wing-fault title (DRS / Rear Wing).
     void refreshTitles();

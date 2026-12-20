@@ -15,6 +15,7 @@
 
 class QComboBox;
 class QFrame;
+class QHBoxLayout;
 class QVBoxLayout;
 class SessionModel;
 class SummaryCard;
@@ -61,6 +62,16 @@ public:
     bool tyreLifeMode() const { return life_; }
     void setDensityMode(tnr::DensityMode mode);
 
+    // Second file (Trends 6): file B's page, whose charts sit beside A's under
+    // A's cards, each chart split A | B; the cards show B's value a size
+    // smaller under A's. Takes ownership; nullptr removes (and deletes) it.
+    void setSecondaryPage(TrendsPage* page);
+    TrendsPage* secondaryPage() const { return secondary_; }
+
+signals:
+    // The card values changed (refreshCards ran).
+    void cardsChanged();
+
 protected:
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
@@ -75,6 +86,8 @@ private:
     void refresh();
     void refreshCards(const QVector<tnrp::SessionHistoryLap>& stintLaps, int stintStart,
                       const QHash<int, TrendLapMeasure>& measures);
+    // Copies file B's card values under A's.
+    void copySecondaryCards();
 
     QPointer<SessionModel> model_;
     QSettings settings_{ "TrackNRace", "NativeRecorder" };
@@ -99,6 +112,10 @@ private:
     QFrame* cardSeps_[TrendsLayout::StatCount] = {};
 
     QVBoxLayout* chartsLayout_ = nullptr;
+    QHBoxLayout* chartsRow_ = nullptr;      // A's charts, then B's page while a second file is open
+    QFrame* secondaryDivider_ = nullptr;
+    QPointer<TrendsPage> secondary_;        // file B's page (its cards hidden)
+    bool embedded_ = false;                 // this is file B's page, inside A's
     QWidget* chartsArea_ = nullptr;
     // Separate layout
     TrendChart* lapChart_ = nullptr;

@@ -4,6 +4,7 @@ import { useTelemetryStore } from '../../stores/telemetryStore'
 import { SESSION_TYPES } from '../../components/SessionPanel'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import { fileDateLabels, recordingSessionLabel } from '../../lib/secondaryFile'
+import { useFilesSwapped } from '../../lib/filesSwapped'
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
@@ -36,6 +37,8 @@ export default function TitlebarFiles({
   secondaryFile, secondaryLoading, secondaryError, onSelectSecondaryFile, onCloseSecondaryFile,
 }: TitlebarFilesProps) {
   const trackName = useTelemetryStore(state => state.playbackTrackName)
+  // A race file B leads as the recording but stays the second chip (lib/filesSwapped.tsx).
+  const swapped = useFilesSwapped()
   const badge = accent ? (
     <span className="ty-badge text-[10px] font-medium uppercase tracking-wide rounded px-2 py-0.5 select-none shrink-0" style={{ backgroundColor: accent + '22', color: accent }}>{SESSION_TYPES[sessionType!] ?? 'Unknown'}</span>
   ) : (
@@ -72,7 +75,7 @@ export default function TitlebarFiles({
   return (
     // Shrinks when the title bar runs out of room: the track names truncate
     // first, so the controls to the right never get covered.
-    <div className="flex items-center min-w-0 overflow-hidden">
+    <div className={`flex items-center min-w-0 overflow-hidden ${swapped ? 'flex-row-reverse justify-end' : ''}`}>
       <FileChip
         label={dateA ?? filename} colorVar="--file-a" track={trackName} session={sessionA}
         title={filename} closeTitle="Close session data" closeHoverClass={closeHoverClass} onClose={onClosePlayback}

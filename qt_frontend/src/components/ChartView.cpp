@@ -4,7 +4,9 @@
 #include "../ChartWindowCombo.h"
 #include "../PresentationScheduler.h"
 #include "CardColors.h"
+#include "LapPickerMenu.h"
 
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -46,7 +48,7 @@ constexpr int kControlH = 26;
 constexpr int kSidePad = 8;
 constexpr int kControlTextInset = 6;
 constexpr int kTitleControlGap = 8;
-constexpr int kLapControlW = 54;
+constexpr int kLapControlW = 72;   // "Lap 58" and the arrow
 constexpr int kAxisTextGap = 5;
 constexpr int kAxisLaneGap = 6;
 constexpr int kPlotEdgePad = 4;
@@ -2171,7 +2173,7 @@ void ChartView::bindPanelChartSettings(int id,SessionModel*model,tnr::GraphSecti
     if(id<0||id>=d_->panels.size()||!model)return;ensurePanelHeader(id);Panel&p=d_->panels[id];p.section=section;d_->model=model;
     if(!p.window){p.window=new InsetComboBox(this);p.window->setFrame(false);p.window->setFixedSize(106,kControlH);p.window->setToolTip("Chart window override");
         connect(p.window,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setChartWindow(p.section,chartWindowFromKey(p.window->itemData(i).toString()));});
-        p.lap=new InsetComboBox(this);p.lap->setFrame(false);p.lap->setFixedSize(kLapControlW,kControlH);p.lap->setToolTip("Selected reference lap for this chart");connect(p.lap,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setReferenceLap(p.section,p.lap->itemData(i).toInt());});}
+        p.lap=new InsetComboBox(this);p.lap->setFrame(false);p.lap->setFixedSize(kLapControlW,kControlH);p.lap->setToolTip("Selected reference lap for this chart");p.lap->setItemDelegate(new tnr::LapPickerDelegate(p.lap));p.lap->view()->setMinimumWidth(tnr::kLapPickerMenuWidth);connect(p.lap,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setReferenceLap(p.section,p.lap->itemData(i).toInt());});}
     connect(model,&SessionModel::chartConfigurationChanged,this,&ChartView::refreshPanelChartSettings,Qt::UniqueConnection);connect(model,&SessionModel::lapsChanged,this,&ChartView::refreshPanelChartSettings,Qt::UniqueConnection);refreshPanelChartSettings();
 }
 
@@ -2183,7 +2185,7 @@ void ChartView::refreshPanelChartSettings(){
         int i=p.window->findData(chartWindowKey(d_->model->effectiveChartWindow(p.section)));
         if(i<0)i=p.window->findData(chartWindowKey(ChartWindow::Seconds30));
         p.window->setCurrentIndex(i);p.window->blockSignals(false);
-        int wanted=d_->model->referenceLap(p.section);p.lap->blockSignals(true);p.lap->clear();for(const LapBlock&lap:d_->model->data().laps)if(!lap.progress.isEmpty()||d_->model->playbackCatalogHasLapDistance())p.lap->addItem(QString::number(lap.lapNum),lap.lapNum);i=p.lap->findData(wanted);p.lap->setCurrentIndex(i>=0?i:(p.lap->count()?0:-1));p.lap->blockSignals(false);}positionPanelChartSettings();
+        int wanted=d_->model->referenceLap(p.section);p.lap->blockSignals(true);p.lap->clear();for(const LapBlock&lap:d_->model->data().laps)if(!lap.progress.isEmpty()||d_->model->playbackCatalogHasLapDistance())tnr::addLapPickerItem(p.lap,lap,d_->model->data().fastestLapNum);tnr::addSecondaryLapPickerItems(p.lap,*d_->model);i=p.lap->findData(wanted);p.lap->setCurrentIndex(i>=0?i:(p.lap->count()?0:-1));p.lap->blockSignals(false);}positionPanelChartSettings();
 }
 
 void ChartView::setPanelHeaderControl(int id, QWidget* control) {

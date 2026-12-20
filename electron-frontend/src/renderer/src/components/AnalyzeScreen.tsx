@@ -95,6 +95,8 @@ export interface SecondaryFileData {
   filePath: string
   trackId: number | null
   trackName: string | null
+  /** The header's session type (15–17 race); null when unknown. */
+  sessionType: number | null
   /** B's RPM axis top (16k/20k/24k) from B's peak; both files' charts use the higher of A's and B's. */
   rpmAxisMax: number
   blocks: LapBlock[]

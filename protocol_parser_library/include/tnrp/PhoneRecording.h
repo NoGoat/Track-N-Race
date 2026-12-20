@@ -30,8 +30,8 @@ std::string phoneDriverLapsJson(const TnrdReader& reader, int driverIndex);
 std::string phoneLapDeltaJson(const AnalysisLapProgress& current,
                               const AnalysisLapProgress& comparison, bool sectorDelta);
 
-// The recording's laps (its recorded player's) and its span, as one file of a
-// merged lap timeline (buildMergedLapTimeline).
+// The recording's laps (its recorded player's), its span and its session type,
+// as one file of a merged lap timeline (buildMergedLapTimeline).
 TimelineFile timelineFileOf(const TnrdReader& reader);
 
 } // namespace tnrp

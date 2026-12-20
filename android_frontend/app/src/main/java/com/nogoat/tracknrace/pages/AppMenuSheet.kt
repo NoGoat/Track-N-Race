@@ -136,8 +136,9 @@ internal fun AppMenuSheet(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            driver?.let { DriverRow(it, it.onPick?.let { pick -> { close(pick) } }) }
-            secondDriver?.let { DriverRow(it, it.onPick?.let { pick -> { close(pick) } }) }
+            // In label order: while a race file B leads, the compared file's driver (A) comes first.
+            val drivers = if (com.nogoat.tracknrace.FilesSwap.swapped && secondDriver != null) listOf(secondDriver, driver) else listOf(driver, secondDriver)
+            for (row in drivers) row?.let { DriverRow(it, it.onPick?.let { pick -> { close(pick) } }) }
             if (onCompare != null) {
                 MenuRow(R.drawable.ic_view_split, "Compare with a recording", "Play a second session of this circuit beside it") { close(onCompare) }
             } else {
@@ -277,8 +278,14 @@ private fun ComparingCard(
                     Icon(painterResource(R.drawable.ic_swap_horiz), contentDescription = "Swap the files", tint = colors.onSurfaceVariant)
                 }
             }
-            ComparingFile(source.dateA, FileAColor, source.titleA, onCloseA)
-            ComparingFile(source.dateB, FileBColor, source.titleB, onCloseB)
+            // In label order: while a race file B leads, the compared file (A) comes first.
+            if (com.nogoat.tracknrace.FilesSwap.swapped) {
+                ComparingFile(source.dateB, FileBColor, source.titleB, onCloseB)
+                ComparingFile(source.dateA, FileAColor, source.titleA, onCloseA)
+            } else {
+                ComparingFile(source.dateA, FileAColor, source.titleA, onCloseA)
+                ComparingFile(source.dateB, FileBColor, source.titleB, onCloseB)
+            }
         }
     }
 }

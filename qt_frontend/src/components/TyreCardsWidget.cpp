@@ -250,7 +250,8 @@ void TyreCardsWidget::buildCompactGrid(QBoxLayout* outer, bool showHeading) {
     };
     // One-line cell: uppercase label on the left, value pinned right (matching the
     // other compact cards).
-    auto subCol = [](const char* text, QLabel*& out) {
+    // Second file (Cards 1): file B's value a size smaller under A's.
+    auto subCol = [this](const char* text, QLabel*& out, QLabel*& outB) {
         QWidget* w = new QWidget;
         QHBoxLayout* h = new QHBoxLayout(w);
         h->setContentsMargins(0, 0, 0, 0); h->setSpacing(4);
@@ -262,17 +263,28 @@ void TyreCardsWidget::buildCompactGrid(QBoxLayout* outer, bool showHeading) {
         out->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         h->addWidget(l);
         h->addStretch();
-        h->addWidget(out);
+        if (secondary_) {
+            outB = new QLabel("—");
+            QFont bf; bf.setPointSize(7); bf.setBold(true); outB->setFont(bf);
+            outB->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            QVBoxLayout* stack = new QVBoxLayout;
+            stack->setContentsMargins(0, 0, 0, 0); stack->setSpacing(0);
+            stack->addWidget(out, 0, Qt::AlignRight);
+            stack->addWidget(outB, 0, Qt::AlignRight);
+            h->addLayout(stack);
+        } else {
+            h->addWidget(out);
+        }
         return w;
     };
     // A half-column widget: two sub-columns split by their own (non-aligning) line.
-    auto halfCell = [&](const char* t0, QLabel*& v0, const char* t1, QLabel*& v1) {
+    auto halfCell = [&](const char* t0, QLabel*& v0, QLabel*& b0, const char* t1, QLabel*& v1, QLabel*& b1) {
         QWidget* w = new QWidget;
         QHBoxLayout* h = new QHBoxLayout(w);
         h->setContentsMargins(8, 0, 8, 0); h->setSpacing(8);
-        h->addWidget(subCol(t0, v0), 1);
+        h->addWidget(subCol(t0, v0, b0), 1);
         h->addWidget(vline());
-        h->addWidget(subCol(t1, v1), 1);
+        h->addWidget(subCol(t1, v1, b1), 1);
         return w;
     };
 
@@ -294,8 +306,8 @@ void TyreCardsWidget::buildCompactGrid(QBoxLayout* outer, bool showHeading) {
             g->addWidget(rule, 1, c0, 1, 3);
         }
 
-        QWidget* left  = halfCell("Surface", surfaceTemp_[k], "Inner", innerTemp_[k]);
-        QWidget* right = halfCell("Brake",   brakeTemp_[k],   "Wear",  wearLabel_[k]);
+        QWidget* left  = halfCell("Surface", surfaceTemp_[k], surfaceTempB_[k], "Inner", innerTemp_[k], innerTempB_[k]);
+        QWidget* right = halfCell("Brake",   brakeTemp_[k],   brakeTempB_[k],   "Wear",  wearLabel_[k],  wearLabelB_[k]);
         g->addWidget(left,  cellRow, c0);
         g->addWidget(right, cellRow, c1);
 
@@ -344,7 +356,7 @@ void TyreCardsWidget::buildOneLine(QBoxLayout* outer, bool abbrev, bool showLabe
 
         // Optional metric label + value; labelled values get extra left padding so
         // the four groups read as Surface 80°C  Inner 89°C  … rather than running on.
-        auto valueLabel = [&](const char* metric, QLabel*& out) {
+        auto valueLabel = [&](const char* metric, QLabel*& out, QLabel*& outB) {
             if (showLabels) {
                 QLabel* l = new QLabel(metric);
                 QFont lf; lf.setPointSize(8); l->setFont(lf);
@@ -355,12 +367,24 @@ void TyreCardsWidget::buildOneLine(QBoxLayout* outer, bool abbrev, bool showLabe
             out = new QLabel("—");
             QFont vf; vf.setPointSize(9); vf.setBold(true); out->setFont(vf);
             out->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            h->addWidget(out);
+            if (!secondary_) {
+                h->addWidget(out);
+                return;
+            }
+            // Second file (Cards 1): file B's value a size smaller under A's.
+            outB = new QLabel("—");
+            QFont bf; bf.setPointSize(7); bf.setBold(true); outB->setFont(bf);
+            outB->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            QVBoxLayout* stack = new QVBoxLayout;
+            stack->setContentsMargins(0, 0, 0, 0); stack->setSpacing(0);
+            stack->addWidget(out, 0, Qt::AlignRight);
+            stack->addWidget(outB, 0, Qt::AlignRight);
+            h->addLayout(stack);
         };
-        valueLabel("Surface", surfaceTemp_[k]);
-        valueLabel("Inner",   innerTemp_[k]);
-        valueLabel("Brake",   brakeTemp_[k]);
-        valueLabel("Wear",    wearLabel_[k]);
+        valueLabel("Surface", surfaceTemp_[k], surfaceTempB_[k]);
+        valueLabel("Inner",   innerTemp_[k],   innerTempB_[k]);
+        valueLabel("Brake",   brakeTemp_[k],   brakeTempB_[k]);
+        valueLabel("Wear",    wearLabel_[k],   wearLabelB_[k]);
 
         compactCorner_[k] = { cell };
         // Reparent before setVisible (see buildCards) so a still-unparented cell is
@@ -430,6 +454,16 @@ void TyreCardsWidget::setModel(SessionModel* m) {
     requestRefresh();
 }
 
+void TyreCardsWidget::setSecondarySource(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA) {
+    if (modelB_) disconnect(modelB_, nullptr, this, nullptr);
+    modelB_ = model;
+    bTimeForA_ = model ? std::move(bTimeForA) : nullptr;
+    if (model) connect(model, &SessionModel::tyreAppended, this, &TyreCardsWidget::requestRefresh);
+    for (GraphTable* table : cornerTable_)
+        if (table) table->setSecondaryRows(modelB_ && bTimeForA_);
+    requestRefresh();
+}
+
 void TyreCardsWidget::setPlaybackMode(bool on)  { playback_ = on;    requestRefresh(); }
 void TyreCardsWidget::setCurrentTime(float t)   { currentTime_ = t;  requestRefresh(); }
 void TyreCardsWidget::setWindowSeconds(float s) { windowS_ = s;      requestRefresh(); }
@@ -462,6 +496,7 @@ void TyreCardsWidget::ensureCornerTable(int i) {
         { "Inner (°C)",   GraphTable::Fixed0 },
         { "Brake (°C)",   GraphTable::Fixed0 } };
     cornerTable_[i] = new GraphTable(cols, cornerStack_[i]);   // frameless/edge-to-edge by default
+    cornerTable_[i]->setSecondaryRows(modelB_ && bTimeForA_);
     cornerStack_[i]->addWidget(cornerTable_[i]);               // page 1 = table
 }
 
@@ -505,18 +540,40 @@ void TyreCardsWidget::refresh() {
     // Feed newest-first over the visible window (the table renders oldest→newest);
     // stop once we walk past the window's start. Mirrors TyreChartsWidget's table feed.
     const SampleRange<TyreSample> tyreHistory = d.tyre();
+    // File B's sample at the same lap-synced moment as A's row: its nearest
+    // within the stream's lag (Electron's useSecondaryPairing), else none.
+    constexpr float kStreamLagS = 0.25f;
+    SessionModel* const modelB = bTimeForA_ ? modelB_.data() : nullptr;
+    const auto bSampleFor = [&](float aTime) -> const TyreSample* {
+        if (!modelB) return nullptr;
+        const std::optional<float> bTime = bTimeForA_(aTime);
+        const SampleRange<TyreSample> rows = modelB->data().tyre();
+        if (!bTime || rows.isEmpty()) return nullptr;
+        const auto it = std::lower_bound(rows.cbegin(), rows.cend(), *bTime,
+            [](const TyreSample& sample, float value) { return sample.t < value; });
+        const TyreSample* after = it != rows.cend() ? &*it : nullptr;
+        const TyreSample* before = it != rows.cbegin() ? &*(it - 1) : nullptr;
+        const TyreSample* nearest = !before ? after : !after ? before
+            : (*bTime - before->t <= after->t - *bTime ? before : after);
+        return nearest && std::abs(nearest->t - *bTime) <= kStreamLagS ? nearest : nullptr;
+    };
     for (qsizetype k = tyreHistory.size() - 1; acceptingRows && k >= 0; --k) {
         const TyreSample& s = tyreHistory[k];
         if (s.t > endTime) continue;
         if (s.t < left)    break;
-        auto add = [&](int i, float surf, float inner, float brake) {
-            if (cornerTableMode_[i] && cornerTable_[i])
-                cornerTable_[i]->addRow(s.t, surf, inner, brake);
+        const TyreSample* b = bSampleFor(s.t);
+        auto add = [&](int i, float surf, float inner, float brake, float surfB, float innerB, float brakeB) {
+            if (!cornerTableMode_[i] || !cornerTable_[i]) return;
+            const double a[] = { s.t, surf, inner, brake };
+            const double bValues[] = { surfB, innerB, brakeB };
+            cornerTable_[i]->addPairedRow(a, b ? bValues : nullptr, 4);
         };
-        add(0, s.surfFl, s.innerFl, s.brakeFl);
-        add(1, s.surfFr, s.innerFr, s.brakeFr);
-        add(2, s.surfRl, s.innerRl, s.brakeRl);
-        add(3, s.surfRr, s.innerRr, s.brakeRr);
+        const TyreSample none;
+        const TyreSample& o = b ? *b : none;
+        add(0, s.surfFl, s.innerFl, s.brakeFl, o.surfFl, o.innerFl, o.brakeFl);
+        add(1, s.surfFr, s.innerFr, s.brakeFr, o.surfFr, o.innerFr, o.brakeFr);
+        add(2, s.surfRl, s.innerRl, s.brakeRl, o.surfRl, o.innerRl, o.brakeRl);
+        add(3, s.surfRr, s.innerRr, s.brakeRr, o.surfRr, o.innerRr, o.brakeRr);
     }
 
     for (int i = 0; i < 4; ++i)

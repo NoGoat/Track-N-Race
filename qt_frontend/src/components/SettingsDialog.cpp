@@ -767,6 +767,15 @@ QWidget* SettingsDialog::buildLayoutPage() {
     addSection(form, "Tyres");
     form->addRow("Chart layout:", layoutCombo(MainWindow::Tyres));
     form->addRow(QString(), hint("Arrange the Tyres charts as a 2×2 grid or an aligned vertical stack."));
+    auto* allocation = new QComboBox;
+    allocation->addItem("List", false);
+    allocation->addItem("Rack", true);
+    allocation->setCurrentIndex(mainWindow_->tyresAllocationRack() ? 1 : 0);
+    connect(allocation, &QComboBox::currentIndexChanged, this, [this, allocation](int) {
+        mainWindow_->setTyresAllocationRack(allocation->currentData().toBool());
+    });
+    form->addRow("Allocation:", allocation);
+    form->addRow(QString(), hint("Show the tyre allocation as a list or as the tyre rack."));
 
     addSection(form, "Trends");
     auto* trends = new QComboBox;

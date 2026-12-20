@@ -13,6 +13,7 @@ import { useSecondaryState, useSecondaryStreamControl } from '../lib/secondarySt
 import { useLapSyncedPlayback } from './hooks/useLapSyncedPlayback'
 import type { MergedTimeline } from '../lib/mergedTimeline'
 import { SecondaryLapProvider } from './components/FileSplit'
+import { FilesSwappedProvider } from '../lib/filesSwapped'
 import { useRaceBanners } from './hooks/useRaceBanners'
 import AppHeader from './components/AppHeader'
 import AppHeaderMacOS from './components/AppHeaderMacOS'
@@ -100,10 +101,6 @@ export default function AppShell() {
   const [analyzeSecondaryFile, setAnalyzeSecondaryFile] = useState<SecondaryFileData | null>(null)
   // File B: loaded from the title bar, read by Analysis and the other pages.
   const secondary = useSecondaryFile(analyzeSecondaryFile, setAnalyzeSecondaryFile)
-  // Side-by-side A | B charts (title-bar toggle, off by default, saved in the
-  // settings). Off, B's laps are offered in the chart lap selectors instead.
-  // It applies only while a second file is open; closing B keeps the choice.
-  const fileSplitActive = fileSplitEnabled && analyzeSecondaryFile !== null
   // The car followed in file B (title-bar driver picker); -1 is B's recorded
   // player. Each new second file starts on its player.
   const [secondaryDriverIdx, setSecondaryDriverIdx] = useState(-1)
@@ -649,6 +646,52 @@ export default function AppShell() {
   // Two files open: one lap-synced timeline drives playback (Laps 4); the
   // engine plays it and places file B from the same clock.
   const lapSync = useLapSyncedPlayback(followedSecondaryFile, playback.speedRpmBlocks, playback.state, playback.sessionFileStart)
+  // A race file A against a non-race file B (tnrp/MergedLapTimeline.h): B
+  // never plays. It sits at its final frame (the Standings, Damage, Session
+  // and Tyres pages show it so), and its laps are comparison laps only: never
+  // side by side, never drawn behind A's lap, offered in the lap selectors.
+  const bCompareOnly = lapSync?.timeline.compare_only === 'b'
+  // Side-by-side A | B charts (title-bar toggle, off by default, saved in the
+  // settings). Off, B's laps are offered in the chart lap selectors instead.
+  // It applies only while a second file is open; closing B keeps the choice.
+  const fileSplitActive = fileSplitEnabled && analyzeSecondaryFile !== null && !bCompareOnly
+
+  // A race file B against a non-race file A leads (lib/filesSwapped.tsx): the
+  // files swap places, so the race plays as the recording and A is compared
+  // with it (the B-compare-only case above), keeping the labels they were
+  // opened with. A is closed the ordinary way first, the race is opened once
+  // the closed state arrives (as closing A promotes B), and A then reopens as
+  // the compared file.
+  const recordingPath = playback.state?.filePath ?? null
+  const [swapPair, setSwapPair] = useState<{ recording: string; compared: string; phase: 'closing' | 'opening' | 'done' } | null>(null)
+  const aCompareOnly = lapSync?.timeline.compare_only === 'a'
+  useEffect(() => {
+    if (!aCompareOnly || swapPair?.phase === 'closing' || swapPair?.phase === 'opening') return
+    const compared = recordingPath
+    const recording = secondaryRef.current.file?.filePath ?? null
+    if (!compared || !recording) return
+    setSwapPair({ recording, compared, phase: 'closing' })
+    secondaryRef.current.close()
+    setPromotePath(recording)
+    playbackRef.current.close()
+  }, [aCompareOnly, recordingPath, swapPair?.phase])
+  useEffect(() => {
+    if (swapPair?.phase !== 'closing' || recordingPath !== swapPair.recording || playback.state?.isScanning) return
+    setSwapPair({ ...swapPair, phase: 'opening' })
+    void secondaryRef.current.loadPath(swapPair.compared, true)
+  }, [swapPair, recordingPath, playback.state?.isScanning])
+  useEffect(() => {
+    if (swapPair?.phase === 'opening' && analyzeSecondaryFile?.filePath === swapPair.compared) setSwapPair({ ...swapPair, phase: 'done' })
+  }, [swapPair, analyzeSecondaryFile?.filePath])
+  // The labels stay swapped while these two files are open in these places.
+  const swapHolds = swapPair !== null && (
+    swapPair.phase === 'closing' ? recordingPath === null || recordingPath === swapPair.compared || recordingPath === swapPair.recording
+      : swapPair.phase === 'opening' ? recordingPath === swapPair.recording && (analyzeSecondaryFile === null || analyzeSecondaryFile.filePath === swapPair.compared)
+        : recordingPath === swapPair.recording && analyzeSecondaryFile?.filePath === swapPair.compared)
+  const filesSwapped = swapHolds && swapPair?.phase !== 'closing'
+  useEffect(() => {
+    if (swapPair && !swapHolds) setSwapPair(null)
+  }, [swapPair, swapHolds])
   // The lap both files are on: the lap-synced timeline's. A merged lap lasts as
   // long as the slower file's, so while the quicker file waits at its line both
   // halves, the cards and B's data stay on that lap; after the race (A's
@@ -667,19 +710,21 @@ export default function AppShell() {
   const lapSyncTimeline = lapSync?.timeline ?? null
   const secondaryLap = useMemo<SecondaryLapState | null>(() => {
     if (!followedSecondaryFile || !secondaryShown) return null
-    const missing = syncedLapNum !== null && !followedSecondaryFile.blocks.some(block => block.lapNum === syncedLapNum)
+    // A compare-only B is on its own last lap, not the lap A is on.
+    const lapNum = bCompareOnly ? secondaryStreamLap?.lapNum ?? null : syncedLapNum
+    const missing = !bCompareOnly && syncedLapNum !== null && !followedSecondaryFile.blocks.some(block => block.lapNum === syncedLapNum)
     const block = secondaryStreamLap ? followedSecondaryFile.blocks.find(candidate => candidate.lapNum === secondaryStreamLap.lapNum) : undefined
     return {
       primaryFilename: recordingFilename ?? null,
       file: followedSecondaryFile,
-      lapNum: syncedLapNum,
+      lapNum,
       // The whole lap's span, for the axes; its rows run to B's playhead.
       lapData: missing || !secondaryStreamLap ? null
         : block ? { ...secondaryStreamLap, endSessionTime: block.endSessionTime } : secondaryStreamLap,
       missing,
       timeline: lapSyncTimeline,
     }
-  }, [followedSecondaryFile, secondaryShown, syncedLapNum, secondaryStreamLap, recordingFilename, lapSyncTimeline])
+  }, [followedSecondaryFile, secondaryShown, syncedLapNum, secondaryStreamLap, recordingFilename, lapSyncTimeline, bCompareOnly])
   const secondaryLapData = secondaryLap?.lapData ?? null
   // B's live values: its newest rows, at its moment on the playhead.
   const secondaryIndices = secondaryLapData ? secondaryRowIndices(secondaryLapData) : null
@@ -745,6 +790,7 @@ export default function AppShell() {
   }, [driverOptions, driverSelectorVisible, originalPlayerIdx, playbackDriverIdx])
 
   return (
+    <FilesSwappedProvider swapped={filesSwapped}>
     <div className="h-dvh bg-[var(--bg-base)] text-[var(--text-primary)] flex flex-col relative">
       {window.platform !== 'darwin' && (
         <FullscreenBanner banner={activeBanner} headerVisible={headerVisible} isFullscreen={isFullscreen} />
@@ -761,6 +807,7 @@ export default function AppShell() {
         inputCursorSyncEnabled={inputCursorSyncEnabled}
         sectorBoundariesEnabled={sectorBoundariesEnabled}
         fileSplitEnabled={fileSplitEnabled}
+        fileSplitLocked={bCompareOnly}
         setFileSplitEnabled={setFileSplitEnabled}
         onClosePlayback={handleClosePlayback}
         secondaryFile={secondary.file}
@@ -882,7 +929,7 @@ export default function AppShell() {
       {/* Content */}
       <RaceLeaderWatcher enabled={!playback.state?.filename} onLeaderChange={handleLeaderChange} />
       <main className="app-page-transition relative flex-1 min-h-0">
-        <SecondaryComparisonProvider file={followedSecondaryFile} primaryFilename={recordingFilename ?? null} background={!fileSplitActive} v6TypeMask={secondaryV6TypeMask}>
+        <SecondaryComparisonProvider file={followedSecondaryFile} primaryFilename={recordingFilename ?? null} background={!fileSplitActive && !bCompareOnly} v6TypeMask={secondaryV6TypeMask}>
         <ChartWindowOverridesProvider
           globalWindow={chartWindow}
           overrides={chartWindowOverrides}
@@ -1015,5 +1062,6 @@ export default function AppShell() {
       )}
 
     </div>
+    </FilesSwappedProvider>
   )
 }

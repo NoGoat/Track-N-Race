@@ -18,9 +18,9 @@ export function useSecondaryFile(
   const [error, setError] = useState<string | null>(null)
   const [pendingMismatch, setPendingMismatch] = useState<PendingCircuitMismatch | null>(null)
 
-  const select = useCallback(async () => {
-    const filePath = await window.fsBridge.selectTNRDFile()
-    if (!filePath) return
+  // Opens `filePath` as file B. `trusted` skips the circuit question: a file
+  // that was already open (the files swapping places) was answered for then.
+  const loadPath = useCallback(async (filePath: string, trusted = false) => {
     setLoading(true)
     setError(null)
     const result = await window.analysisBridge.loadFile(filePath)
@@ -33,18 +33,24 @@ export function useSecondaryFile(
     const data = (result.data ?? {}) as AnalysisFilePayload
     const trackId = Number.isFinite(result.trackId) ? result.trackId! : null
     const trackName = result.trackName || null
+    const sessionType = Number.isFinite(result.sessionType) && result.sessionType! > 0 ? result.sessionType! : null
     const rpmAxisMax = result.rpmAxisMax && result.rpmAxisMax > 0 ? result.rpmAxisMax : RPM_AXIS_DEFAULT
     const primaryTrackId = useTelemetryStore.getState().playbackTrackId
-    if (primaryTrackId !== null && trackId !== null && trackId !== primaryTrackId) {
-      setPendingMismatch({ filePath, data, trackId, trackName: trackName || `Circuit ${trackId}`, rpmAxisMax })
+    if (!trusted && primaryTrackId !== null && trackId !== null && trackId !== primaryTrackId) {
+      setPendingMismatch({ filePath, data, trackId, trackName: trackName || `Circuit ${trackId}`, sessionType, rpmAxisMax })
       return
     }
-    setFile(toSecondaryFileData(filePath, data, trackId, trackName, rpmAxisMax))
+    setFile(toSecondaryFileData(filePath, data, trackId, trackName, sessionType, rpmAxisMax))
   }, [setFile])
+
+  const select = useCallback(async () => {
+    const filePath = await window.fsBridge.selectTNRDFile()
+    if (filePath) await loadPath(filePath)
+  }, [loadPath])
 
   const confirmMismatch = useCallback(() => {
     if (!pendingMismatch) return
-    setFile(toSecondaryFileData(pendingMismatch.filePath, pendingMismatch.data, pendingMismatch.trackId, pendingMismatch.trackName, pendingMismatch.rpmAxisMax))
+    setFile(toSecondaryFileData(pendingMismatch.filePath, pendingMismatch.data, pendingMismatch.trackId, pendingMismatch.trackName, pendingMismatch.sessionType, pendingMismatch.rpmAxisMax))
     setPendingMismatch(null)
   }, [pendingMismatch, setFile])
 
@@ -62,7 +68,7 @@ export function useSecondaryFile(
     setPendingMismatch(null)
   }, [setFile])
 
-  return { file, loading, error, pendingMismatch, select, confirmMismatch, cancelMismatch, close }
+  return { file, loading, error, pendingMismatch, select, loadPath, confirmMismatch, cancelMismatch, close }
 }
 
 export type SecondaryFileController = ReturnType<typeof useSecondaryFile>

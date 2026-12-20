@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import type { PlaybackLapBlock, PlaybackState } from '../../types'
+import { useTelemetryStore } from '../../stores/telemetryStore'
 import { mergedTimeForA, parseMergedTimeline, positionAt, type MergedPosition, type MergedTimeline } from '../../lib/mergedTimeline'
 
 export interface LapSyncedPlayback {
@@ -85,6 +86,10 @@ function useMergedTimeline(
   sessionFileStart: number,
   totalTime: number,
 ): { input: string | null; timeline: MergedTimeline | null } {
+  // Each header's session type decides which file leads (Race vs Race, a race
+  // against another session, or neither a race).
+  const aSessionType = useTelemetryStore(s => s.playbackSessionType)
+  const bSessionType = file?.sessionType ?? null
   const input = useMemo(() => {
     if (!file || !aBlocks || aBlocks.length === 0 || file.blocks.length === 0) return null
     const laps = (blocks: readonly { lapNum: number; startSessionTime: number; endSessionTime: number }[]) => blocks
@@ -94,10 +99,11 @@ function useMergedTimeline(
       a: {
         laps: laps(aBlocks),
         ...totalTime > 0 ? { recording_start: sessionFileStart, recording_end: sessionFileStart + totalTime } : {},
+        ...aSessionType !== null ? { session_type: aSessionType } : {},
       },
-      b: { laps: laps(file.blocks) },
+      b: { laps: laps(file.blocks), ...bSessionType !== null ? { session_type: bSessionType } : {} },
     })
-  }, [aBlocks, file, sessionFileStart, totalTime])
+  }, [aBlocks, file, sessionFileStart, totalTime, aSessionType, bSessionType])
   const [result, setResult] = useState<{ input: string; timeline: MergedTimeline | null } | null>(null)
   useEffect(() => {
     if (!input) return

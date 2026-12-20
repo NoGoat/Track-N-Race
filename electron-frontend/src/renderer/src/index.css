@@ -232,6 +232,16 @@
   --chart-zero: rgba(36,39,43,0.2);
 }
 
+/*
+ * A race opened as file B leads (it plays as the recording), but each file
+ * keeps the colour it was opened with: the leading file is drawn in B's
+ * colour and the other in A's (lib/filesSwapped.tsx sets the attribute).
+ */
+[data-theme='dark'][data-files-swapped],
+[data-theme='midnight'][data-files-swapped] { --file-a: #f29a2e; --file-b: #5794F2; }
+[data-theme='refresh'][data-files-swapped] { --file-a: #fb923c; --file-b: #4a8cf2; }
+[data-theme='light'][data-files-swapped] { --file-a: #b45309; --file-b: #0B57D0; }
+
 * {
   box-sizing: border-box;
 }

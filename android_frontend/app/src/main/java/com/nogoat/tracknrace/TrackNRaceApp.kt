@@ -337,6 +337,7 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                     onAnalysisSettings = { telemetry.analysis.settingsOpen = true },
                     graphWindow = telemetry.graphs.globalWindow.takeIf(telemetry.graphs::available) ?: GraphWindow.DEFAULT,
                     graphReferenceLap = telemetry.graphs.globalLap(),
+                    graphReferenceDate = telemetry.graphs.secondaryLabels?.dateB,
                     onGraphWindow = { graphWindowOpen = true },
                     onMenu = { menuOpen = true },
                     editingLayout = chartsEditing,
@@ -482,6 +483,7 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                             active = destinationActive,
                             secondary = secondary.store.takeIf { secondary.open },
                             fileLabels = secondary.labels.takeIf { secondary.open },
+                            secondaryRpmAxisMax = if (secondary.open) secondary.rpmAxisMax else 0,
                         )
                         AppScreen.SETTINGS -> SettingsScreen(
                             settings = rememberCurrentWhileActive(destinationActive) { store.settings },
@@ -608,6 +610,7 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
                         onAnalysisSettings = { telemetry.analysis.settingsOpen = true },
                         graphWindow = telemetry.graphs.globalWindow.takeIf(telemetry.graphs::available) ?: GraphWindow.DEFAULT,
                         graphReferenceLap = telemetry.graphs.globalLap(),
+                        graphReferenceDate = telemetry.graphs.secondaryLabels?.dateB,
                         onGraphWindow = { graphWindowOpen = true },
                         onMenu = { menuOpen = true },
                         editingLayout = chartsEditing,
@@ -755,6 +758,8 @@ internal fun TrackNRaceApp(telemetry: TelemetryController) {
             laps = store.playbackCatalog,
             referenceLap = telemetry.graphs.globalLap(),
             onReferenceLap = telemetry.graphs::selectGlobalReferenceLap,
+            lapsB = telemetry.graphs.secondaryCatalog(),
+            fileLabels = telemetry.graphs.secondaryLabels,
         )
     }
     // Shown whatever the source is doing; the user decides (Remind me later keeps the session).
@@ -876,6 +881,8 @@ private fun AppTopBar(
     graphWindow: GraphWindow,
     /** The lap a global Selected window compares against. */
     graphReferenceLap: Int,
+    /** File B's date, naming a B lap picked as that lap. */
+    graphReferenceDate: String? = null,
     onGraphWindow: () -> Unit,
     /** Opens the app's menu sheet: the source, the driver, recordings and settings. */
     onMenu: () -> Unit,
@@ -931,7 +938,7 @@ private fun AppTopBar(
                     TextButton(onClick = onGraphWindow) {
                         Icon(painterResource(R.drawable.ic_timer), contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(windowPillText(graphWindow, narrow = false, referenceLap = graphReferenceLap), maxLines = 1)
+                        Text(windowPillText(graphWindow, narrow = false, referenceLap = graphReferenceLap, secondaryDate = graphReferenceDate), maxLines = 1)
                         Icon(painterResource(R.drawable.ic_expand_more), contentDescription = "Chart window", Modifier.size(18.dp))
                     }
                 }

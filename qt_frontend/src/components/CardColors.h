@@ -29,6 +29,21 @@ inline QColor themed(const char* dark, const char* light) {
     return QColor(isDarkTheme() ? dark : light);
 }
 
+// File A's and file B's colours (Electron's --file-a / --file-b). A race opened
+// as file B against a non-race file A leads: the files swap places, so it plays
+// as the recording, but each keeps the label it was opened with. While swapped
+// (MainWindow::syncFilesSwapped sets it), the recording is drawn and named as
+// file B and the compared file as A.
+inline bool& filesSwappedFlag() { static bool swapped = false; return swapped; }
+inline QColor fileAColor() { return themed("#5794F2", "#0B57D0"); }
+inline QColor fileBColor() { return themed("#f29a2e", "#b45309"); }
+// The recording's colour (true) or the compared file's (false).
+inline QColor fileColor(bool recording) { return recording != filesSwappedFlag() ? fileAColor() : fileBColor(); }
+// "File A" / "File B" for the recording (true) or the compared file (false).
+inline QString fileLabel(bool recording) {
+    return recording != filesSwappedFlag() ? QStringLiteral("File A") : QStringLiteral("File B");
+}
+
 // Compound colours (Electron's --compound-* CSS variables, dark / light).
 inline QColor compoundSoftColor()   { return themed("#e8002d", "#c8001a"); }
 inline QColor compoundMediumColor() { return themed("#ffd700", "#765900"); }

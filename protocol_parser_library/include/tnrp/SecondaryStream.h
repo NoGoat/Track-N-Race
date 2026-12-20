@@ -73,6 +73,11 @@ public:
     // of loading B a second time. False, without calling it, when B is not loaded.
     bool readRecording(const std::function<void(const TnrdReader&)>& read);
 
+    // B's RPM axis top (16000/20000/24000, tnrp/RpmAxis.h) from its recorded
+    // player's peak; kRpmAxisDefault when B is not loaded. Frontends draw both
+    // files' charts on the higher of A's and B's.
+    int rpmAxisMax();
+
     // B's session time at the playhead (the engine's merged clock).
     void setTarget(float t) { target_.store(std::isfinite(t) ? t : NAN); }
 

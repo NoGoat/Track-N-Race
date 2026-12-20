@@ -108,8 +108,10 @@ void AnalysisFileReader::load(const QString& path) {
         catalog->path = path;
         catalog->filename = QFileInfo(path).fileName();
         catalog->trackId = header.track_id;
+        catalog->sessionType = header.session_type;
         catalog->trackName = QString::fromStdString(header.track_name);
         catalog->laps = std::move(laps);
+        catalog->rpmAxisMax = tnrp::rpmAxisMax(reader->peakRpm());
         d_->pending = std::move(reader);
         d_->pendingGeneration = generation;
         QMetaObject::invokeMethod(this, [this, catalog] {

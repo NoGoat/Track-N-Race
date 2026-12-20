@@ -5,6 +5,7 @@ import { DriverOptionRow, useTeamCatalog, type DriverRowFields } from '../../com
 import { driverCode, type DriverOption } from '../../lib/driverOptions'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import { SELECT_MENU_ANIMATION_MS } from '../../lib/selectStyles'
+import { useFilesSwapped } from '../../lib/filesSwapped'
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 const FALLBACK_TEAM_COLOR = '#8e8e8e'
@@ -50,6 +51,12 @@ export default function TitlebarDrivers({
   aOptions, aSelected, aDisabled, onChangeA, secondaryFile, bSelected, onChangeB, dateA, dateB, compact,
 }: TitlebarDriversProps) {
   const { names: teamNames, colors: teamColors } = useTeamCatalog()
+  // A race file B leads as the recording but keeps B's place: its driver and
+  // column come second (lib/filesSwapped.tsx).
+  const swapped = useFilesSwapped()
+  // Mirrors the two-column grids; each cell reads left to right as usual.
+  const columns = swapped ? { direction: 'rtl' as const } : undefined
+  const cellClass = swapped ? '[&>*]:[direction:ltr]' : ''
   const bOptions = useMemo(() => secondaryDriverOptions(secondaryFile, teamColors), [secondaryFile, teamColors])
   // -1 follows B's recorded player: shown as that car.
   const bValue = bSelected >= 0 ? bSelected : bOptions.find(option => option.isPlayer)?.value ?? -1
@@ -114,7 +121,8 @@ export default function TitlebarDrivers({
     if (bMatchForA !== bOption) onChangeB(bMatchForA.value)
   }
 
-  const fullLabel = <>{aName}<span className="font-normal text-[var(--text-secondary)]">vs</span>{bName}</>
+  const [firstName, secondName] = swapped ? [bName, aName] : [aName, bName]
+  const fullLabel = <>{firstName}<span className="font-normal text-[var(--text-secondary)]">vs</span>{secondName}</>
   return (
     <div style={NO_DRAG} className="shrink-0">
       <button
@@ -123,12 +131,12 @@ export default function TitlebarDrivers({
         onClick={() => setOpen(value => !value)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`${dateA}: ${aName}  ·  ${dateB}: ${bName}`}
+        title={swapped ? `${dateB}: ${bName}  ·  ${dateA}: ${aName}` : `${dateA}: ${aName}  ·  ${dateB}: ${bName}`}
         className="relative flex items-center h-7 pl-2 pr-1.5 rounded-md text-[11px] font-bold text-[var(--text-primary)] whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)]"
       >
         <span className="flex items-center gap-2">
           {compact
-            ? <>{driverCode(aName)}<span className="font-normal text-[var(--text-secondary)]">vs</span>{driverCode(bName)}</>
+            ? <>{driverCode(firstName)}<span className="font-normal text-[var(--text-secondary)]">vs</span>{driverCode(secondName)}</>
             : fullLabel}
         </span>
         <ChevronDown
@@ -161,11 +169,11 @@ export default function TitlebarDrivers({
             animation: `selectMenuEnterBottom ${SELECT_MENU_ANIMATION_MS}ms cubic-bezier(0.2, 0, 0, 1) both`,
           }}
         >
-          <div className="grid grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] gap-x-1 p-1">
+          <div className={`grid grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] gap-x-1 p-1 ${cellClass}`} style={columns}>
             <ColumnHeader date={dateA} colorVar="--file-a" />
             <span />
             <ColumnHeader date={dateB} colorVar="--file-b" />
-            <div className="max-h-[60vh] overflow-y-auto col-span-3 grid grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] gap-x-1">
+            <div className={`max-h-[60vh] overflow-y-auto col-span-3 grid grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] gap-x-1 ${cellClass}`} style={columns}>
               {rows.map(row => (
                 <PairRowCells
                   key={row.key}

@@ -15,9 +15,30 @@ import org.json.JSONObject
  */
 internal const val FILE_B_DRIVER_BASE = 1000
 
-/** The two files' colours, as the desktop's --file-a and --file-b; on their date text only. */
-internal val FileAColor = Color(0xff5794F2)
-internal val FileBColor = Color(0xfff29a2e)
+/**
+ * A race opened as file B against a non-race file A leads: the files swap
+ * places, so the race plays as the recording and the other file is compared
+ * with it, but each keeps the label it was opened with. While [swapped], the
+ * recording is drawn and named as file B and the compared file as A
+ * (TelemetryController sets it). Main thread.
+ */
+internal object FilesSwap {
+    var swapped by mutableStateOf(false)
+}
+
+private val FileABlue = Color(0xff5794F2)
+private val FileBOrange = Color(0xfff29a2e)
+
+/**
+ * The two files' colours, as the desktop's --file-a and --file-b; on their date
+ * text only. FileAColor is the recording's, FileBColor the compared file's: they
+ * trade while [FilesSwap.swapped], so each file keeps its own.
+ */
+internal val FileAColor: Color get() = if (FilesSwap.swapped) FileBOrange else FileABlue
+internal val FileBColor: Color get() = if (FilesSwap.swapped) FileABlue else FileBOrange
+
+/** The letter of the recording (true) or the compared file (false). */
+internal fun fileLetter(recording: Boolean): String = if (recording != FilesSwap.swapped) "A" else "B"
 
 /** One stretch of the lap-synced timeline (tnrp/MergedLapTimeline.h); [hasA]/[hasB]: that file plays in it. */
 internal data class MergedSegment(
@@ -40,8 +61,20 @@ internal data class MergedTimeline(
     val aLastLap: Int,
     val bLastLap: Int,
     val segments: List<MergedSegment>,
+    /** Whose laps the timeline is made of: "both", "a" or "b" (session rules in tnrp/MergedLapTimeline.h). */
+    val lead: String = "both",
+    /**
+     * "a" or "b": that file never plays (a race against a non-race session).
+     * It sits at its final frame, and its laps are only Selected laps on the
+     * graphs. Null when both play.
+     */
+    val compareOnly: String? = null,
 ) {
-    val lastLap: Int get() = maxOf(aLastLap, bLastLap)
+    /** File B never plays: its laps are Selected laps only, never B's matching lap. */
+    val bCompareOnly: Boolean get() = compareOnly == "b"
+
+    /** The last lap on the timeline: the longer race's, or the leader's when one file leads. */
+    val lastLap: Int get() = if (lead == "both") maxOf(aLastLap, bLastLap) else laps.lastOrNull()?.lap ?: 0
     val laps: List<MergedSegment> get() = segments.filter { it.kind == "lap" }
 
     fun segmentAt(time: Double): MergedSegment? {
@@ -70,7 +103,9 @@ internal data class MergedTimeline(
                 )
             }
             if (segments.isEmpty()) return null
-            return MergedTimeline(row.optDouble("total"), row.optInt("a_last_lap"), row.optInt("b_last_lap"), segments)
+            val lead = row.optString("lead").takeIf { it == "a" || it == "b" } ?: "both"
+            val compareOnly = row.optString("compare_only").takeIf { it == "a" || it == "b" }
+            return MergedTimeline(row.optDouble("total"), row.optInt("a_last_lap"), row.optInt("b_last_lap"), segments, lead, compareOnly)
         }
     }
 }
@@ -105,6 +140,9 @@ internal class SecondaryState {
         internal set
     /** The car followed in B; -1 for its recorded player. */
     var driver by mutableIntStateOf(-1)
+        internal set
+    /** B's RPM axis top (16k/20k/24k from its recorded player's peak); 0 while none is open. */
+    var rpmAxisMax by mutableIntStateOf(0)
         internal set
     /** B is loading. */
     var loading by mutableStateOf(false)

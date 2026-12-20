@@ -596,6 +596,8 @@ export interface PlaybackState {
   currentTime: number
   totalTime: number
   filename: string | null
+  /** The open recording's full path; absent from older main builds. */
+  filePath?: string | null
   isScanning: boolean
   /** Lap-synced playback (two files): the engine's merged clock. */
   mergedTime?: number
@@ -655,7 +657,7 @@ export interface PlaybackSeekFlushMsg {
 export interface PlaybackLoadedMsg {
   type: 'playback_loaded'
   ok: boolean
-  header: { track_id: number; track_name: string; formula?: number; regulations_2026?: boolean } | null
+  header: { track_id: number; track_name: string; session_type?: number; formula?: number; regulations_2026?: boolean } | null
 }
 
 export interface PlaybackControlMsg {
@@ -993,7 +995,7 @@ declare global {
       onLoadFailed: (cb: (reason: string) => void) => () => void
     }
     analysisBridge: {
-      loadFile: (filePath: string) => Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }>
+      loadFile: (filePath: string) => Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; sessionType?: number; rpmAxisMax?: number }>
       getLapData: (
         lapNum: number, rowTypeMask?: number,
         source?: 'file1' | 'file2', driverIndex?: number,

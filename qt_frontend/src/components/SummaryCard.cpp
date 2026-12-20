@@ -34,15 +34,31 @@ SummaryCard::SummaryCard(const QString& label, const QString& unit, tnr::Density
     unit_->setForegroundRole(QPalette::PlaceholderText);
     unit_->hide();   // shown once the value is known
 
+    // File B's value, a size smaller under A's (as the Overview and Power cards).
+    valueB_ = new QLabel(kMissing);
+    QFont bf; bf.setPointSize(compact ? 9 : spacious ? 14 : 11); bf.setBold(true);
+    bf.setFeature(QFont::Tag("tnum"), 1);
+    valueB_->setFont(bf);
+    valueB_->hide();
+
     if (compact) {
-        // One line: label · value+unit pinned right.
+        // One line: label · value+unit pinned right, B's value under them.
         auto* row = new QHBoxLayout(this);
         row->setContentsMargins(12, 3, 12, 3);
         row->setSpacing(4);
         row->addWidget(label_);
         row->addStretch();
-        row->addWidget(value_);
-        row->addWidget(unit_);
+        auto* valueRow = new QHBoxLayout;
+        valueRow->setContentsMargins(0, 0, 0, 0);
+        valueRow->setSpacing(4);
+        valueRow->addWidget(value_);
+        valueRow->addWidget(unit_);
+        auto* stack = new QVBoxLayout;
+        stack->setContentsMargins(0, 0, 0, 0);
+        stack->setSpacing(0);
+        stack->addLayout(valueRow);
+        stack->addWidget(valueB_, 0, Qt::AlignRight);
+        row->addLayout(stack);
         return;
     }
 
@@ -62,6 +78,7 @@ SummaryCard::SummaryCard(const QString& label, const QString& unit, tnr::Density
 
     column->addWidget(label_);
     column->addWidget(valueRow);
+    column->addWidget(valueB_);
     if (spacious) {
         sub_ = new QLabel;
         QFont sf; sf.setPointSize(10); sf.setBold(true);
@@ -97,4 +114,25 @@ void SummaryCard::setSub(const QString& text) {
     if (!sub_) return;
     if (sub_->text() != text) sub_->setText(text);
     sub_->setVisible(!text.isEmpty());
+}
+
+void SummaryCard::setSecondaryShown(bool on) {
+    valueB_->setVisible(on);
+}
+
+void SummaryCard::setSecondaryValue(const QString& text, const QColor& color) {
+    if (valueB_->text() != text) valueB_->setText(text);
+    if (color == valueColorB_) return;
+    valueColorB_ = color;
+    if (color.isValid()) {
+        QPalette palette = valueB_->palette();
+        palette.setColor(QPalette::WindowText, color);
+        valueB_->setPalette(palette);
+    } else {
+        valueB_->setPalette(QPalette());
+    }
+}
+
+QString SummaryCard::valueText() const {
+    return value_->text();
 }

@@ -202,6 +202,8 @@ set(SOURCES
     src/components/StandingsPage.cpp
     src/components/DriverLapsDialog.h
     src/components/DriverLapsDialog.cpp
+    src/components/LapPickerMenu.h
+    src/components/LapPickerMenu.cpp
     src/components/EditMapDialog.h
     src/components/EditMapDialog.cpp
     src/components/SessionPage.h

@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nogoat.tracknrace.GraphWindow
+import com.nogoat.tracknrace.isSecondaryLap
+import com.nogoat.tracknrace.secondaryLapNumber
 import com.nogoat.tracknrace.R
 
 /** A chart header's height: one row that never wraps, so every plot on a tab lines up. */
@@ -221,9 +223,15 @@ internal fun DrawScope.paintTokens(
 }
 
 /** What a chart's window pill reads: the window, its short id when [narrow], and a Selected chart's reference lap. */
-internal fun windowPillText(window: GraphWindow, narrow: Boolean, referenceLap: Int = 0): String {
+internal fun windowPillText(window: GraphWindow, narrow: Boolean, referenceLap: Int = 0, secondaryDate: String? = null): String {
     val name = if (narrow && window.isLap) window.id else window.label
-    return if (window == GraphWindow.SELECTED && referenceLap > 0) "$name · L$referenceLap" else name
+    if (window != GraphWindow.SELECTED || referenceLap <= 0) return name
+    // File B's lap (SECONDARY_LAP_BASE + n) names B's date, as the desktop's closed lap control does.
+    if (isSecondaryLap(referenceLap)) {
+        val lap = secondaryLapNumber(referenceLap)
+        return if (narrow || secondaryDate.isNullOrEmpty()) "$name · L$lap B" else "$name · L$lap · $secondaryDate"
+    }
+    return "$name · L$referenceLap"
 }
 
 /**

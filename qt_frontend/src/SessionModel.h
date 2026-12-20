@@ -10,6 +10,9 @@
 #include <climits>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <QPointer>
+#include <QString>
 #include <tnrp/control_rows.h>
 #include <tnrp/LapProgress.h>
 #include "ChartSettings.h"
@@ -198,6 +201,11 @@ SampleRange<T> SessionData::history(QVector<T> LapBlock::* member, const QVector
 // QObject wrapper: the chart and lap selectors hold a pointer to this, query it,
 // and refresh on its signals. Multiple row families from one packet are
 // coalesced, but the model does not impose a fixed telemetry-rate throttle.
+// File B's laps in the Selected-lap menus and charts carry this plus their lap
+// number (as Electron's and Android's SECONDARY_LAP_BASE).
+inline constexpr int kSecondaryReferenceLapBase = 1000000;
+inline bool isSecondaryReferenceLap(int lap) { return lap >= kSecondaryReferenceLapBase; }
+
 class SessionModel : public QObject {
     Q_OBJECT
 public:
@@ -241,6 +249,14 @@ public:
     // families for the lap, so no indexed lap read is needed for it.
     bool playbackLapCovered(int lapNum, uint32_t rowTypeMask) const;
     const LapBlock* playbackLapData(int lapNum) const;
+    // File B's laps as Selected laps (kSecondaryReferenceLapBase + lap): B's
+    // catalog for the lap menus, B's date for their rows, and B's model, which
+    // holds the laps read for the charts. Null catalog: none.
+    void setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow> catalog,
+                               const QString& date, SessionModel* model);
+    const tnrp::PlaybackLapBlocksRow* secondaryReferenceCatalog() const { return secondaryReferenceCatalog_.get(); }
+    const QString& secondaryReferenceDate() const { return secondaryReferenceDate_; }
+    SessionModel* secondaryReferenceModel() const { return secondaryReferenceModel_; }
     const LapBlock* chartPrimaryLap(float sessionTime) const;
     const LapBlock* chartReferenceLap(ChartWindow window, int selectedLap,
                                       float sessionTime) const;
@@ -302,7 +318,13 @@ signals:
     void lapsChanged();         // a lap completed or a session loaded — selectors refresh
     void wasReset();
     void chartConfigurationChanged();
+    // Laps read on request (Selected/Previous/Fastest, file B's reference laps) arrived.
+    void referenceLapsInstalled();
 private:
+    std::shared_ptr<const tnrp::PlaybackLapBlocksRow> secondaryReferenceCatalog_;
+    QString secondaryReferenceDate_;
+    QPointer<SessionModel> secondaryReferenceModel_;
+    QMetaObject::Connection secondaryReferenceConnection_;
     bool discardUnavailableChartOverrides();
     // Coalesces the several per-packet ingest setters into a single
     // telemetryAppended()/tyreAppended() emission per event-loop pass (once per

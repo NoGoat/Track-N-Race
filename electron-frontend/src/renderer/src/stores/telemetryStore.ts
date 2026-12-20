@@ -184,6 +184,8 @@ export interface TelemetryStoreState {
   playbackDriverIndex: number | null
   playbackTrackId: number | null
   playbackTrackName: string | null
+  /** File A's header session type (15–17 race); null when unknown. */
+  playbackSessionType: number | null
   playbackLapDataCache: Record<number, AnalyzeLapData>
   livePreviousLapData: AnalyzeLapData | null
   liveFastestLapData: AnalyzeLapData | null
@@ -234,7 +236,7 @@ export const useTelemetryStore = create<TelemetryStoreState>()(() => ({
   historyReplacementRevision: 0,
   analyzeDeltaAvailable: false, analyzeTrackLengthM: 0, playbackTnrdVersion: null,
   playbackAnalysisDrivers: [], playbackDriverIndex: null,
-  playbackTrackId: null, playbackTrackName: null,
+  playbackTrackId: null, playbackTrackName: null, playbackSessionType: null,
   playbackLapDataCache: {},
   livePreviousLapData: null,
   liveFastestLapData: null,
@@ -956,7 +958,7 @@ function resetSession(): void {
     analyzeLapRevision: analyzeLapRevisionVal,
     analyzeDeltaAvailable: false, analyzeTrackLengthM: 0, playbackTnrdVersion: null,
     playbackAnalysisDrivers: [], playbackDriverIndex: null,
-    playbackTrackId: null, playbackTrackName: null,
+    playbackTrackId: null, playbackTrackName: null, playbackSessionType: null,
     playbackLapDataCache: {},
     livePreviousLapData: null,
     liveFastestLapData: null,
@@ -1583,6 +1585,7 @@ function handleMsg(msg: GatewayMsg): void {
       set({
         playbackTrackId: msg.ok ? msg.header?.track_id ?? null : null,
         playbackTrackName: msg.ok ? msg.header?.track_name ?? null : null,
+        playbackSessionType: msg.ok ? msg.header?.session_type ?? null : null,
       })
       break
     }

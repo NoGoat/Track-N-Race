@@ -382,7 +382,7 @@ const playerBridge = {
 }
 
 const analysisBridge = {
-  loadFile: (filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }> =>
+  loadFile: (filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; sessionType?: number; rpmAxisMax?: number }> =>
     ipcRenderer.invoke('analysis:load-file', filePath),
   getLapData: (
     lapNum: number, rowTypeMask = 0xFFFFFFFF,

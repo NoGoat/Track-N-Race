@@ -9,11 +9,16 @@
 namespace tnrp {
 namespace {
 
+// Shorter than any real lap: the sliver a recording ends on when it stops just
+// after a line crossing (a 0.1 s "L2" would otherwise hold the file's final
+// frame for the whole of the other file's lap 2).
+constexpr float kMinLapSeconds = 10.0f;
+
 // A file's laps by number; a reused lap number keeps its latest attempt.
 std::map<int, TimelineLap> lapsByNumber(const TimelineFile& file) {
     std::map<int, TimelineLap> out;
     for (const auto& lap : file.laps)
-        if (lap.lap_num >= 1 && lap.end > lap.start) out[lap.lap_num] = lap;
+        if (lap.lap_num >= 1 && lap.end - lap.start >= kMinLapSeconds) out[lap.lap_num] = lap;
     return out;
 }
 
@@ -21,15 +26,75 @@ double spanLength(const std::optional<MergedSpan>& span) {
     return span ? static_cast<double>(span->end - span->start) : 0.0;
 }
 
+enum class Lead { Both, A, B };
+
+struct Plan {
+    Lead lead = Lead::Both;
+    bool otherCompareOnly = false;  // the file that does not lead never plays
+};
+
+// Who leads, from the two sessions (MergedLapTimeline.h); both while either
+// session is unknown.
+Plan planFor(const TimelineFile& a, const TimelineFile& b, size_t aLapCount, size_t bLapCount) {
+    const int sessionA = a.session_type.value_or(0);
+    const int sessionB = b.session_type.value_or(0);
+    if (sessionA <= 0 || sessionB <= 0) return {};
+    const bool raceA = isRaceSession(sessionA);
+    const bool raceB = isRaceSession(sessionB);
+    if (raceA && raceB) return {};
+    if (raceA != raceB) return {raceA ? Lead::A : Lead::B, true};
+    return {bLapCount > aLapCount ? Lead::B : Lead::A, false};
+}
+
+// A file's final frame: the end of its recording, or of its last lap.
+std::optional<float> finalFrame(const TimelineFile& file) {
+    std::optional<float> out = file.recording_end;
+    for (const auto& lap : file.laps)
+        if (!out || lap.end > *out) out = lap.end;
+    return out;
+}
+
+// The follower's laps that play: only the numbers the leader has.
+void keepLeadersLaps(std::map<int, TimelineLap>& follower, const std::map<int, TimelineLap>& leader) {
+    for (auto it = follower.begin(); it != follower.end();)
+        it = leader.contains(it->first) ? std::next(it) : follower.erase(it);
+}
+
 } // namespace
+
+bool isRaceSession(int sessionType) {
+    return sessionType >= 15 && sessionType <= 17;
+}
 
 MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const TimelineFile& b) {
     MergedLapTimelineRow out;
-    const auto aLaps = lapsByNumber(a);
-    const auto bLaps = lapsByNumber(b);
+    auto aLaps = lapsByNumber(a);
+    auto bLaps = lapsByNumber(b);
     if (aLaps.empty() && bLaps.empty()) return out;
     out.a_last_lap = aLaps.empty() ? 0 : aLaps.rbegin()->first;
     out.b_last_lap = bLaps.empty() ? 0 : bLaps.rbegin()->first;
+
+    const Plan plan = planFor(a, b, aLaps.size(), bLaps.size());
+    if (plan.lead == Lead::A) {
+        out.lead = "a";
+        if (plan.otherCompareOnly) {
+            out.compare_only = "b";
+            out.b_hold = finalFrame(b);
+            bLaps.clear();
+        } else {
+            keepLeadersLaps(bLaps, aLaps);
+        }
+    } else if (plan.lead == Lead::B) {
+        out.lead = "b";
+        if (plan.otherCompareOnly) {
+            out.compare_only = "a";
+            out.a_hold = finalFrame(a);
+            aLaps.clear();
+        } else {
+            keepLeadersLaps(aLaps, bLaps);
+        }
+    }
+    if (aLaps.empty() && bLaps.empty()) return out;
 
     double cursor = 0.0;
     const auto push = [&](std::string kind, int lapNum, std::optional<MergedSpan> spanA, std::optional<MergedSpan> spanB) {
@@ -39,19 +104,24 @@ MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const Timelin
         cursor += duration;
     };
 
+    // Every lap number either file plays, in order; a number both lack is skipped.
+    const int first = std::min(aLaps.empty() ? std::numeric_limits<int>::max() : aLaps.begin()->first,
+                               bLaps.empty() ? std::numeric_limits<int>::max() : bLaps.begin()->first);
+    const int last = std::max(aLaps.empty() ? 0 : aLaps.rbegin()->first,
+                              bLaps.empty() ? 0 : bLaps.rbegin()->first);
+    const bool led = plan.lead != Lead::Both;
+
     // Before lap 1: the grid and formation lap, as far as each recording reaches.
-    const auto preSpan = [](const TimelineFile& file, const std::map<int, TimelineLap>& laps) -> std::optional<MergedSpan> {
-        if (laps.empty()) return std::nullopt;
+    // With one file leading, a follower whose first lap is a later one has no
+    // stretch here (it would cover the leader's opening laps).
+    const auto preSpan = [first, led](const TimelineFile& file, const std::map<int, TimelineLap>& laps) -> std::optional<MergedSpan> {
+        if (laps.empty() || (led && laps.begin()->first != first)) return std::nullopt;
         const float firstStart = laps.begin()->second.start;
         if (!file.recording_start || *file.recording_start >= firstStart) return std::nullopt;
         return MergedSpan{*file.recording_start, firstStart};
     };
     push("pre", 0, preSpan(a, aLaps), preSpan(b, bLaps));
 
-    // Every lap number either file has, in order; a number both lack is skipped.
-    const int first = std::min(aLaps.empty() ? std::numeric_limits<int>::max() : aLaps.begin()->first,
-                               bLaps.empty() ? std::numeric_limits<int>::max() : bLaps.begin()->first);
-    const int last = std::max(out.a_last_lap, out.b_last_lap);
     for (int lap = first; lap <= last; ++lap) {
         const auto spanOf = [lap](const std::map<int, TimelineLap>& laps) -> std::optional<MergedSpan> {
             const auto it = laps.find(lap);
@@ -120,8 +190,10 @@ MergedPosition mergedPositionAt(const MergedLapTimelineRow& timeline, double tim
     }
     out.segment = lo;
     out.offset = std::max(0.0, out.time - timeline.segments[lo].start);
-    out.a = filePosition(timeline, lo, out.offset, &MergedSegment::a);
-    out.b = filePosition(timeline, lo, out.offset, &MergedSegment::b);
+    out.a = timeline.compare_only == "a" ? MergedFilePosition{timeline.a_hold, true}
+                                         : filePosition(timeline, lo, out.offset, &MergedSegment::a);
+    out.b = timeline.compare_only == "b" ? MergedFilePosition{timeline.b_hold, true}
+                                         : filePosition(timeline, lo, out.offset, &MergedSegment::b);
     return out;
 }
 

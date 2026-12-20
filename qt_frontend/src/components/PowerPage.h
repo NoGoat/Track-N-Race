@@ -74,6 +74,8 @@ private:
 
     PowerChartsWidget* charts_ = nullptr;   // split / harvest / store / fuel, one plot
     PowerChartsWidget* chartsB_ = nullptr;  // file B's copy, while a second file is open
+    // Each graph section's Chart / Table choice, so file B's half follows it.
+    bool sectionTable_[8] = {};
     class SplitChartHost* chartHost_ = nullptr;
     float windowSeconds_ = 30.0f;
     uint16_t harvestFormat_ = 0;

@@ -432,6 +432,7 @@ public:
             blocksJson_ = state_->reader.lapBlocksMessage();
             trackId_ = header.track_id;
             trackName_ = header.track_name;
+            sessionType_ = header.session_type;
             // B's own RPM axis top (16k/20k/24k), as file A's protocol_status carries A's.
             rpmAxisMax_ = tnrp::rpmAxisMax(state_->reader.peakRpm());
             state_->hasMguh = tnrp::hasMguh(tnrp::presentationFormat(
@@ -449,6 +450,7 @@ public:
             result.Set("blocksJson", blocksJson_);
             result.Set("trackId", trackId_);
             result.Set("trackName", trackName_);
+            result.Set("sessionType", sessionType_);
             result.Set("rpmAxisMax", rpmAxisMax_);
         }
         else result.Set("error", error_);
@@ -467,6 +469,7 @@ private:
     std::string path_, blocksJson_, trackName_, error_;
     bool ok_ = false;
     int trackId_ = 0;
+    int sessionType_ = 0;
     int rpmAxisMax_ = tnrp::kRpmAxisDefault;
     Napi::Promise::Deferred deferred_;
 };

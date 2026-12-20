@@ -7,6 +7,7 @@
 #include <memory>
 
 #include <tnrp/AnalysisMap.h>
+#include <tnrp/RpmAxis.h>
 #include <tnrp/control_rows.h>
 
 struct PlaybackHistoryBatch;
@@ -17,6 +18,12 @@ struct AnalysisFileCatalog {
     QString filename;
     QString trackName;
     int trackId = 0;
+    // The header's session type (15–17 race; 0 unknown): which file leads the
+    // lap-synced timeline (tnrp/MergedLapTimeline.h).
+    int sessionType = 0;
+    // The recording's RPM axis top (16k/20k/24k from its followed car's peak,
+    // tnrp/RpmAxis.h): file B's charts share the higher of A's and B's.
+    int rpmAxisMax = tnrp::kRpmAxisDefault;
     tnrp::PlaybackLapBlocksRow laps;
 };
 

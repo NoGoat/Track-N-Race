@@ -136,6 +136,9 @@ public:
     QString inputPedalLayout() const;
     void    setInputPedalLayout(const QString& layout);
     // Settings ▸ Layout ▸ Trends: "separate", "combined", "combinedNoRecharge" or "bars".
+    // Tyres ▸ Allocation: the list (false) or the tyre rack (true).
+    bool    tyresAllocationRack() const;
+    void    setTyresAllocationRack(bool rack);
     QString trendsChartLayout() const;
     void    setTrendsChartLayout(const QString& layout);
     bool    miscSplitLayout(bool gForce) const;
@@ -275,6 +278,8 @@ private:
     // The second recording every page compares against (file B), and the
     // Open / Compare targets shown while a recording is dragged over the window.
     SecondaryFile*  secondaryFile_ = nullptr;
+    // File A's header session type (0 unknown), for the lap-synced timeline.
+    int playbackSessionType_ = 0;
     // File B playing beside A on the lap-synced timeline (its rows and model).
     SecondaryPlayback* secondaryPlayback_ = nullptr;
     // Trends with two files: file B's page beside file A's.
@@ -283,9 +288,22 @@ private:
     void applyMergedTimeline();
     RecordingDropOverlay* dropOverlay_ = nullptr;
     QString pendingSecondaryPath_;   // Swap A and B: opened as B once the new A is in
-    void fillFileMenu(QMenu* menu);
+    void fillFileMenu(QMenu* menu, int file);   // file: -1 Open File, 0 A, 1 B
     void compareWithRecording();
     void swapFiles();
+    // Reopens B as the recording and A as the compared file.
+    void reloadSwapped();
+    // A race opened as file B against a non-race file A leads: the files swap
+    // places and keep their labels (tnr::filesSwappedFlag). These are the two
+    // files while that holds; empty otherwise.
+    QString swapRecordingPath_;
+    QString swapComparedPath_;
+    bool filesSwapped() const;
+    // Sets tnr::filesSwappedFlag from the open files, dropping a pair they no
+    // longer match.
+    void syncFilesSwapped();
+    // Exactly one of the open files is a race (the one that must lead).
+    bool raceAgainstNonRace() const;
     void refreshFileButton();
     static QString droppedRecording(const QMimeData* mime);
     SessionModel*   model_        = nullptr;

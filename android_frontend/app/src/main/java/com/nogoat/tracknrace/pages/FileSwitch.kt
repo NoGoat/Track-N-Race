@@ -32,11 +32,15 @@ internal fun FileSwitch(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     SingleChoiceSegmentedButtonRow(modifier) {
-        listOf(Triple(labels.dateA, FileAColor, detailA), Triple(labels.dateB, FileBColor, detailB)).forEachIndexed { index, (date, color, detail) ->
+        // Index 0 is the recording, 1 the compared file; shown in label order, so
+        // while a race file B leads the compared file (A) is the first segment.
+        val files = listOf(0 to Triple(labels.dateA, FileAColor, detailA), 1 to Triple(labels.dateB, FileBColor, detailB))
+        (if (com.nogoat.tracknrace.FilesSwap.swapped) files.reversed() else files).forEachIndexed { position, (index, file) ->
+            val (date, color, detail) = file
             SegmentedButton(
                 selected = selected == index,
                 onClick = { onSelect(index) },
-                shape = SegmentedButtonDefaults.itemShape(index, 2),
+                shape = SegmentedButtonDefaults.itemShape(position, 2),
             ) {
                 Text(
                     buildAnnotatedString {

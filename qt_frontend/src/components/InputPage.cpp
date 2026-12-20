@@ -2,6 +2,7 @@
 #include "InputChartsWidget.h"
 #include "SplitChartHost.h"
 
+#include <iterator>
 #include <QVBoxLayout>
 
 InputPage::InputPage(SessionModel* model, QWidget* parent)
@@ -138,7 +139,9 @@ void InputPage::setWindowSeconds(float secs)
 
 void InputPage::setGraphSectionTable(int section, bool table)
 {
-    if (charts_) charts_->setSectionViewMode(section, table);
+    if (section >= 0 && section < int(std::size(sectionTable_))) sectionTable_[section] = table;
+    // File B's half shows its own table beside A's.
+    eachChart([&](InputChartsWidget* charts) { charts->setSectionViewMode(section, table); });
 }
 
 void InputPage::setSecondaryModel(SessionModel* model)
@@ -155,6 +158,8 @@ void InputPage::setSecondaryModel(SessionModel* model)
     chartsB_->setPlaybackMode(true);
     chartsB_->setWindowSeconds(windowSeconds_);
     chartsB_->setPedalLayout(pedalLayout());
+    for (int section = 0; section < int(std::size(sectionTable_)); ++section)
+        if (sectionTable_[section]) chartsB_->setSectionViewMode(section, true);
     chartHost_->setSecondary(chartsB_);
     eachChart([](InputChartsWidget* charts) { charts->setPageLayout(InputPageLayout::Vertical); });
     applyLayout(loadLayout());

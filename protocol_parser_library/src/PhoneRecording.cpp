@@ -50,6 +50,7 @@ TimelineFile timelineFileOf(const TnrdReader& reader) {
         file.recording_start = start;
         file.recording_end = end;
     }
+    if (reader.sessionType() > 0) file.session_type = reader.sessionType();
     return file;
 }
 

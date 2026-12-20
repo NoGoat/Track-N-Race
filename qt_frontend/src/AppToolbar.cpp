@@ -3,6 +3,9 @@
 #include "IconUtils.h"
 #include "components/SegmentedControl.h"
 #include "components/CardColors.h"
+#include "components/LapPickerMenu.h"
+#include "SessionModel.h"
+#include <QAbstractItemView>
 
 #include <QApplication>
 #include <QAction>
@@ -10,6 +13,7 @@
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
@@ -150,19 +154,24 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
     spacerLay->setContentsMargins(0, 0, 0, 0);
     spacerLay->setSpacing(0);
     spacerLay->addStretch(1);
+    // Electron's quiet timer: 12px tabular numerals at normal weight, the time
+    // in the secondary grey, the delta in its colour 8px after it.
     timerLabel_ = new QLabel;
     timerLabel_->setObjectName("sessionTimer");
     timerLabel_->setContentsMargins(8, 0, 8, 0);
     timerLabel_->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
     QFont timerFont = timerLabel_->font();
-    timerFont.setBold(true);
+    timerFont.setBold(false);
+    timerFont.setPixelSize(12);
+    timerFont.setFeature(QFont::Tag("tnum"), 1);
     timerLabel_->setFont(timerFont);
+    timerLabel_->setForegroundRole(QPalette::PlaceholderText);
     timerLabel_->setToolTip("Session time");
     timerLabel_->hide();   // shown once the first session_time arrives
     spacerLay->addWidget(timerLabel_);
     deltaLabel_ = new QLabel;
     deltaLabel_->setObjectName("sessionDelta");
-    deltaLabel_->setContentsMargins(5, 0, 8, 0);
+    deltaLabel_->setContentsMargins(0, 0, 8, 0);
     deltaLabel_->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
     deltaLabel_->setFont(timerFont);
     deltaLabel_->setToolTip("Lap comparison delta");
@@ -225,6 +234,8 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
 
     referenceLap_ = new QComboBox(windowTools);
     referenceLap_->setToolTip("Selected reference lap");
+    referenceLap_->setItemDelegate(new tnr::LapPickerDelegate(referenceLap_));
+    referenceLap_->view()->setMinimumWidth(tnr::kLapPickerMenuWidth);
     referenceLap_->hide();
     connect(referenceLap_, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
         emit chartReferenceLapChanged(referenceLap_->currentData().toInt());
@@ -248,6 +259,39 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
     windowToolsLayout->addWidget(syncBtn_);
     windowAct_ = addWidget(windowTools);
 
+    // File button 4: with a second file open, each file's date is its own
+    // drop-down button before Open File; its menu holds what applies to that
+    // file (filled by the owner as it opens).
+    filesBox_ = new QWidget(this);
+    auto* filesLayout = new QHBoxLayout(filesBox_);
+    filesLayout->setContentsMargins(4, 0, 0, 0);
+    filesLayout->setSpacing(2);
+    auto* filesDivider = new QFrame(filesBox_);
+    filesDivider->setFrameShape(QFrame::VLine);
+    filesDivider->setFrameShadow(QFrame::Plain);
+    filesDivider->setFixedHeight(22);
+    filesDivider->setForegroundRole(QPalette::Mid);
+    filesLayout->addWidget(filesDivider);
+    filesLayout->addSpacing(2);
+    auto makeFileButton = [this, filesLayout](int file) {
+        auto* button = new QToolButton(filesBox_);
+        button->setAutoRaise(true);
+        button->setPopupMode(QToolButton::InstantPopup);
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        auto* menu = new QMenu(button);
+        button->setMenu(menu);
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, file] {
+            menu->clear();
+            emit fileMenuAboutToShow(menu, file);
+        });
+        filesLayout->addWidget(button);
+        return button;
+    };
+    fileABtn_ = makeFileButton(0);
+    fileBBtn_ = makeFileButton(1);
+    filesAct_ = addWidget(filesBox_);
+    filesAct_->setVisible(false);
+
     // Open File: a click opens a recording; the arrow lists Open, Compare
     // With and the recent recordings (filled by the owner as it opens).
     openRecordingAct_ = new QAction(openRecordingIcon(this), "Open File", this);
@@ -260,7 +304,7 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
     openBtn_->setMenu(fileMenu_);
     connect(fileMenu_, &QMenu::aboutToShow, this, [this] {
         fileMenu_->clear();
-        emit fileMenuAboutToShow(fileMenu_);
+        emit fileMenuAboutToShow(fileMenu_, -1);
     });
     openAct_ = addWidget(openBtn_);
     editLayoutAct_ = addAction(editLayoutIcon(this), "Edit Layout");
@@ -572,8 +616,9 @@ void AppToolbar::rebuildChartWindowOptions() {
     windowBtn_->blockSignals(false);
 }
 
-void AppToolbar::setChartLapAvailability(const QVector<int>& laps, bool playback,
-                                         bool lapCoordinatesAvailable)
+void AppToolbar::setChartLapAvailability(const QVector<const LapBlock*>& laps, int fastestLapNum,
+                                         bool playback, bool lapCoordinatesAvailable,
+                                         const SessionModel* secondary)
 {
     playback_ = playback;
     lapCoordinatesAvailable_ = lapCoordinatesAvailable;
@@ -582,7 +627,8 @@ void AppToolbar::setChartLapAvailability(const QVector<int>& laps, bool playback
     if (referenceLap_) {
         referenceLap_->blockSignals(true);
         referenceLap_->clear();
-        for (int lap : laps) referenceLap_->addItem(QString::number(lap), lap);
+        for (const LapBlock* lap : laps) tnr::addLapPickerItem(referenceLap_, *lap, fastestLapNum);
+        if (secondary) tnr::addSecondaryLapPickerItems(referenceLap_, *secondary);
         int idx = referenceLap_->findData(selected);
         if (idx < 0) idx = referenceLap_->findData(1);
         referenceLap_->setCurrentIndex(idx >= 0 ? idx :
@@ -671,6 +717,7 @@ void AppToolbar::relayout() {
         return w ? w->sizeHint().width() : 0;
     };
     auto setIconsVisible = [&](bool v) {
+        if (filesAct_)      filesAct_->setVisible(v && filesShown_);
         if (openAct_)       openAct_->setVisible(v);
         if (editLayoutAct_) editLayoutAct_->setVisible(v);
         if (settingsAct_)   settingsAct_->setVisible(v);
@@ -685,7 +732,9 @@ void AppToolbar::relayout() {
     const int wSeg = analyzeVisible_
         ? wAnalyzeContext + wAnalyzeNav + (wAnalyzeContext && wAnalyzeNav ? spacing : 0)
         : actW(windowAct_);
-    const int wIcons = actW(openAct_) + actW(editLayoutAct_) + actW(settingsAct_);
+    // The file date buttons collapse with the icons, into the same ⋯ section.
+    const int wFiles = filesShown_ ? actW(filesAct_) + spacing : 0;
+    const int wIcons = wFiles + actW(openAct_) + actW(editLayoutAct_) + actW(settingsAct_);
     const int wOver  = overflowBtn_->sizeHint().width();
     // The session timer and comparison delta live inside the (otherwise
     // collapsible) spacer, so reserve their visible width. Neither readout joins
@@ -803,6 +852,12 @@ void AppToolbar::relayout() {
     }
     if (!iconsIn) {
         overflowMenu_->addSeparator();
+        if (filesShown_ && fileABtn_ && fileBBtn_) {
+            for (QToolButton* button : {fileABtn_, fileBBtn_}) {
+                QAction* file = overflowMenu_->addMenu(button->menu());
+                file->setText(button->text());
+            }
+        }
         QAction* mo = overflowMenu_->addMenu(fileMenu_);
         mo->setIcon(openRecordingIcon(this));
         mo->setText("Open File");
@@ -817,57 +872,42 @@ void AppToolbar::relayout() {
 void AppToolbar::setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip) {
     fileDateA_ = dateA;
     fileDateB_ = dateB;
-    if (openRecordingAct_) openRecordingAct_->setToolTip(toolTip.isEmpty() ? QStringLiteral("Open File") : toolTip);
+    if (openRecordingAct_)
+        openRecordingAct_->setToolTip(dateB.isEmpty() && !toolTip.isEmpty() ? toolTip : QStringLiteral("Open File"));
+    if (fileABtn_ && fileBBtn_) {
+        const QStringList names = toolTip.split(QLatin1Char('\n'));
+        fileABtn_->setToolTip(dateB.isEmpty() ? QString() : names.value(0));
+        fileBBtn_->setToolTip(dateB.isEmpty() ? QString() : names.value(1));
+    }
     refreshFileButton();
 }
 
-// One file: the Open File icon (with its label when labels are on). Two: the
-// icon, then each file's dot and date in its file colour (Files 9).
+// Open File keeps its icon (with its label when labels are on). With two
+// files, each file's date shows as its own drop-down button in its file
+// colour (File button 4).
 void AppToolbar::refreshFileButton() {
     if (!openBtn_ || !openRecordingAct_) return;
-    const QIcon folder = openRecordingIcon(this);
-    if (fileDateB_.isEmpty()) {
-        openRecordingAct_->setIcon(folder);
-        openRecordingAct_->setText(QStringLiteral("Open File"));
-        openBtn_->setIconSize(iconSize());
-        openBtn_->setToolButtonStyle(showLabels_ ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
-        relayout();
-        return;
-    }
-    QFont font = openBtn_->font();
-    font.setBold(true);
-    const QFontMetrics metrics(font);
-    constexpr int kFolder = 18, kDot = 8, kDotGap = 5, kGap = 12, kLead = 8;
-    const QString a = fileDateA_.isEmpty() ? QStringLiteral("File A") : fileDateA_;
-    const QString b = fileDateB_;
-    const int height = qMax(kFolder, metrics.height()) + 4;
-    const int width = kFolder + kLead + kDot + kDotGap + metrics.horizontalAdvance(a) + kGap +
-                      kDot + kDotGap + metrics.horizontalAdvance(b);
-    const qreal dpr = devicePixelRatioF();
-    QPixmap face(QSize(qCeil(width * dpr), qCeil(height * dpr)));
-    face.setDevicePixelRatio(dpr);
-    face.fill(Qt::transparent);
-    {
-        QPainter p(&face);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.drawPixmap(0, (height - kFolder) / 2, folder.pixmap(QSize(kFolder, kFolder), dpr));
-        p.setFont(font);
-        int x = kFolder + kLead;
-        auto file = [&](const QString& text, const QColor& color) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(color);
-            p.drawEllipse(QRectF(x, (height - kDot) / 2.0, kDot, kDot));
-            x += kDot + kDotGap;
-            p.setPen(color);
-            p.drawText(QRect(x, 0, metrics.horizontalAdvance(text) + 1, height), Qt::AlignLeft | Qt::AlignVCenter, text);
-            x += metrics.horizontalAdvance(text) + kGap;
+    openRecordingAct_->setIcon(openRecordingIcon(this));
+    openRecordingAct_->setText(QStringLiteral("Open File"));
+    openBtn_->setIconSize(iconSize());
+    openBtn_->setToolButtonStyle(showLabels_ ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    filesShown_ = !fileDateB_.isEmpty();
+    if (fileABtn_ && fileBBtn_) {
+        auto face = [](QToolButton* button, const QString& text, const QColor& color) {
+            button->setText(text);
+            QFont font = button->font();
+            font.setBold(true);
+            button->setFont(font);
+            // From the application palette, so a theme change re-tints it.
+            QPalette palette = QApplication::palette(button);
+            palette.setColor(QPalette::ButtonText, color);
+            palette.setColor(QPalette::WindowText, color);
+            button->setPalette(palette);
         };
-        file(a, tnr::themed("#5794F2", "#0B57D0"));
-        file(b, tnr::themed("#f29a2e", "#b45309"));
+        face(fileABtn_, fileDateA_.isEmpty() ? QStringLiteral("File A") : fileDateA_,
+             tnr::themed("#5794F2", "#0B57D0"));
+        face(fileBBtn_, fileDateB_, tnr::themed("#f29a2e", "#b45309"));
     }
-    openRecordingAct_->setIcon(QIcon(face));
-    openRecordingAct_->setText(QStringLiteral("Files"));
-    openBtn_->setIconSize(QSize(width, height));
-    openBtn_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    if (filesAct_ && !filesShown_) filesAct_->setVisible(false);
     relayout();
 }

@@ -126,11 +126,68 @@ const Wheel kWheels[] = {
 // Leader lines (page drawing units), each ending in a dot on its part. Front
 // tyres use elbows so the line clears the front wing.
 struct Leader { QVector<QPointF> points; };
+
+// Where a car diagram puts the car and its callouts, in its own drawing units
+// (Electron's DiagramLayout): the full-width page, or the half-width car used
+// with two files.
+struct LabelAt { double x, y; Anchor anchor; };
+struct WheelAt { double tx, ty; Anchor anchor; double cols[3]; };
+struct DiagramLayout {
+    QRectF view;                 // the viewBox
+    double carX, carY;
+    QVector<Leader> leaders;
+    LabelAt labels[6];           // in kCallouts order
+    WheelAt wheels[4];           // in kWheels order (fl, fr, rl, rr)
+    double partLabel, partValue, partGap;
+    double wheelTitle, cellLabel, cellValue, cellLabelGap, cellValueGap;
+};
 const Leader kLeaders[] = {
     {{{310, 120}, {500, 120}}}, {{{310, 240}, {400, 240}}}, {{{310, 320}, {500, 320}}}, {{{310, 400}, {500, 400}}},
     {{{944, 72}, {944, 112}}}, {{{794, 452}, {794, 368}}}, {{{1310, 50}, {1084, 50}, {1084, 112}}},
     {{{1310, 190}, {1240, 190}}}, {{{1310, 320}, {1240, 320}}}, {{{1310, 450}, {1084, 450}, {1084, 398}}},
 };
+
+DiagramLayout fullLayout() {
+    DiagramLayout layout{QRectF(0, 0, kViewWidth, kViewHeight), kCarX, kCarY, {}, {}, {},
+                         14, 26, 34, 16, 13, 20, 26, 50};
+    for (const Leader& leader : kLeaders) layout.leaders.push_back(leader);
+    for (int i = 0; i < 6; ++i) layout.labels[i] = {kCallouts[i].x, kCallouts[i].y, kCallouts[i].anchor};
+    for (int i = 0; i < 4; ++i)
+        layout.wheels[i] = {kWheels[i].tx, kWheels[i].ty, kWheels[i].anchor,
+                            {kWheels[i].cols[0], kWheels[i].cols[1], kWheels[i].cols[2]}};
+    return layout;
+}
+
+// The half-width car for two files (Electron's HALF_LAYOUT): the same callouts,
+// but the wheel blocks sit above and below their wheels instead of beside them,
+// so the drawing is narrower and every number can be drawn larger relative to the car.
+DiagramLayout halfLayout() {
+    return DiagramLayout{
+        QRectF(0, 90, 1280, 700), 190, 260,
+        {
+            {{{318, 144}, {340, 144}, {340, 310}}}, {{{318, 684}, {340, 684}, {340, 590}}},
+            {{{950, 144}, {924, 144}, {924, 302}}}, {{{950, 684}, {924, 684}, {924, 588}}},
+            {{{180, 430}, {240, 430}}}, {{{180, 510}, {340, 510}}},
+            {{{784, 194}, {784, 302}}}, {{{634, 660}, {634, 558}}},
+            {{{1160, 380}, {1080, 380}}}, {{{1160, 510}, {1080, 510}}},
+        },
+        {
+            {170, 436, Anchor::End},     // REAR WING
+            {170, 516, Anchor::End},     // DIFFUSER
+            {784, 136, Anchor::Middle},  // FLOOR
+            {634, 690, Anchor::Middle},  // SIDEPODS
+            {1170, 386, Anchor::Start},  // WING L
+            {1170, 516, Anchor::Start},  // WING R
+        },
+        {
+            {960, 150, Anchor::Start, {960, 1060, 1160}},   // FL
+            {960, 690, Anchor::Start, {960, 1060, 1160}},   // FR
+            {308, 150, Anchor::End, {20, 120, 220}},        // RL
+            {308, 690, Anchor::End, {20, 120, 220}},        // RR
+        },
+        18, 32, 40, 22, 15, 26, 32, 64,
+    };
+}
 
 // The shared wireframe restyled by id/class (Electron does the same with CSS):
 // wires, tubes and solids take the theme colours, and a damaged zone takes
@@ -209,33 +266,53 @@ public:
         update();
     }
     void themeChanged() { styleKey_.clear(); restyle(); update(); }
+    // Two files (Damage 9): the half-width layout under the file's coloured
+    // date; an empty date returns to the full-width page.
+    void setFileHeading(const QString& date, const QColor& color) {
+        heading_ = date;
+        headingColor_ = color;
+        layout_ = date.isEmpty() ? fullLayout() : halfLayout();
+        update();
+    }
 
 protected:
     void paintEvent(QPaintEvent*) override {
-        const QRectF area = contentsRect();
-        if (area.width() <= 0 || area.height() <= 0) return;
-        const double scale = std::min(area.width() / kViewWidth, area.height() / kViewHeight);
-        const QPointF origin(area.left() + (area.width() - kViewWidth * scale) / 2,
-                             area.top() + (area.height() - kViewHeight * scale) / 2);
-        const auto device = [&](double x, double y) { return origin + QPointF(x * scale, y * scale); };
-
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setRenderHint(QPainter::TextAntialiasing);
+        QRectF area = contentsRect();
+        if (!heading_.isEmpty()) {
+            // Electron's FileHalf header: the date, 14px bold in the file colour, over the car.
+            QFont font = this->font();
+            font.setPixelSize(14);
+            font.setBold(true);
+            painter.setFont(font);
+            painter.setPen(headingColor_);
+            const QRectF header(rect().left() + 16, rect().top(), rect().width() - 32, 32);
+            painter.drawText(header, Qt::AlignLeft | Qt::AlignVCenter, heading_);
+            area.setTop(std::max(area.top(), header.bottom() + 12));
+        }
+        if (area.width() <= 0 || area.height() <= 0) return;
+        const DiagramLayout& L = layout_;
+        const double scale = std::min(area.width() / L.view.width(), area.height() / L.view.height());
+        const QPointF origin(area.left() + (area.width() - L.view.width() * scale) / 2 - L.view.left() * scale,
+                             area.top() + (area.height() - L.view.height() * scale) / 2 - L.view.top() * scale);
+        const auto device = [&](double x, double y) { return origin + QPointF(x * scale, y * scale); };
+
         painter.save();
         painter.translate(origin);
         painter.scale(scale, scale);
-        if (renderer_.isValid()) renderer_.render(&painter, QRectF(kCarX, kCarY, kCarWidth, kCarHeight));
+        if (renderer_.isValid()) renderer_.render(&painter, QRectF(L.carX, L.carY, kCarWidth, kCarHeight));
         // Leader lines in --text-muted, each ending in a --text-dim dot.
         QPen leaderPen(textMuted(), 1.5);
         leaderPen.setCapStyle(Qt::FlatCap);
         leaderPen.setJoinStyle(Qt::MiterJoin);
         painter.setPen(leaderPen);
         painter.setBrush(Qt::NoBrush);
-        for (const Leader& leader : kLeaders) painter.drawPolyline(leader.points.constData(), int(leader.points.size()));
+        for (const Leader& leader : L.leaders) painter.drawPolyline(leader.points.constData(), int(leader.points.size()));
         painter.setPen(Qt::NoPen);
         painter.setBrush(textDim());
-        for (const Leader& leader : kLeaders) painter.drawEllipse(leader.points.last(), 4.0, 4.0);
+        for (const Leader& leader : L.leaders) painter.drawEllipse(leader.points.last(), 4.0, 4.0);
         painter.restore();
 
         const QColor secondary = palette().color(QPalette::PlaceholderText);
@@ -254,21 +331,26 @@ protected:
             painter.setPen(color);
             painter.drawText(at, text);
         };
-        for (const Callout& callout : kCallouts) {
+        for (int c = 0; c < 6; ++c) {
+            const Callout& callout = kCallouts[c];
+            const LabelAt& at = L.labels[c];
             const std::optional<int> value = num(damage_, callout.part->field);
-            drawText(callout.x, callout.y, callout.anchor, QString::fromLatin1(callout.label), 14, false, 1.4, secondary);
-            drawText(callout.x, callout.y + 34, callout.anchor, pct(value), 26, true, 0,
+            drawText(at.x, at.y, at.anchor, QString::fromLatin1(callout.label), L.partLabel, false, 1.4, secondary);
+            drawText(at.x, at.y + L.partGap, at.anchor, pct(value), L.partValue, true, 0,
                      severityColor(damageSeverity(value)));
         }
         static const char* const kCells[3] = {"TYRE", "BRAKE", "BLISTERS"};
-        for (const Wheel& wheel : kWheels) {
-            drawText(wheel.tx, wheel.ty, wheel.anchor, QString::fromLatin1(wheel.id).toUpper(), 16, true, 1.6,
+        for (int w = 0; w < 4; ++w) {
+            const Wheel& wheel = kWheels[w];
+            const WheelAt& at = L.wheels[w];
+            drawText(at.tx, at.ty, at.anchor, QString::fromLatin1(wheel.id).toUpper(), L.wheelTitle, true, 1.6,
                      tnr::themed(wheel.color, wheel.lightColor));
             const std::optional<int> values[3] = {num(damage_, wheel.tyre), num(damage_, wheel.brake),
                                                   num(damage_, wheel.blisters)};
             for (int i = 0; i < 3; ++i) {
-                drawText(wheel.cols[i], wheel.ty + 26, Anchor::Start, QString::fromLatin1(kCells[i]), 13, false, 1, secondary);
-                drawText(wheel.cols[i], wheel.ty + 50, Anchor::Start, pct(values[i]), 20, true, 0,
+                drawText(at.cols[i], at.ty + L.cellLabelGap, Anchor::Start, QString::fromLatin1(kCells[i]),
+                         L.cellLabel, false, 1, secondary);
+                drawText(at.cols[i], at.ty + L.cellValueGap, Anchor::Start, pct(values[i]), L.cellValue, true, 0,
                          bandColor(tyreBand(values[i])));
             }
         }
@@ -310,6 +392,9 @@ private:
     QSvgRenderer renderer_;
     QString styleKey_;
     std::optional<DamageRow> damage_;
+    DiagramLayout layout_ = fullLayout();
+    QString heading_;
+    QColor headingColor_;
 };
 
 DamagePage::DamagePage(QWidget* parent) : QWidget(parent) {
@@ -529,10 +614,19 @@ void DamagePage::refresh() {
     if (diagram_) diagram_->setDamage(damage_);
 }
 
-void DamagePage::setSecondaryShown(bool on) {
-    if (on == (diagramB_ != nullptr)) return;
+void DamagePage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB) {
+    // Damage 9: two half-width cars, each under its file's coloured date.
+    if (diagram_)
+        diagram_->setFileHeading(on ? (dateA.isEmpty() ? tnr::fileLabel(true) : dateA) : QString(),
+                                 tnr::fileColor(true));
+    if (on == (diagramB_ != nullptr)) {
+        if (diagramB_)
+            diagramB_->setFileHeading(dateB.isEmpty() ? tnr::fileLabel(false) : dateB, tnr::fileColor(false));
+        return;
+    }
     if (on) {
         diagramB_ = new CarDamageDiagram;
+        diagramB_->setFileHeading(dateB.isEmpty() ? tnr::fileLabel(false) : dateB, tnr::fileColor(false));
         diagramHost_->setSecondary(diagramB_);
     } else {
         diagramB_ = nullptr;

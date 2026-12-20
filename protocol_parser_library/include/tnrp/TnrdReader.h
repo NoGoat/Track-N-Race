@@ -87,6 +87,8 @@ public:
     void close();
     bool isLoaded() const;
     TnrdFormat loadedFormat() const { return loadedFormat_; }
+    // The loaded header's session type (0 when nothing is loaded or unknown).
+    int sessionType() const { return sessionType_; }
     // True when a V6 recording was opened by rebuilding its index from the
     // chunk stream because the writer was interrupted. The final lap of each
     // driver may be absent; callers should say so rather than stay silent.
@@ -360,6 +362,7 @@ private:
     detail::TnrdReaderContext context_;
     std::unique_ptr<detail::TnrdReaderBackend> backend_;
     TnrdFormat               loadedFormat_ = TnrdFormat::Unknown;
+    int                      sessionType_ = 0;
     uint64_t                 loadSerial_ = 0;
     std::shared_ptr<ErsPeakSweep> ersPeakSweep_;
     std::shared_ptr<TrackCornerSweep> trackCornerSweep_;

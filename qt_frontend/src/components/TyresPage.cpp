@@ -8,6 +8,7 @@
 #include "TyreHelpers.h"
 #include "../IconUtils.h"
 
+#include <iterator>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFrame>
@@ -34,6 +35,191 @@
 
 namespace {
 constexpr const char* kChartKeys[] = {"surfaceTemp", "innerTemp", "brakeTemp", "tyreLife"};
+
+// One section of the allocation list (dry or wet sets), Electron's SetSection.
+QTableWidget* makeSetsTable() {
+    QTableWidget* outTable = new QTableWidget;
+    outTable->setColumnCount(8);
+    outTable->setHorizontalHeaderLabels({"#", "COMPOUND", "STATUS", "WEAR", "WEAR/LAP", "LIFE", "SESSION", "DELTA"});
+    outTable->horizontalHeaderItem(4)->setToolTip(
+        QStringLiteral("Average wear per lap on this set in the current session"));
+    outTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    outTable->setSelectionMode(QAbstractItemView::NoSelection);
+    outTable->setShowGrid(false);
+    outTable->setAlternatingRowColors(true);
+    outTable->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    outTable->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    outTable->verticalHeader()->setVisible(false);
+    outTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    outTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    const int colW[8] = { 36, 92, 72, 0, 68, 52, 84, 72 };
+    for (int c = 0; c < 8; ++c)
+        if (c != 3) outTable->setColumnWidth(c, colW[c]);
+    QFont hf; hf.setPointSize(7);
+    outTable->horizontalHeader()->setFont(hf);
+
+    return outTable;
+}
+
+// Fills one file's dry and wet set tables (Electron's SetSection rows): slicks
+// by compound, then wets. `dryRows` / `wetRows` pad each to at least that many rows.
+void fillSetTables(QTableWidget* dry, QTableWidget* wet, const tnrp::TyreSetsRow& row, int dryRows, int wetRows) {
+    std::vector<const tnrp::TyreSet*> drySets;
+    std::vector<const tnrp::TyreSet*> wetSets;
+    for (const tnrp::TyreSet& s : row.sets) {
+        if (s.actual_compound != 0) {
+            if (isWetTyreCompound(s.actual_compound)) {
+                wetSets.push_back(&s);
+            } else {
+                drySets.push_back(&s);
+            }
+        }
+    }
+
+    auto sortDrySets = [](std::vector<const tnrp::TyreSet*>& vec) {
+        std::sort(vec.begin(), vec.end(), [&](const tnrp::TyreSet* a, const tnrp::TyreSet* b) {
+            const int orderA = dryTyreCompoundOrder(a->actual_compound, a->visual_compound);
+            const int orderB = dryTyreCompoundOrder(b->actual_compound, b->visual_compound);
+            if (orderA != orderB) return orderA < orderB;
+            return a->idx < b->idx;
+        });
+    };
+    auto sortWetSets = [](std::vector<const tnrp::TyreSet*>& vec) {
+        std::sort(vec.begin(), vec.end(), [](const tnrp::TyreSet* a, const tnrp::TyreSet* b) {
+            const int orderA = wetTyreCompoundOrder(a->actual_compound);
+            const int orderB = wetTyreCompoundOrder(b->actual_compound);
+            if (orderA != orderB) return orderA < orderB;
+            return a->idx < b->idx;
+        });
+    };
+    sortDrySets(drySets);
+    sortWetSets(wetSets);
+
+    // A two-file list pads each file's sections to the longer one, so a set's
+    // two rows share a line.
+    // Shrinking first drops rows a longer list left behind, so padding rows start blank.
+    dry->setRowCount(int(drySets.size()));
+    wet->setRowCount(int(wetSets.size()));
+    dry->setRowCount(std::max<int>(int(drySets.size()), dryRows));
+    wet->setRowCount(std::max<int>(int(wetSets.size()), wetRows));
+
+    static const char* sessionLabels[] = {
+        "—", "FP1", "FP2", "FP3", "Short P",
+        "Q1", "Q2", "Q3", "Short Q", "1-Shot Q",
+        "SS1", "SS2", "SS3", "SS Short", "SS 1-Shot",
+        "Race", "Race 2", "Race 3", "Time Trial"
+    };
+
+    auto makeItem = [](const QString& text) { return new QTableWidgetItem(text); };
+
+    auto populateTable = [&](QTableWidget* table, const std::vector<const tnrp::TyreSet*>& setsList) {
+        for (int row = 0; row < (int)setsList.size(); ++row) {
+            const tnrp::TyreSet& s = *setsList[row];
+            int idx        = s.idx;
+            int compound   = s.actual_compound;
+            int visual     = s.visual_compound;
+            int wear       = s.wear;
+            int lifeSpan   = s.life_span;
+            int usable     = s.usable_life;
+            int recSess    = s.recommended_session;
+            int deltaMs    = s.lap_delta_ms;
+
+            QString status    = setStatusText(s);
+            QColor  statusCol = setStatusColor(s);
+            QColor  cmpFg     = tyreTextColor(compound, visual);
+
+            auto* idxItem = makeItem(QString::number(idx + 1));
+            idxItem->setTextAlignment(Qt::AlignCenter);
+            table->setItem(row, 0, idxItem);
+
+            auto* cmpItem = makeItem(tyreLabel(compound));
+            if (cmpFg.isValid()) cmpItem->setForeground(cmpFg);
+            cmpItem->setTextAlignment(Qt::AlignCenter);
+            table->setItem(row, 1, cmpItem);
+
+            auto* stItem = makeItem(status);
+            stItem->setForeground(statusCol);
+            table->setItem(row, 2, stItem);
+
+            {
+                const QString wc = wearPctColor(wear).name();
+                QWidget* cell = new QWidget;
+                cell->setStyleSheet("background: transparent;");
+                QHBoxLayout* wh = new QHBoxLayout(cell);
+                wh->setContentsMargins(4, 0, 4, 0);
+                wh->setSpacing(4);
+
+                auto* bar = new QProgressBar;
+                bar->setRange(0, 100);
+                bar->setValue(wear);
+                bar->setTextVisible(false);
+                bar->setFixedHeight(6);
+                bar->setStyleSheet(QString(
+                    "QProgressBar { border: none; background: rgba(128, 128, 128, 0.3); border-radius: 3px; }"
+                    "QProgressBar::chunk { background: %1; border-radius: 3px; }"
+                ).arg(wc));
+
+                auto* wearLbl = new QLabel(QString::number(wear) + "%");
+                wearLbl->setStyleSheet("color: " + wc + "; font-weight: bold; background: transparent;");
+                QFont wf; wf.setPointSize(8);
+                wearLbl->setFont(wf);
+                wearLbl->setFixedWidth(36);
+                wearLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+                wh->addWidget(bar, 1);
+                wh->addWidget(wearLbl);
+                table->setCellWidget(row, 3, cell);
+            }
+
+            auto* perLapItem = makeItem(s.avg_wear_per_lap
+                ? QString::number(*s.avg_wear_per_lap, 'f', 2) + "%" : QStringLiteral("—"));
+            perLapItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            table->setItem(row, 4, perLapItem);
+
+            QString lifeText = (lifeSpan > 0 || usable > 0)
+                ? QString("%1/%2L").arg(lifeSpan).arg(usable) : "—";
+            table->setItem(row, 5, makeItem(lifeText));
+
+            int rsIdx = (recSess >= 0 && recSess < 19) ? recSess : 0;
+            table->setItem(row, 6, makeItem(sessionLabels[rsIdx]));
+
+            QString deltaText;
+            if (deltaMs != 0)
+                deltaText = QString("%1%2").arg(deltaMs > 0 ? "+" : "").arg(deltaMs / 1000.0, 0, 'f', 3);
+            auto* deltaItem = makeItem(deltaText);
+            if (deltaMs > 0)      deltaItem->setForeground(QColor("#C4162A"));
+            else if (deltaMs < 0) deltaItem->setForeground(tnr::themed("#37872D", "#137333"));
+            table->setItem(row, 7, deltaItem);
+
+            table->setRowHeight(row, 22);
+        }
+    };
+
+    populateTable(dry, drySets);
+    populateTable(wet, wetSets);
+    // Padding rows at the set rows' height.
+    for (QTableWidget* table : { dry, wet })
+        for (int r = 0; r < table->rowCount(); ++r) table->setRowHeight(r, 22);
+
+    int hh = dry->horizontalHeader()->height();
+    if (hh <= 0) hh = dry->horizontalHeader()->sizeHint().height();
+    if (hh <= 0) hh = 30; // Better fallback for Breeze
+
+    int totalH = hh + (dry->frameWidth() * 2);
+    for (int r = 0; r < dry->rowCount(); ++r) {
+        totalH += dry->rowHeight(r);
+    }
+    dry->setMaximumHeight(totalH);
+}
+
+// How many dry and wet sets a file's allocation lists.
+std::pair<int, int> setCounts(const std::optional<tnrp::TyreSetsRow>& row) {
+    int dry = 0, wet = 0;
+    if (row)
+        for (const tnrp::TyreSet& s : row->sets)
+            if (s.actual_compound != 0) (isWetTyreCompound(s.actual_compound) ? wet : dry)++;
+    return {dry, wet};
+}
 }
 
 // ── Tyres page builder ────────────────────────────────────────────────────
@@ -55,26 +241,7 @@ TyresPage::TyresPage(SessionModel* model, QWidget* parent)
     leftLayout->setSpacing(0);
 
     auto createSetsTable = [&](QTableWidget*& outTable, int stretch) {
-        outTable = new QTableWidget;
-        outTable->setColumnCount(8);
-        outTable->setHorizontalHeaderLabels({"#", "COMPOUND", "STATUS", "WEAR", "WEAR/LAP", "LIFE", "SESSION", "DELTA"});
-        outTable->horizontalHeaderItem(4)->setToolTip(
-            QStringLiteral("Average wear per lap on this set in the current session"));
-        outTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        outTable->setSelectionMode(QAbstractItemView::NoSelection);
-        outTable->setShowGrid(false);
-        outTable->setAlternatingRowColors(true);
-        outTable->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        outTable->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
-        outTable->verticalHeader()->setVisible(false);
-        outTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        outTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-        const int colW[8] = { 36, 92, 72, 0, 68, 52, 84, 72 };
-        for (int c = 0; c < 8; ++c)
-            if (c != 3) outTable->setColumnWidth(c, colW[c]);
-        QFont hf; hf.setPointSize(7);
-        outTable->horizontalHeader()->setFont(hf);
-
+        outTable = makeSetsTable();
         leftLayout->addWidget(outTable, stretch);
     };
 
@@ -88,10 +255,51 @@ TyresPage::TyresPage(SessionModel* model, QWidget* parent)
     wetSetsTable_->setMinimumHeight(0);
 
     allocationStack_ = new QStackedWidget;
-    allocationStack_->addWidget(leftWidget);
+    allocationStack_->addWidget(leftWidget);   // page 0: the list
     rack_ = new TyreRackWidget;
-    allocationStack_->addWidget(rack_);
+    allocationStack_->addWidget(rack_);        // page 1: the rack
+
+    // Page 2, two files with the list view (List 6): file A's list on the left
+    // and file B's on the right, each under its date in the file colour. Both
+    // files' sections are padded to the longer one, so a set's two rows share
+    // a line even when the allocations differ in length.
+    twoFileList_ = new QWidget;
+    {
+        auto* grid = new QGridLayout(twoFileList_);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(0);
+        grid->setVerticalSpacing(0);
+        for (int file = 0; file < 2; ++file) {
+            const int column = file * 2;
+            auto* date = new QLabel;
+            QFont df; df.setPointSize(10); df.setBold(true);
+            date->setFont(df);
+            date->setContentsMargins(10, 6, 10, 6);
+            twoFileDate_[file] = date;
+            grid->addWidget(date, 0, column);
+            grid->addWidget(tnrui::hline(), 1, column);
+            for (QTableWidget** table : { &twoFileDry_[file], &twoFileWet_[file] }) {
+                *table = makeSetsTable();
+                // Dense columns, as Electron's two-file rows: each half has half the width.
+                const int colW[8] = { 28, 64, 64, 0, 60, 52, 60, 60 };
+                for (int c = 0; c < 8; ++c)
+                    if (c != 3) (*table)->setColumnWidth(c, colW[c]);
+                (*table)->setMinimumHeight(0);
+            }
+            twoFileDry_[file]->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+            twoFileDry_[file]->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            grid->addWidget(twoFileDry_[file], 2, column);
+            grid->addWidget(twoFileWet_[file], 3, column);
+            grid->setColumnStretch(column, 1);
+        }
+        grid->addWidget(tnrui::vline(), 0, 1, 4, 1);
+        grid->setRowStretch(3, 1);
+    }
+    allocationStack_->addWidget(twoFileList_);
     hbox->addWidget(allocationStack_, 1);
+    rackView_ = QSettings{ "TrackNRace", "NativeRecorder" }
+        .value(QStringLiteral("pageLayouts/tyresAllocation"), "list").toString() == QLatin1String("rack");
+    updateAllocationPage();
 
     // Vertical divider
     hbox->addWidget(tnrui::vline());
@@ -255,7 +463,10 @@ void TyresPage::setWindowSeconds(float secs) {
 }
 
 void TyresPage::setGraphSectionTable(int section, bool table) {
+    if (section >= 0 && section < int(std::size(sectionTable_))) sectionTable_[section] = table;
     if (tyreCharts_) tyreCharts_->setSectionViewMode(section, table);
+    // File B's half shows its own table beside A's.
+    if (tyreChartsB_) tyreChartsB_->setSectionViewMode(section, table);
 }
 
 void TyresPage::setCardTable(int corner, bool table) {
@@ -275,12 +486,14 @@ void TyresPage::updateTyreCards(const TelemetryRow* telemetry, const DamageRow* 
 
 void TyresPage::updateTyreSets(const tnrp::TyreSetsRow* tyreSets) {
     if (tyreSets) setsA_ = *tyreSets;
+    if (tyreSets && tyreSets->sets.empty()) setsA_.reset();
     if (allocationStack_ && allocationStack_->currentWidget() == rack_) refreshRack();
     if (!drySetsTable_ || !wetSetsTable_ || !tyreSets) return;
     if (tyreSets->sets.empty()) {
         drySetsTable_->setRowCount(0);
         wetSetsTable_->setRowCount(0);
         if (graphsFitted_) graphsFitted_->setText(QStringLiteral("—"));
+        refreshTwoFileList();
         return;
     }
 
@@ -302,144 +515,8 @@ void TyresPage::updateTyreSets(const tnrp::TyreSetsRow* tyreSets) {
         graphsFitted_->setText(txt);
     }
 
-    std::vector<const tnrp::TyreSet*> drySets;
-    std::vector<const tnrp::TyreSet*> wetSets;
-    for (const tnrp::TyreSet& s : tyreSets->sets) {
-        if (s.actual_compound != 0) {
-            if (isWetTyreCompound(s.actual_compound)) {
-                wetSets.push_back(&s);
-            } else {
-                drySets.push_back(&s);
-            }
-        }
-    }
-
-    auto sortDrySets = [](std::vector<const tnrp::TyreSet*>& vec) {
-        std::sort(vec.begin(), vec.end(), [&](const tnrp::TyreSet* a, const tnrp::TyreSet* b) {
-            const int orderA = dryTyreCompoundOrder(a->actual_compound, a->visual_compound);
-            const int orderB = dryTyreCompoundOrder(b->actual_compound, b->visual_compound);
-            if (orderA != orderB) return orderA < orderB;
-            return a->idx < b->idx;
-        });
-    };
-    auto sortWetSets = [](std::vector<const tnrp::TyreSet*>& vec) {
-        std::sort(vec.begin(), vec.end(), [](const tnrp::TyreSet* a, const tnrp::TyreSet* b) {
-            const int orderA = wetTyreCompoundOrder(a->actual_compound);
-            const int orderB = wetTyreCompoundOrder(b->actual_compound);
-            if (orderA != orderB) return orderA < orderB;
-            return a->idx < b->idx;
-        });
-    };
-    sortDrySets(drySets);
-    sortWetSets(wetSets);
-
-    drySetsTable_->setRowCount(drySets.size());
-    wetSetsTable_->setRowCount(wetSets.size());
-
-    static const char* sessionLabels[] = {
-        "—", "FP1", "FP2", "FP3", "Short P",
-        "Q1", "Q2", "Q3", "Short Q", "1-Shot Q",
-        "SS1", "SS2", "SS3", "SS Short", "SS 1-Shot",
-        "Race", "Race 2", "Race 3", "Time Trial"
-    };
-
-    auto makeItem = [](const QString& text) { return new QTableWidgetItem(text); };
-
-    auto populateTable = [&](QTableWidget* table, const std::vector<const tnrp::TyreSet*>& setsList) {
-        for (int row = 0; row < (int)setsList.size(); ++row) {
-            const tnrp::TyreSet& s = *setsList[row];
-            int idx        = s.idx;
-            int compound   = s.actual_compound;
-            int visual     = s.visual_compound;
-            int wear       = s.wear;
-            int lifeSpan   = s.life_span;
-            int usable     = s.usable_life;
-            int recSess    = s.recommended_session;
-            int deltaMs    = s.lap_delta_ms;
-
-            QString status    = setStatusText(s);
-            QColor  statusCol = setStatusColor(s);
-            QColor  cmpFg     = tyreTextColor(compound, visual);
-
-            auto* idxItem = makeItem(QString::number(idx + 1));
-            idxItem->setTextAlignment(Qt::AlignCenter);
-            table->setItem(row, 0, idxItem);
-
-            auto* cmpItem = makeItem(tyreLabel(compound));
-            if (cmpFg.isValid()) cmpItem->setForeground(cmpFg);
-            cmpItem->setTextAlignment(Qt::AlignCenter);
-            table->setItem(row, 1, cmpItem);
-
-            auto* stItem = makeItem(status);
-            stItem->setForeground(statusCol);
-            table->setItem(row, 2, stItem);
-
-            {
-                const QString wc = wearPctColor(wear).name();
-                QWidget* cell = new QWidget;
-                cell->setStyleSheet("background: transparent;");
-                QHBoxLayout* wh = new QHBoxLayout(cell);
-                wh->setContentsMargins(4, 0, 4, 0);
-                wh->setSpacing(4);
-
-                auto* bar = new QProgressBar;
-                bar->setRange(0, 100);
-                bar->setValue(wear);
-                bar->setTextVisible(false);
-                bar->setFixedHeight(6);
-                bar->setStyleSheet(QString(
-                    "QProgressBar { border: none; background: rgba(128, 128, 128, 0.3); border-radius: 3px; }"
-                    "QProgressBar::chunk { background: %1; border-radius: 3px; }"
-                ).arg(wc));
-
-                auto* wearLbl = new QLabel(QString::number(wear) + "%");
-                wearLbl->setStyleSheet("color: " + wc + "; font-weight: bold; background: transparent;");
-                QFont wf; wf.setPointSize(8);
-                wearLbl->setFont(wf);
-                wearLbl->setFixedWidth(36);
-                wearLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-
-                wh->addWidget(bar, 1);
-                wh->addWidget(wearLbl);
-                table->setCellWidget(row, 3, cell);
-            }
-
-            auto* perLapItem = makeItem(s.avg_wear_per_lap
-                ? QString::number(*s.avg_wear_per_lap, 'f', 2) + "%" : QStringLiteral("—"));
-            perLapItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            table->setItem(row, 4, perLapItem);
-
-            QString lifeText = (lifeSpan > 0 || usable > 0)
-                ? QString("%1/%2L").arg(lifeSpan).arg(usable) : "—";
-            table->setItem(row, 5, makeItem(lifeText));
-
-            int rsIdx = (recSess >= 0 && recSess < 19) ? recSess : 0;
-            table->setItem(row, 6, makeItem(sessionLabels[rsIdx]));
-
-            QString deltaText;
-            if (deltaMs != 0)
-                deltaText = QString("%1%2").arg(deltaMs > 0 ? "+" : "").arg(deltaMs / 1000.0, 0, 'f', 3);
-            auto* deltaItem = makeItem(deltaText);
-            if (deltaMs > 0)      deltaItem->setForeground(QColor("#C4162A"));
-            else if (deltaMs < 0) deltaItem->setForeground(tnr::themed("#37872D", "#137333"));
-            table->setItem(row, 7, deltaItem);
-
-            table->setRowHeight(row, 22);
-        }
-    };
-
-    populateTable(drySetsTable_, drySets);
-    populateTable(wetSetsTable_, wetSets);
-
-    int hh = drySetsTable_->horizontalHeader()->height();
-    if (hh <= 0) hh = drySetsTable_->horizontalHeader()->sizeHint().height();
-    if (hh <= 0) hh = 30; // Better fallback for Breeze
-
-    int totalH = hh + (drySetsTable_->frameWidth() * 2);
-    for (int r = 0; r < drySetsTable_->rowCount(); ++r) {
-        totalH += drySetsTable_->rowHeight(r);
-    }
-    drySetsTable_->setMaximumHeight(totalH);
+    fillSetTables(drySetsTable_, wetSetsTable_, *tyreSets, 0, 0);
+    refreshTwoFileList();
 }
 
 // The tyre graphs' saved options: wear or life, grid or vertical, and which graphs show.
@@ -452,7 +529,8 @@ void TyresPage::configureTyreCharts(TyreChartsWidget* charts) {
             s.value(QStringLiteral("tyresLayout/charts/") + kChartKeys[i], true).toBool());
 }
 
-void TyresPage::setSecondaryModel(SessionModel* model) {
+void TyresPage::setSecondaryModel(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA) {
+    tyreCards_->setSecondarySource(model, std::move(bTimeForA));
     if (!model) {
         tyreChartsB_ = nullptr;
         tyreChartHost_->setSecondary(nullptr);
@@ -464,6 +542,8 @@ void TyresPage::setSecondaryModel(SessionModel* model) {
     configureTyreCharts(tyreChartsB_);
     tyreChartsB_->setPlaybackMode(true);
     tyreChartsB_->setWindowSeconds(windowSeconds_);
+    for (int section = 0; section < int(std::size(sectionTable_)); ++section)
+        if (sectionTable_[section]) tyreChartsB_->setSectionViewMode(section, true);
     tyreChartHost_->setSecondary(tyreChartsB_);
 }
 
@@ -474,20 +554,63 @@ void TyresPage::setSecondaryTime(float t) {
 void TyresPage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB) {
     dateA_ = dateA;
     dateB_ = dateB;
+    secondaryShown_ = on;
     if (!on) setsB_.reset();
-    allocationStack_->setCurrentIndex(on ? 1 : 0);
     tyreCards_->setSecondaryShown(on);
-    if (on) refreshRack();
+    updateAllocationPage();
 }
 
 void TyresPage::updateSecondary(const tnrp::TyreSetsRow* tyreSets, const TelemetryRow* telemetry, const DamageRow* damage) {
-    if (allocationStack_->currentWidget() != rack_) return;
-    if (tyreSets) setsB_ = *tyreSets;
+    if (!secondaryShown_) return;
     tyreCards_->updateSecondary(telemetry, damage);
-    refreshRack();
+    if (tyreSets) setsB_ = *tyreSets;
+    if (allocationStack_->currentWidget() == rack_) refreshRack();
+    else if (tyreSets) refreshTwoFileList();
+}
+
+void TyresPage::setAllocationRack(bool rack) {
+    if (rackView_ == rack) return;
+    rackView_ = rack;
+    QSettings{ "TrackNRace", "NativeRecorder" }
+        .setValue(QStringLiteral("pageLayouts/tyresAllocation"), rack ? "rack" : "list");
+    updateAllocationPage();
+}
+
+void TyresPage::updateAllocationPage() {
+    QWidget* page = rackView_ ? static_cast<QWidget*>(rack_) : secondaryShown_ ? twoFileList_
+                                                                               : allocationStack_->widget(0);
+    allocationStack_->setCurrentWidget(page);
+    if (page == rack_) refreshRack();
+    if (page == twoFileList_) refreshTwoFileList();
 }
 
 void TyresPage::refreshRack() {
-    rack_->setShelves({ { dateA_, tnr::themed("#5794F2", "#0B57D0"), setsA_ },
-                        { dateB_, tnr::themed("#f29a2e", "#b45309"), setsB_ } });
+    // One shelf with one file (no date beside it), A's over B's with two.
+    if (!secondaryShown_) {
+        rack_->setShelves({ { QString(), tnr::fileAColor(), setsA_ } });
+        return;
+    }
+    rack_->setShelves({ { dateA_, tnr::fileColor(true), setsA_ },
+                        { dateB_, tnr::fileColor(false), setsB_ } });
+}
+
+void TyresPage::refreshTwoFileList() {
+    if (!twoFileList_ || allocationStack_->currentWidget() != twoFileList_) return;
+    twoFileDate_[0]->setText(dateA_.isEmpty() ? tnr::fileLabel(true) : dateA_);
+    twoFileDate_[1]->setText(dateB_.isEmpty() ? tnr::fileLabel(false) : dateB_);
+    // Each date in its file's colour, which follows the files swapping places.
+    for (int file = 0; file < 2; ++file) {
+        QPalette dp = twoFileDate_[file]->palette();
+        dp.setColor(QPalette::WindowText, tnr::fileColor(file == 0));
+        twoFileDate_[file]->setPalette(dp);
+    }
+    const auto [dryA, wetA] = setCounts(setsA_);
+    const auto [dryB, wetB] = setCounts(setsB_);
+    const int dryRows = std::max(dryA, dryB);
+    const int wetRows = std::max(wetA, wetB);
+    const std::optional<tnrp::TyreSetsRow>* rows[2] = { &setsA_, &setsB_ };
+    for (int file = 0; file < 2; ++file) {
+        static const tnrp::TyreSetsRow kNone{};
+        fillSetTables(twoFileDry_[file], twoFileWet_[file], *rows[file] ? **rows[file] : kNone, dryRows, wetRows);
+    }
 }

@@ -10,7 +10,17 @@
 // file's lap; the quicker file finishes its lap and holds its last frame until
 // the merged lap ends. A lap only one file has uses that file's length (the
 // other shows "no lap N"). After the shorter file's last lap (a shorter race
-// or a retirement) the timeline continues with the longer file alone.
+// or a retirement) the timeline continues with the longer file alone. Laps
+// shorter than 10 s (the sliver a recording ends on) are left out.
+//
+// Which file leads depends on the two sessions (when both files say):
+//   - Race and Race: both lead, as above.
+//   - Race and a non-race session: the race leads alone. The other file never
+//     plays: it sits at its final frame (compare_only), and its laps are only
+//     comparison laps on the chart pages.
+//   - Neither a race: the file with more laps leads (file A on a tie). The
+//     timeline is the leader's laps; the other file plays its laps with the
+//     same numbers and holds through the rest.
 //
 // Every frontend builds the same table here and then only does arithmetic on
 // it: a merged time falls in one segment, and each file's position is its span
@@ -30,7 +40,13 @@ struct TimelineFile {
     std::vector<TimelineLap> laps;
     std::optional<float> recording_start;
     std::optional<float> recording_end;
+    // The recording header's session type (15–17 are races). Absent or 0
+    // (unknown) on either file: both lead, as before session types counted.
+    std::optional<int> session_type;
 };
+
+// Race, Race 2 or Race 3.
+bool isRaceSession(int sessionType);
 
 // One file's part of a merged segment, in that file's session time.
 struct MergedSpan {
@@ -56,6 +72,14 @@ struct MergedLapTimelineRow {
     // Each file's last lap number (0 = none), for "Finished L58" style labels.
     int a_last_lap{};
     int b_last_lap{};
+    // "both", "a" or "b": whose laps the timeline is made of.
+    std::string lead{"both"};
+    // "a" or "b" when that file never plays (a race against a non-race
+    // session); empty otherwise. That file sits at `*_hold`, its final frame,
+    // throughout, and its laps are offered only as comparison laps.
+    std::string compare_only;
+    std::optional<float> a_hold;
+    std::optional<float> b_hold;
     std::vector<MergedSegment> segments;
 };
 
@@ -63,6 +87,7 @@ MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const Timelin
 
 // One file's position at a merged time: inside its span it plays; after its
 // span (or in a segment it has no part in) it holds the last frame it showed.
+// A compare_only file is at its hold time throughout.
 struct MergedFilePosition {
     std::optional<float> time;  // absent before the file's first frame
     bool holding{true};

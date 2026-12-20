@@ -12,6 +12,7 @@ import { useSecondaryLapState, useSplitTable, type SplitTableSource } from '../l
 import { mergedTimeForA, mergedTimeForB, positionAt, type MergedTimeline } from '../lib/mergedTimeline'
 import { useSecondaryLive } from '../lib/secondaryLive'
 import { mergedRowAt, nearestRowIndex } from '../lib/rowPairing'
+import { fileLetter, useFilesSwapped } from '../lib/filesSwapped'
 
 // Raw-values table shown in place of a telemetry graph (the Chart→Table view mode
 // ported from qt_frontend's GraphTable). One leading time column + one column
@@ -101,6 +102,8 @@ export default function GraphTable<T extends { session_time: number }>({ columns
    */
   compactPairing?: 'interleave' | 'stacked'
 }) {
+  // A race file B leads as the recording but keeps its letter (lib/filesSwapped.tsx).
+  const filesSwapped = useFilesSwapped()
   const coordinates = useChartCoordinates()
   const side        = useLapDataSide()
   const splitStore  = useSplitTable()
@@ -318,7 +321,7 @@ export default function GraphTable<T extends { session_time: number }>({ columns
       const opacity = at.b ? 0.8 : 1
       rows.push(
         <div key={i} style={rowStyle} className={rowClass}>
-          <span className="px-1 text-[10px] font-bold" style={{ color: at.b ? 'var(--file-b)' : 'var(--file-a)' }}>{at.b ? 'B' : 'A'}</span>
+          <span className="px-1 text-[10px] font-bold" style={{ color: at.b ? 'var(--file-b)' : 'var(--file-a)' }}>{fileLetter(!at.b, filesSwapped)}</span>
           <span className={`${cellPad} tabular-nums text-[var(--text-secondary)] truncate`} style={{ fontSize: size, opacity }}>{labelFor(src, t)}</span>
           {columns.map((c, ci) => (
             <span key={ci} className={`${cellPad} font-medium tabular-nums truncate`} style={{ color: c.color, fontSize: size, opacity }}>{valueText(c, values[ci], false)}</span>

@@ -1,5 +1,7 @@
 #include "SecondaryFile.h"
 
+#include "RpmAxis.h"
+
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPushButton>
@@ -21,6 +23,7 @@ SecondaryFile::SecondaryFile(QWidget* dialogParent)
         loading_ = false;
         const bool wasOpen = catalog_ != nullptr;
         catalog_.reset();
+        tnr::setSecondaryRpmAxisMax(0);
         reader_->close();
         emit stateChanged();
         if (wasOpen) emit closed();
@@ -70,6 +73,7 @@ void SecondaryFile::onCatalog(const std::shared_ptr<AnalysisFileCatalog>& catalo
     }
     reader_->acceptLoaded(catalog->generation);
     catalog_ = catalog;
+    tnr::setSecondaryRpmAxisMax(catalog->rpmAxisMax);   // charts pick it up on their next refresh
     rememberRecent(catalog->path);
     emit stateChanged();
     emit opened(catalog_);
@@ -78,6 +82,7 @@ void SecondaryFile::onCatalog(const std::shared_ptr<AnalysisFileCatalog>& catalo
 void SecondaryFile::close() {
     const bool wasOpen = catalog_ != nullptr || loading_;
     catalog_.reset();
+    tnr::setSecondaryRpmAxisMax(0);
     loading_ = false;
     reader_->close();
     if (!wasOpen) return;

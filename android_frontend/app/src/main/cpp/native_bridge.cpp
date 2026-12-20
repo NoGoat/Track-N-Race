@@ -665,7 +665,8 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeOpenSecondary(JNIEnv* env, jobj
     previous.reset();
     const std::string json = "{\"timeline\":" + tnrp::writeJson(timeline) +
         ",\"catalog\":" + (catalog.empty() ? std::string("null") : catalog) +
-        ",\"trackId\":" + std::to_string(header.track_id) + "}";
+        ",\"trackId\":" + std::to_string(header.track_id) +
+        ",\"rpmAxisMax\":" + std::to_string(next->stream.rpmAxisMax()) + "}";
     return env->NewStringUTF(json.c_str());
 }
 

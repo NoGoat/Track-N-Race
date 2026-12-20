@@ -72,6 +72,14 @@ public:
     bool full() const { return !acceptingRows_; }
     void endRebuild();
 
+    // Second file (Tyre tables 1, Electron's secondaryValues): each value cell
+    // gains file B's value a size smaller under A's, the rows twice as tall.
+    // While on, feed rows with addPairedRow; `b` (null: none) holds B's values
+    // for the columns after the coordinate.
+    void setSecondaryRows(bool on);
+    bool secondaryRows() const { return secondaryRows_; }
+    void addPairedRow(const double* a, const double* b, int n);
+
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent* event) override;
@@ -96,6 +104,7 @@ private:
     bool haveCommittedRange_ = false;
     bool acceptingRows_ = true;
     bool distanceMode_ = false;
+    bool secondaryRows_ = false;
 };
 
 namespace tnr {

@@ -14,6 +14,7 @@
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLayout>
+#include <QSet>
 #include <QShowEvent>
 #include <QVBoxLayout>
 
@@ -101,6 +102,32 @@ std::optional<int> fastestValid(const QVector<Lap>& laps) {
     for (const Lap& lap : laps)
         if (lap.lap_valid && lap.lap_time_ms > 0 && (!best || lap.lap_time_ms < *best)) best = lap.lap_time_ms;
     return best;
+}
+
+// Laps a file lacks inside the span it shows, as breaks labelled "No lap N".
+QVector<TrendPoint> withGaps(QVector<TrendPoint> points, bool on) {
+    // Electron's withGaps, on file B's charts only: a missing lap (a red-flag
+    // skip) breaks the line instead of joining its neighbours.
+    if (!on || points.size() < 2) return points;
+    QSet<int> held;
+    for (const TrendPoint& point : points) held.insert(int(std::lround(point.x)));
+    const int first = int(std::lround(points.first().x));
+    const int last = int(std::lround(points.last().x));
+    const int channels = int(points.first().values.size());
+    bool added = false;
+    for (int lap = first + 1; lap < last; ++lap) {
+        if (held.contains(lap)) continue;
+        TrendPoint gap;
+        gap.x = lap;
+        gap.values = QVector<double>(channels, kNaN);
+        gap.label = QStringLiteral("No lap %1").arg(lap);
+        points.push_back(gap);
+        added = true;
+    }
+    if (added)
+        std::stable_sort(points.begin(), points.end(),
+                         [](const TrendPoint& a, const TrendPoint& b) { return a.x < b.x; });
+    return points;
 }
 
 double lapSeconds(const Lap& lap) { return lap.lap_time_ms > 0 ? lap.lap_time_ms / 1000.0 : kNaN; }
@@ -347,7 +374,11 @@ TrendsPage::TrendsPage(SessionModel* model, QWidget* parent) : QWidget(parent), 
     chartsLayout_ = new QVBoxLayout;
     chartsLayout_->setContentsMargins(0, 0, 0, 0);
     chartsLayout_->setSpacing(0);
-    column->addLayout(chartsLayout_, 1);
+    chartsRow_ = new QHBoxLayout;
+    chartsRow_->setContentsMargins(0, 0, 0, 0);
+    chartsRow_->setSpacing(0);
+    chartsRow_->addLayout(chartsLayout_, 1);
+    column->addLayout(chartsRow_, 1);
 
     buildCards();
     buildCharts();
@@ -375,7 +406,9 @@ void TrendsPage::buildCards() {
         cards_[i] = new SummaryCard(QString::fromLatin1(TrendsLayout::statLabel(i)),
                                     QString::fromLatin1(kUnits[i]), density_);
         static_cast<QHBoxLayout*>(layout)->addWidget(cards_[i], 1);
+        cards_[i]->setSecondaryShown(secondary_ != nullptr);
     }
+    copySecondaryCards();
 }
 
 QComboBox* TrendsPage::makeRangeSelect(const QString& name, const char* settingsKey) {
@@ -542,8 +575,45 @@ void TrendsPage::applyLayout(const TrendsLayout& layout) {
         if (cardSeps_[i]) cardSeps_[i]->setVisible(layout.statsCards[i] && any);
         any = any || layout.statsCards[i];
     }
-    cardsBar_->setVisible(any);
-    cardsDivider_->setVisible(any);
+    // File B's page shows its charts only: A's cards carry B's values.
+    cardsBar_->setVisible(any && !embedded_);
+    cardsDivider_->setVisible(any && !embedded_);
+}
+
+void TrendsPage::setSecondaryPage(TrendsPage* page) {
+    if (secondary_ == page) return;
+    if (secondary_) {
+        disconnect(secondary_, nullptr, this, nullptr);
+        secondary_->deleteLater();
+    }
+    secondary_ = page;
+    for (SummaryCard* card : cards_)
+        if (card) card->setSecondaryShown(page != nullptr);
+    if (!page) {
+        if (secondaryDivider_) secondaryDivider_->hide();
+        return;
+    }
+    page->embedded_ = true;
+    page->applyLayout(page->layout_);
+    page->setParent(this);
+    if (!secondaryDivider_) {
+        secondaryDivider_ = tnrui::vline();
+        chartsRow_->addWidget(secondaryDivider_);
+    }
+    secondaryDivider_->show();
+    chartsRow_->addWidget(page, 1);
+    page->show();
+    connect(page, &TrendsPage::cardsChanged, this, &TrendsPage::copySecondaryCards);
+    copySecondaryCards();
+}
+
+void TrendsPage::copySecondaryCards() {
+    if (!secondary_) return;
+    for (int i = 0; i < TrendsLayout::StatCount; ++i) {
+        SummaryCard* card = cards_[i];
+        SummaryCard* source = secondary_->cards_[i];
+        if (card && source) card->setSecondaryValue(source->valueText(), source->valueColor());
+    }
 }
 
 void TrendsPage::applyAndSaveLayout(const TrendsLayout& layout) {
@@ -554,6 +624,8 @@ void TrendsPage::applyAndSaveLayout(const TrendsLayout& layout) {
     applyLayout(layout);
     if (chartsChanged) buildCharts();
     requestRefresh();
+    // File B's charts follow A's layout.
+    if (secondary_) secondary_->applyAndSaveLayout(layout);
 }
 
 TrendsChartLayout TrendsPage::chartLayout() const { return chartLayout_; }
@@ -707,15 +779,15 @@ void TrendsPage::refresh() {
             point.lapStart = trendLapStart(boundaries, lap.lap_num);
             points.push_back(point);
         }
-        lapChart_->setData(points);
+        lapChart_->setData(withGaps(points, embedded_));
         lapChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (usedChart_) {
-        usedChart_->setData(energyPoints(true, lapsFor(usedRange_), measures, boundaries));
+        usedChart_->setData(withGaps(energyPoints(true, lapsFor(usedRange_), measures, boundaries), embedded_));
         usedChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (rechargeChart_) {
-        rechargeChart_->setData(energyPoints(false, lapsFor(rechargeRange_), measures, boundaries));
+        rechargeChart_->setData(withGaps(energyPoints(false, lapsFor(rechargeRange_), measures, boundaries), embedded_));
         rechargeChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (tyreChart_) {
@@ -741,7 +813,7 @@ void TrendsPage::refresh() {
             singleChart_->setData(points, {}, barAxes(points, colors.lapTime, dynamicTyres));
         } else {
             const int firstLap = all ? (allLaps.isEmpty() ? 1 : allLaps.first().lap_num) : stintStart;
-            const QVector<TrendPoint> lapPoints = buildLapEndPoints(laps, measures);
+            const QVector<TrendPoint> lapPoints = withGaps(buildLapEndPoints(laps, measures), embedded_);
             const QVector<TrendPoint> tyrePoints =
                 buildTyreSamples(laps, firstLap, currentLap_, boundaries, damage, life_);
             singleChart_->setData(tyrePoints, lapPoints,
@@ -814,4 +886,5 @@ void TrendsPage::refreshCards(const QVector<tnrp::SessionHistoryLap>& stintLaps,
     set(TrendsLayout::Tyre, compound > 0 ? tnr::Ln(QStringLiteral("tyre.actual"), compound) : SummaryCard::kMissing,
         compound > 0 ? tyreTextColor(compound, visual) : QColor(), QString(),
         knownAge ? QStringLiteral("%1L age").arg(status_->tyre_age_laps) : QString());
+    emit cardsChanged();
 }

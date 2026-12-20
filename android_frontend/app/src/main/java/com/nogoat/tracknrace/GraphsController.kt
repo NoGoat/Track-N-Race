@@ -16,6 +16,16 @@ import java.util.concurrent.atomic.AtomicLong
 /** Graphs numbers its lap requests from here, apart from Analysis. */
 internal const val GRAPHS_REQUEST_BASE = 1L shl 41
 
+/**
+ * File B's laps as Selected reference laps, as on the desktop: the lap
+ * pickers carry plain lap numbers, so B's lap n is SECONDARY_LAP_BASE + n.
+ */
+internal const val SECONDARY_LAP_BASE = 1_000_000
+
+internal fun isSecondaryLap(lap: Int): Boolean = lap >= SECONDARY_LAP_BASE
+
+internal fun secondaryLapNumber(lap: Int): Int = if (isSecondaryLap(lap)) lap - SECONDARY_LAP_BASE else lap
+
 private const val LAP_REQUEST_RETRY_MS = 15_000L
 private const val MIN_CACHED_LAPS = 4
 // Lap requests outstanding at once: a race's worth for All Laps goes a few at
@@ -161,15 +171,31 @@ internal class GraphsController(
     var secondaryOpen by mutableStateOf(false)
         private set
 
+    /**
+     * B's same lap is drawn beneath A's (Charts 5) and its laps under A's on
+     * Trends (Trends 4). Off while B is compare-only (a race file A against a
+     * non-race file B): B's laps are then only Selected laps.
+     */
+    var secondarySameLap by mutableStateOf(true)
+
     /** File B's store while it is open, for Trends 4. */
     var secondaryStore: TelemetryStore? = null
+
+    /** File B's RPM axis top while it is open, else 0: the speed charts use the higher of A's and B's. */
+    var secondaryRpmAxisMax by mutableIntStateOf(0)
+
+    /** Both files' dates while B is open: the lap pickers' file headers, and a picked B lap's pill. */
+    var secondaryLabels by mutableStateOf<FileLabels?>(null)
+
+    /** B's laps for the lap pickers while it is open, else null. */
+    fun secondaryCatalog(): PlaybackCatalog? = secondaryStore?.takeIf { secondaryOpen }?.playbackCatalog
 
     /**
      * File B's completed laps up to B's place on the timeline, with their ERS
      * figures (Trends 4: drawn faded under A's), or null without B.
      */
     fun secondaryTrendData(): TrendData? {
-        val b = secondaryStore?.takeIf { secondaryOpen } ?: return null
+        val b = secondaryStore?.takeIf { secondaryOpen && secondarySameLap } ?: return null
         val catalog = b.playbackCatalog
         b.playbackSelectedLap
         val measures = b.lapMeasures
@@ -201,8 +227,15 @@ internal class GraphsController(
         secondaryLaps.values.forEach { it.clear() }
         secondarySentAt.clear()
         secondaryOpen = open
+        // B's laps picked as Selected laps go with it.
+        referenceLaps.keys.filter { isSecondaryLap(referenceLaps.getValue(it)) }.forEach(referenceLaps::remove)
+        if (isSecondaryLap(globalReferenceLap)) globalReferenceLap = 0
         lapsVersion++
     }
+
+    /** The comparison [lap] of [family]: A's lap, or B's for an encoded B lap ([SECONDARY_LAP_BASE]). */
+    fun comparisonTrace(family: GraphFamily, lap: Int): LapTrace? =
+        if (isSecondaryLap(lap)) secondaryLapTrace(family, secondaryLapNumber(lap)) else lapTrace(family, lap)
 
     /** File B's lap [lapNumber] of [family], or null until it arrives ([syncSecondary] asks for it). */
     fun secondaryLapTrace(family: GraphFamily, lapNumber: Int): LapTrace? =

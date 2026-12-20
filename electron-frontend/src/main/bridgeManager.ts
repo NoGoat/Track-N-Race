@@ -287,7 +287,7 @@ interface NativeEngine extends NativePairEngine {
   playerGetAllLapsData(requestId: number, rowTypeMask: number): void
   playerGetWindowData(windowSeconds: number, requestId: number, rowTypeMask: number): void
   playerExportParquet(srcPath: string, destDir: string, onProgress: (pct: number, stage: string) => void): Promise<{ ok: boolean; folder?: string; error?: string }>
-  analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; blocksJson: string; trackId?: number; trackName?: string; rpmAxisMax?: number }>
+  analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; blocksJson: string; trackId?: number; trackName?: string; sessionType?: number; rpmAxisMax?: number }>
   /** Reads on a worker thread; older addon builds return the string directly. */
   analysisGetLapData(lapNum: number, rowTypeMask: number, secondary: boolean, driverIndex: number): Promise<string | null> | string | null
   /** The second file's lap as V6 column blocks; null without column history. Older addon builds lack it. */
@@ -391,6 +391,8 @@ export interface PlaybackState {
   currentTime: number   // absolute session_time (start_time + relative cursor)
   totalTime: number
   filename: string | null
+  /** The open recording's full path (filename is its base name). */
+  filePath: string | null
   isScanning: boolean
   /** Lap-synced playback (two files): the engine's merged clock. */
   mergedTime?: number
@@ -545,6 +547,7 @@ function emitPlaybackState(state: Partial<PlaybackState>): void {
     currentTime: 0,
     totalTime: 0,
     filename: activeFilename(),
+    filePath: activeFilePath,
     isScanning: false,
     ...state,
   })
@@ -1290,12 +1293,12 @@ export function playerClose(): void {
   console.log(`[close-trace] ${new Date().toISOString()} bridge native playerClose returned`)
 }
 
-export async function analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; rpmAxisMax?: number }> {
+export async function analysisLoadFile(filePath: string): Promise<{ ok: boolean; error?: string; data?: unknown; trackId?: number; trackName?: string; sessionType?: number; rpmAxisMax?: number }> {
   if (!engine) return { ok: false, error: 'The telemetry engine is not available.' }
   try {
     const result = await engine.analysisLoadFile(filePath)
     if (!result.ok) return result
-    return { ok: true, data: JSON.parse(result.blocksJson), trackId: result.trackId, trackName: result.trackName, rpmAxisMax: result.rpmAxisMax }
+    return { ok: true, data: JSON.parse(result.blocksJson), trackId: result.trackId, trackName: result.trackName, sessionType: result.sessionType, rpmAxisMax: result.rpmAxisMax }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }

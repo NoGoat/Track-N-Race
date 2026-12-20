@@ -43,6 +43,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -104,6 +106,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nogoat.tracknrace.GraphWindow
+import com.nogoat.tracknrace.isSecondaryLap
+import com.nogoat.tracknrace.secondaryLapNumber
 import com.nogoat.tracknrace.GraphsController
 import com.nogoat.tracknrace.PlaybackCatalog
 import com.nogoat.tracknrace.R
@@ -117,6 +121,11 @@ import com.nogoat.tracknrace.GraphFamily
 import com.nogoat.tracknrace.GraphField
 import com.nogoat.tracknrace.SampleHistory
 import com.nogoat.tracknrace.TelemetryStore
+import com.nogoat.tracknrace.FileAColor
+import com.nogoat.tracknrace.FileBColor
+import com.nogoat.tracknrace.NativeTelemetry
+import com.nogoat.tracknrace.FileLabels
+import com.nogoat.tracknrace.SECONDARY_LAP_BASE
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -755,8 +764,13 @@ private fun separateSpeedCharts(isDark: Boolean, rpmMax: Float): List<ChartSpec>
 @Composable
 private fun SpeedTab(store: TelemetryStore, graphs: GraphsController, active: Boolean, tableId: String?, editing: Boolean) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    // 16k, or 20k/24k once the session's player car went past the one below (desktop's protocol_status).
-    val rpmMax by remember(store) { derivedStateOf(structuralEqualityPolicy()) { store.cold.rpmAxisMax.toFloat() } }
+    // 16k, or 20k/24k once the session's player car went past the one below (desktop's protocol_status);
+    // with a second file open, the higher of A's and B's, so B's lap under A's shares the scale.
+    val rpmMax by remember(store, graphs) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            maxOf(store.cold.rpmAxisMax, if (graphs.secondaryOpen) graphs.secondaryRpmAxisMax else 0).toFloat()
+        }
+    }
     if (tableId != null) {
         // The combined chart names each of its values, which the table's columns need.
         TableTab(store, graphs, active, remember(isDark, rpmMax) { speedCharts(isDark, rpmMax) }, tableId)
@@ -1554,8 +1568,13 @@ private fun ChartsTab(
                     for ((id, window) in windows) {
                         if (!window.isDistance) continue
                         add(graphs.currentLap(family))
-                        if (window.hasComparison) add(graphs.comparisonLap(family, window, id))
-                        else graphs.syncSecondary(family, graphs.currentLap(family))
+                        val comparison = if (window.hasComparison) graphs.comparisonLap(family, window, id) else 0
+                        // B's lap: picked as the Selected lap, else its same lap drawn beneath (Charts 5).
+                        when {
+                            isSecondaryLap(comparison) -> graphs.syncSecondary(family, secondaryLapNumber(comparison))
+                            window.hasComparison -> add(comparison)
+                            graphs.secondarySameLap -> graphs.syncSecondary(family, graphs.currentLap(family))
+                        }
                     }
                     for ((_, window) in windows) if (window.isSpan) addAll(graphs.spanLaps(window))
                 }.filter { it > 0 }.distinct()
@@ -1640,6 +1659,8 @@ private fun ChartsTab(
             laps = store.playbackCatalog.takeIf { spec.windowChoices == null },
             referenceLap = graphs.comparisonLap(spec.family, GraphWindow.SELECTED, spec.windowId),
             onReferenceLap = { lap -> graphs.selectReferenceLap(spec.windowId, lap) },
+            lapsB = graphs.secondaryCatalog()?.takeIf { spec.windowChoices == null },
+            fileLabels = graphs.secondaryLabels,
         )
     }
 }
@@ -1663,11 +1684,20 @@ private fun tableColumns(charts: List<ChartSpec>): List<TableColumn> = buildList
     }
 }
 
-/** A table's rows as last read: where each is, in session seconds or lap metres, and each chart's values there. */
+/**
+ * A table's rows as last read: where each is, in session seconds or lap
+ * metres, and each chart's values there. With a second file open, a lap
+ * window lists file B's same lap interleaved with A's in distance order
+ * (Electron's narrow chart table): [fileB] says which rows are B's.
+ */
 private class TableRows(
     val size: Int,
     private val at: (row: Int) -> Double,
     private val read: (chart: Int, row: Int) -> FloatArray?,
+    /** Whether [row] is file B's; null in a one-file table. */
+    val fileB: ((row: Int) -> Boolean)? = null,
+    /** The newest of file A's rows, which the header shows. */
+    val newestA: Int = size - 1,
 ) {
     fun position(row: Int): Double = at(row)
 
@@ -1710,7 +1740,7 @@ private fun tableRows(
         val trace = frames.getValue(lead).current ?: return TableRows.EMPTY
         val count = frames.getValue(lead).lastIndex + 1
         if (count <= 0) return TableRows.EMPTY
-        return TableRows(count, { trace.distance[it].toDouble() }) { chart, row ->
+        val readA = { chart: Int, row: Int ->
             val spec = charts[chart]
             val frame = frames.getValue(spec.family)
             val other = frame.current
@@ -1721,6 +1751,38 @@ private fun tableRows(
             }
             if (other == null || index < 0) null else FloatArray(spec.series.size) { other.value(spec.series[it].field, index) * spec.series[it].scale }
         }
+        val bTraces = families.associateWith { secondaryTableTrace(graphs, it, window, tableId) }
+        val bTrace = bTraces.getValue(lead) ?: return TableRows(count, { trace.distance[it].toDouble() }, readA)
+        // B's lap up to where A's has been drawn, so both end at the playhead.
+        val reached = trace.distance[count - 1]
+        var countB = 0
+        while (countB < bTrace.size && bTrace.distance[countB] <= reached) countB++
+        // i for A's row i, -(j + 1) for B's row j (tnrp/RowPairing.h).
+        val order = NativeTelemetry.nativeInterleaveRows(
+            DoubleArray(count) { trace.distance[it].toDouble() },
+            DoubleArray(countB) { bTrace.distance[it].toDouble() },
+        )
+        val newestA = order.lastIndexOf(count - 1)
+        return TableRows(
+            order.size,
+            { row -> order[row].let { if (it >= 0) trace.distance[it].toDouble() else bTrace.distance[-it - 1].toDouble() } },
+            { chart, row ->
+                val k = order[row]
+                if (k >= 0) readA(chart, k) else {
+                    val j = -k - 1
+                    val spec = charts[chart]
+                    val other = bTraces.getValue(spec.family)
+                    val index = when {
+                        other == null -> -1
+                        other === bTrace -> j
+                        else -> min(indexAtTime(other.times, bTrace.times[j]), other.size - 1)
+                    }
+                    if (other == null || index < 0) null else FloatArray(spec.series.size) { other.value(spec.series[it].field, index) * spec.series[it].scale }
+                }
+            },
+            fileB = { row -> order[row] < 0 },
+            newestA = newestA,
+        )
     }
     val series = families.associateWith { if (window.isSpan) graphs.spanSeries(it, window) else graphs.history(it) }
     val rows = series.getValue(lead)
@@ -1822,12 +1884,17 @@ private fun tablePosition(window: GraphWindow, value: Double): String = when {
     else -> formatTableTime(value)
 }
 
-/** Where a table's columns are: the first as wide as its longest text, the rest sharing what is left. */
-private class TableLayout(scope: DrawScope, paints: TablePaints, window: GraphWindow, columns: Int) {
-    val inset = HEADER_INSET_DP * scope.density
+/**
+ * Where a table's columns are: the first as wide as its longest text, the rest
+ * sharing what is left. With two files' rows interleaved, a narrow column
+ * before them names each row's file (A or B).
+ */
+private class TableLayout(scope: DrawScope, paints: TablePaints, window: GraphWindow, columns: Int, letters: Boolean = false) {
+    val letter = HEADER_INSET_DP * scope.density
+    val inset = letter + if (letters) paints.label.measureText("B") + TABLE_CELL_GAP_DP * scope.density else 0f
     val gap = TABLE_CELL_GAP_DP * scope.density
     private val first = paints.position.measureText(if (window.isDistance) "88888 m" else "888:88.888") + gap * 2
-    val share = ((scope.size.width - inset * 2 - first) / max(columns, 1)).coerceAtLeast(1f)
+    val share = ((scope.size.width - inset - letter - first) / max(columns, 1)).coerceAtLeast(1f)
 
     fun left(column: Int): Float = inset + first + column * share
 }
@@ -1850,10 +1917,11 @@ private fun DrawScope.drawTableHeader(
     paints: TablePaints,
     colors: TableColors,
 ) {
-    val layout = TableLayout(this, paints, window, columns.size)
+    val layout = TableLayout(this, paints, window, columns.size, letters = rows.fileB != null)
     val labelBaseline = size.height * 0.36f
     val valueBaseline = size.height * 0.82f
-    val last = rows.size - 1
+    // The newest of A's rows: with B's interleaved, the last row may be B's.
+    val last = rows.newestA
     paints.label.color = colors.dim.toArgb()
     paints.unit.color = colors.dim.toArgb()
     drawFitted(if (window.isDistance) "DISTANCE" else "TIME", layout.inset, labelBaseline, layout.left(0) - layout.inset - layout.gap, paints.label)
@@ -1903,16 +1971,28 @@ private fun DrawScope.drawTableRows(
         return
     }
     val scroll = if (state.pinned) furthest else state.offset.coerceIn(0f, furthest)
-    val layout = TableLayout(this, paints, window, columns.size)
+    val fileB = rows.fileB
+    val layout = TableLayout(this, paints, window, columns.size, letters = fileB != null)
     val bounds = android.graphics.Rect()
     paints.cell.getTextBounds("8", 0, 1, bounds)
     val rise = bounds.height() / 2f
     val firstRow = floor(scroll / rowHeight).toInt().coerceAtLeast(0)
     val lastRow = min(rows.size - 1, firstRow + ceil(size.height / rowHeight).toInt())
-    paints.position.color = colors.dim.toArgb()
+    val cellSize = paints.cell.textSize
+    val positionSize = paints.position.textSize
     for (row in firstRow..lastRow) {
         val top = row * rowHeight - scroll
         val baseline = top + rowHeight / 2f + rise
+        // File B's rows a size smaller and slightly faded, as Electron's interleaved table.
+        val isB = fileB?.invoke(row) == true
+        val alpha = if (isB) SECONDARY_ROW_ALPHA else 1f
+        paints.cell.textSize = if (isB) cellSize * SECONDARY_ROW_SCALE else cellSize
+        paints.position.textSize = if (isB) positionSize * SECONDARY_ROW_SCALE else positionSize
+        if (fileB != null) {
+            paints.label.color = (if (isB) FileBColor else FileAColor).toArgb()
+            drawFitted(com.nogoat.tracknrace.fileLetter(!isB), layout.letter, baseline, layout.inset - layout.letter, paints.label)
+        }
+        paints.position.color = colors.dim.copy(alpha = colors.dim.alpha * alpha).toArgb()
         drawFitted(tablePosition(window, rows.position(row)), layout.inset, baseline, layout.left(0) - layout.inset - layout.gap, paints.position)
         var chart = -1
         var tokens: List<HeaderToken>? = null
@@ -1921,12 +2001,19 @@ private fun DrawScope.drawTableRows(
                 chart = column.chart
                 tokens = rows.values(chart, row)?.let { charts[chart].readout(it, shown[chart]) }
             }
-            paints.cell.color = (if (column.color.isSpecified) column.color else colors.text).toArgb()
+            val color = if (column.color.isSpecified) column.color else colors.text
+            paints.cell.color = color.copy(alpha = color.alpha * alpha).toArgb()
             drawFitted(tokens?.getOrNull(column.token)?.value ?: "—", layout.left(index), baseline, layout.share - layout.gap, paints.cell)
         }
         drawLine(colors.line, Offset(0f, top + rowHeight), Offset(size.width, top + rowHeight), 1f)
     }
+    paints.cell.textSize = cellSize
+    paints.position.textSize = positionSize
 }
+
+/** File B's interleaved rows: Electron's 11 px under A's 12 px, at 0.8 opacity. */
+private const val SECONDARY_ROW_SCALE = 11f / 12f
+private const val SECONDARY_ROW_ALPHA = 0.8f
 
 /**
  * A tab of [charts] as one data table, in place of [ChartsTab]. Its window is
@@ -1969,6 +2056,12 @@ private fun TableTab(
                     if (window.isSpan) addAll(graphs.spanLaps(window))
                 }.filter { it > 0 }.distinct()
                 graphs.sync(family, window.seconds.toDouble(), laps)
+                // File B's lap the table interleaves with A's: the picked one, else B's same lap.
+                if (window.isDistance) {
+                    val comparison = if (window.hasComparison) graphs.comparisonLap(family, window, tableId) else 0
+                    if (isSecondaryLap(comparison)) graphs.syncSecondary(family, secondaryLapNumber(comparison))
+                    else if (graphs.secondarySameLap) graphs.syncSecondary(family, graphs.currentLap(family))
+                }
             }
             graphs.syncLive(families, window.seconds.toDouble(), window.isLap)
             delay(BACKFILL_TICK_MS)
@@ -2004,7 +2097,7 @@ private fun TableTab(
                 )
                 val lap = if (window == GraphWindow.SELECTED) graphs.comparisonLap(lead, window, tableId) else 0
                 WindowPill(
-                    windowPillText(window, narrow = false, referenceLap = lap),
+                    windowPillText(window, narrow = false, referenceLap = lap, secondaryDate = graphs.secondaryLabels?.dateB),
                     emphasised = tableId in graphs.windowOverrides ||
                         (window == GraphWindow.SELECTED && tableId in graphs.referenceLaps),
                     description = "Table window",
@@ -2052,6 +2145,8 @@ private fun TableTab(
             laps = store.playbackCatalog,
             referenceLap = graphs.comparisonLap(lead, GraphWindow.SELECTED, tableId),
             onReferenceLap = { lap -> graphs.selectReferenceLap(tableId, lap) },
+            lapsB = graphs.secondaryCatalog(),
+            fileLabels = graphs.secondaryLabels,
         )
     }
 }
@@ -2074,6 +2169,9 @@ internal fun GraphWindowSheet(
     laps: PlaybackCatalog? = null,
     referenceLap: Int = 0,
     onReferenceLap: (Int) -> Unit = {},
+    /** File B's laps while it is open: listed under B's header, picked as SECONDARY_LAP_BASE + lap. */
+    lapsB: PlaybackCatalog? = null,
+    fileLabels: FileLabels? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -2129,7 +2227,12 @@ internal fun GraphWindowSheet(
                                 color = if (isSelected) colors.primary else colors.onSurface,
                             )
                             if (chooses && isSelected && referenceLap > 0) {
-                                Text("Lap $referenceLap", style = MaterialTheme.typography.bodySmall, color = colors.outline)
+                                val text = if (isSecondaryLap(referenceLap)) {
+                                    "Lap ${secondaryLapNumber(referenceLap)} · ${fileLabels?.dateB ?: "File B"}"
+                                } else {
+                                    "Lap $referenceLap"
+                                }
+                                Text(text, style = MaterialTheme.typography.bodySmall, color = if (isSecondaryLap(referenceLap)) FileBColor else colors.outline)
                             }
                         }
                         when {
@@ -2192,19 +2295,37 @@ internal fun GraphWindowSheet(
                 onDismissRequest = { choosingLap = false },
                 title = { Text("Choose a lap") },
                 text = {
+                    fun choose(lap: Int) {
+                        choosingLap = false
+                        close {
+                            // The lap first, so switching to Selected compares against it straight away.
+                            onReferenceLap(lap)
+                            onSelect(GraphWindow.SELECTED)
+                        }
+                    }
+                    // Two files: each file's laps under its header (dot, date, lap
+                    // count), pinned at the top while its laps scroll, as on the desktop.
                     LazyColumn {
-                        items(laps.laps, key = { it.lapNumber }) { option ->
+                        if (lapsB != null && fileLabels != null) {
+                            stickyHeader(key = "fileA") { LapFileHeader(fileLabels.dateA, FileAColor, laps.laps.size) }
+                        }
+                        items(laps.laps, key = { "a${it.lapNumber}" }) { option ->
                             LapRow(
                                 lapLabel(option, colors.onSurface, colors.surfaceContainerHigh),
                                 fastest = option.lapNumber == laps.fastestLap,
                                 selected = option.lapNumber == referenceLap,
-                            ) {
-                                choosingLap = false
-                                close {
-                                    // The lap first, so switching to Selected compares against it straight away.
-                                    onReferenceLap(option.lapNumber)
-                                    onSelect(GraphWindow.SELECTED)
-                                }
+                            ) { choose(option.lapNumber) }
+                        }
+                        if (lapsB != null && fileLabels != null) {
+                            val b = lapsB
+                            stickyHeader(key = "fileB") { LapFileHeader(fileLabels.dateB, FileBColor, b.laps.size) }
+                            items(b.laps, key = { "b${it.lapNumber}" }) { option ->
+                                val encoded = SECONDARY_LAP_BASE + option.lapNumber
+                                LapRow(
+                                    lapLabel(option, colors.onSurface, colors.surfaceContainerHigh),
+                                    fastest = option.lapNumber == b.fastestLap,
+                                    selected = encoded == referenceLap,
+                                ) { choose(encoded) }
                             }
                         }
                     }
@@ -2212,6 +2333,33 @@ internal fun GraphWindowSheet(
                 confirmButton = { TextButton(onClick = { choosingLap = false }) { Text("Cancel") } },
             )
         }
+    }
+}
+
+/** A file's header in the lap list: its dot, date and lap count, on the dialog's surface so laps scroll under it. */
+@Composable
+private fun LapFileHeader(date: String, color: Color, lapCount: Int) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.surfaceContainerHigh)) {
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(8.dp).background(color, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                date.uppercase(),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.sp,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(if (lapCount == 1) "1 lap" else "$lapCount laps", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+        HorizontalDivider(color = colors.outlineVariant)
     }
 }
 
@@ -2251,8 +2399,10 @@ private fun lapFrame(
     val comparisonLap = if (window.hasComparison) graphs.comparisonLap(family, window, chartId) else 0
     // Charts 5: with a second file open, a lap without a comparison of its own
     // draws file B's same lap faded beneath it, as a comparison lap is drawn.
-    val comparison = if (comparisonLap > 0 && comparisonLap != currentLap) graphs.lapTrace(family, comparisonLap)
-    else if (window.isDistance && graphs.secondaryOpen) graphs.secondaryLapTrace(family, currentLap)
+    // A lap of file B picked as the Selected lap is drawn as the comparison.
+    val comparison = if (isSecondaryLap(comparisonLap)) graphs.comparisonTrace(family, comparisonLap)
+    else if (comparisonLap > 0 && comparisonLap != currentLap) graphs.lapTrace(family, comparisonLap)
+    else if (window.isDistance && graphs.secondaryOpen && graphs.secondarySameLap) graphs.secondaryLapTrace(family, currentLap)
     else null
     val playback = store.playbackCatalog.active
     val cutoff = if (playback) right - graphs.lapStartTime(currentLap) else Double.POSITIVE_INFINITY
@@ -2267,6 +2417,20 @@ private fun lapFrame(
         else -> Double.POSITIVE_INFINITY
     }
     return LapFrame(current, drawnTo, comparison, max(trackLength, 1.0))
+}
+
+/**
+ * File B's lap a table interleaves with A's, the one [lapFrame] draws: a B lap
+ * picked as the Selected lap, or B's same lap beneath a lap window that has no
+ * comparison lap of its own (Charts 5); else null.
+ */
+private fun secondaryTableTrace(graphs: GraphsController, family: GraphFamily, window: GraphWindow, tableId: String): LapTrace? {
+    if (!window.isDistance || !graphs.secondaryOpen) return null
+    val currentLap = graphs.currentLap(family)
+    val comparisonLap = if (window.hasComparison) graphs.comparisonLap(family, window, tableId) else 0
+    if (isSecondaryLap(comparisonLap)) return graphs.comparisonTrace(family, comparisonLap)
+    if (comparisonLap > 0 && comparisonLap != currentLap) return null
+    return if (graphs.secondarySameLap) graphs.secondaryLapTrace(family, currentLap) else null
 }
 
 @Composable
@@ -2482,7 +2646,7 @@ private fun GraphChart(
             title = spec.title,
             pill = { narrow ->
                 val lap = if (window == GraphWindow.SELECTED) graphs.comparisonLap(spec.family, window, spec.windowId) else 0
-                windowPillText(window, narrow, lap)
+                windowPillText(window, narrow, lap, graphs.secondaryLabels?.dateB)
             },
             emphasised = overridden,
             pillDescription = "Chart window",

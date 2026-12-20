@@ -107,7 +107,9 @@ private:
     void refreshCards();   // recompute value + colour for every built card
     void refreshDamage();
     void layoutDamageCards(const OverviewLayout& layout);   // flow visible cards into 1–2 rows
-    void refreshTelemetryTable();   // repopulate the Speed/RPM/ERS raw-values table
+    void refreshTelemetryTable();   // repopulate the Speed/RPM/ERS raw-values table(s)
+    // One file's Speed/RPM/ERS table, up to `endTime` on that file's clock.
+    static void fillTelemetryTable(GraphTable* table, SessionModel* model, float endTime);
     void buildStatCards();     // (re)populate the stats row with cards at the current density
     void buildDamageCards();   // (re)populate both damage rows at the current density
     void saveLayout(const OverviewLayout& layout);
@@ -155,6 +157,9 @@ private:
     TelemetryChart* chartB_      = nullptr;   // file B's, while a second file is open
     class SplitChartHost* chartHost_ = nullptr;
     GraphTable*     telemetryTable_ = nullptr;   // shares chart_'s grid cell (toggled)
+    GraphTable*     telemetryTableB_ = nullptr;  // file B's, sharing chartB_'s cell
+    QPointer<SessionModel> modelB_;              // file B's, while a second file is open
+    float           currentTimeB_ = 0.0f;        // file B's playhead
     bool            telemetryTableMode_ = false;
     QPointer<SessionModel> model_;            // for the telemetry table's raw values
     float           windowS_     = 30.0f;     // chart window (toolbar default 30s)
@@ -176,6 +181,8 @@ private:
     TyreCardsWidget*  tyreCards_  = nullptr;
     TyreChartsWidget* tyreCharts_ = nullptr;
     TyreChartsWidget* tyreChartsB_ = nullptr;
+    // Each tyre graph's Chart / Table choice, so file B's half follows it.
+    bool tyreGraphTable_[8] = {};
     class SplitChartHost* tyreChartHost_ = nullptr;
     QFrame*         statCardFrame_[OverviewLayout::StatCardCount] = {};
     // Separator preceding each stat card (index 0 has none). Tracked so a hidden

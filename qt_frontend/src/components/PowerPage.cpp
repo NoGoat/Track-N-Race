@@ -5,6 +5,7 @@
 #include "PowerChartsWidget.h"
 #include "CardColors.h"
 
+#include <iterator>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLayout>
@@ -364,7 +365,9 @@ void PowerPage::setWindowSeconds(float secs)
 
 void PowerPage::setGraphSectionTable(int section, bool table)
 {
-    if (charts_) charts_->setSectionViewMode(section, table);
+    if (section >= 0 && section < int(std::size(sectionTable_))) sectionTable_[section] = table;
+    // File B's half shows its own table beside A's.
+    eachChart([&](PowerChartsWidget* charts) { charts->setSectionViewMode(section, table); });
 }
 
 void PowerPage::setSecondaryModel(SessionModel* model)
@@ -382,6 +385,8 @@ void PowerPage::setSecondaryModel(SessionModel* model)
     chartsB_->setWindowSeconds(windowSeconds_);
     if (harvestFormat_) chartsB_->applyHarvestScale(harvestFormat_);
     chartsB_->setMguhVisible(mguhVisible_);
+    for (int section = 0; section < int(std::size(sectionTable_)); ++section)
+        if (sectionTable_[section]) chartsB_->setSectionViewMode(section, true);
     chartHost_->setSecondary(chartsB_);
     applyLayout(loadLayout());
 }

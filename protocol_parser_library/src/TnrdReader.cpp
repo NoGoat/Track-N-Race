@@ -125,6 +125,7 @@ bool TnrdReader::loadWithFormat(const std::string& path, HeaderRow& outHeader,
     }
     backend_ = std::move(backend);
     loadedFormat_ = detected;
+    sessionType_ = outHeader.session_type;
     return true;
 }
 
@@ -135,6 +136,7 @@ bool TnrdReader::loadV6ArchiveForStrategy(std::unique_ptr<detail::TnrdV6Archive>
     if (!archive || !archive->isOpen()) return false;
     backend_ = detail::makeTnrdV6StrategyReader(context_, std::move(archive), header);
     loadedFormat_ = TnrdFormat::ChunkedV6;
+    sessionType_ = header.session_type;
     return true;
 }
 
@@ -152,6 +154,7 @@ bool TnrdReader::summarize(const std::string& path, Summary& out, std::string* e
 
 void TnrdReader::close() {
     ++loadSerial_;
+    sessionType_ = 0;
     ersPeaks_.clear();
     if (ersPeakSweep_) ersPeakSweep_->cancel();
     ersPeakSweep_.reset();

@@ -2,6 +2,7 @@
 
 #include "tnrp/Capabilities.h"
 #include "tnrp/DriverLapHistory.h"
+#include "tnrp/RpmAxis.h"
 #include "tnrp/control_rows.h"
 
 #include <glaze/glaze.hpp>
@@ -64,6 +65,11 @@ bool SecondaryStream::readRecording(const std::function<void(const TnrdReader&)>
     if (!loaded_) return false;
     read(reader_);
     return true;
+}
+
+int SecondaryStream::rpmAxisMax() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return loaded_ ? tnrp::rpmAxisMax(reader_.peakRpm()) : kRpmAxisDefault;
 }
 
 void SecondaryStream::close() {
