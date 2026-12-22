@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
 // Corner colours; Electron darkens FR/RL/RR on its light theme for contrast.
@@ -45,6 +46,21 @@ TrendTyreChart::TrendTyreChart(QWidget* parent) : ChartView(parent) {
         spec.lineType = LineType::NativeLine;
         ids_[corner] = addSeries(spec);
     }
+    // File B's corners, at the comparison laps' alpha, beneath A's.
+    for (int corner = 0; corner < 4; ++corner) {
+        SeriesSpec spec;
+        spec.color = cornerColor(corner);
+        spec.color.setAlpha(105);
+        spec.width = 1.5;
+        spec.xAxisId = xId_;
+        spec.yAxisId = yId_;
+        spec.lineType = LineType::NativeLine;
+        spec.hoverSnap = HoverSnap::None;
+        comparisonIds_[corner] = addSeries(spec);
+        setSeriesVisible(comparisonIds_[corner], false);
+        linkSeriesVisibility(ids_[corner], comparisonIds_[corner]);
+    }
+    setSeriesOrder({comparisonIds_[3], comparisonIds_[2], comparisonIds_[1], comparisonIds_[0]});
     // The Tyres page's wear chart order in the shared tooltip.
     setPanelSyncOrder(0, 40);
     setHoverReadout(true);
@@ -64,8 +80,46 @@ void TrendTyreChart::setLifeMode(bool life) {
 }
 
 void TrendTyreChart::refreshColors() {
-    for (int corner = 0; corner < 4; ++corner) setSeriesColor(ids_[corner], cornerColor(corner));
+    for (int corner = 0; corner < 4; ++corner) {
+        setSeriesColor(ids_[corner], cornerColor(corner));
+        QColor dimmed = cornerColor(corner);
+        dimmed.setAlpha(105);
+        setSeriesColor(comparisonIds_[corner], dimmed);
+    }
     requestReplot();
+}
+
+void TrendTyreChart::setComparison(const SampleRange<DamageSample>& rows,
+                                   const std::function<double(double)>& toA, const QString& key) {
+    const QString fullKey = key + (life_ ? QStringLiteral("|life") : QStringLiteral("|wear"));
+    if (fullKey != comparisonKey_ || (!rows.isEmpty() && rows.last().t < comparisonLastTime_)) {
+        for (int corner = 0; corner < 4; ++corner) clear(comparisonIds_[corner]);
+        comparisonLastTime_ = -std::numeric_limits<float>::infinity();
+        comparisonKey_ = fullKey;
+    }
+    const auto value = [this](float wear) { return life_ ? 100.0f - wear : wear; };
+    auto it = std::upper_bound(rows.cbegin(), rows.cend(), comparisonLastTime_,
+        [](float time, const DamageSample& sample) { return time < sample.t; });
+    for (; it != rows.cend(); ++it) {
+        comparisonLastTime_ = it->t;
+        const double x = toA(it->t);
+        if (!std::isfinite(x)) continue;
+        const float wear[4] = {it->wearFl, it->wearFr, it->wearRl, it->wearRr};
+        for (int corner = 0; corner < 4; ++corner) appendPoint(comparisonIds_[corner], x, value(wear[corner]));
+    }
+    comparisonShown_ = true;
+    for (int corner = 0; corner < 4; ++corner)
+        setSeriesVisible(comparisonIds_[corner], seriesVisible(ids_[corner]));
+}
+
+void TrendTyreChart::clearComparison() {
+    if (!comparisonShown_) return;
+    comparisonShown_ = false;
+    comparisonKey_.clear();
+    for (int corner = 0; corner < 4; ++corner) {
+        clear(comparisonIds_[corner]);
+        setSeriesVisible(comparisonIds_[corner], false);
+    }
 }
 
 void TrendTyreChart::resizeEvent(QResizeEvent* event) {
@@ -108,7 +162,8 @@ void TrendTyreChart::refresh(const SessionData& data, const QVector<TrendLapBoun
         lastAddedTime_ = it->t;
     }
     prevEndTime_ = endTime;
-    fitAxisToVisibleSeries(yId_, {ids_[0], ids_[1], ids_[2], ids_[3]}, 0.0, 100.0, dynamicY, false);
+    fitAxisToVisibleSeries(yId_, {ids_[0], ids_[1], ids_[2], ids_[3], comparisonIds_[0], comparisonIds_[1],
+                                  comparisonIds_[2], comparisonIds_[3]}, 0.0, 100.0, dynamicY, false);
 
     // A single sample can't draw a line.
     const bool hasData = rows.size() > 1;

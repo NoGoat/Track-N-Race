@@ -82,7 +82,7 @@ function PowerLineChartContent(props: PowerLineProps) {
   const [hiddenSeries, setHiddenSeries] = useSplitLegendState<Record<string, boolean>>({})
   const toggleSeries = useCallback((label: string) => {
     setHiddenSeries(prev => ({ ...prev, [label]: !prev[label] }))
-  }, [])
+  }, [setHiddenSeries])
   const themedSeries = useMemo(() => series.map(item => ({
     ...item,
     color: themeSeriesColor(item.color, isDark),

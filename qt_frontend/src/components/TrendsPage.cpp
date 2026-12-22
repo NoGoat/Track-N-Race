@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <limits>
 
@@ -187,14 +188,11 @@ QVector<TrendPoint> buildLapEndPoints(const QVector<Lap>& laps, const QHash<int,
     return points;
 }
 
-// Tyre samples kept per lap: the line stays live without carrying every
-// damage packet of the session into the chart.
-constexpr int kTyreSamplesPerLap = 40;
 constexpr double kFallbackLapS = 90;
 
-// The combined graph's live tyre wear (or life): a sample taken partway
-// through lap N sits at N - 1 plus the fraction of the lap elapsed, so lap
-// N's closing line is at x = N. The lap in progress is spaced by the
+// The combined graph's live tyre wear (or life), every sample: a sample taken
+// partway through lap N sits at N - 1 plus the fraction of the lap elapsed, so
+// lap N's closing line is at x = N. The lap in progress is spaced by the
 // previous lap's time.
 QVector<TrendPoint> buildTyreSamples(const QVector<Lap>& laps, int firstLap, std::optional<int> currentLap,
                                      const QVector<TrendLapBoundary>& boundaries,
@@ -211,17 +209,9 @@ QVector<TrendPoint> buildTyreSamples(const QVector<Lap>& laps, int firstLap, std
         const bool ended = starts.contains(lap + 1);
         const double end = ended ? starts.value(lap + 1) : kNaN;
         const double duration = ended ? end - start : estimatedLapS;
-        // The newest sample in each slice of the lap stands for it; a binary
-        // search finds it, so the cost does not grow with the packet rate.
-        for (int slice = 1; slice <= kTyreSamplesPerLap; ++slice) {
-            // The lap in progress may run longer than estimated: its last slice is open.
-            const double sliceEnd = slice == kTyreSamplesPerLap
-                ? (ended ? end : std::numeric_limits<double>::infinity())
-                : start + duration * slice / kTyreSamplesPerLap;
-            const qsizetype index = lastBefore(rows, sliceEnd);
-            if (index <= previousIndex || index < 0) continue;
+        const qsizetype stop = ended ? lastBefore(rows, end) + 1 : rows.size();
+        for (qsizetype index = std::max(lastBefore(rows, start) + 1, previousIndex + 1); index < stop; ++index) {
             const double time = rows[index].t;
-            if (time < start) continue;
             previousIndex = index;
             const DamageSample& sample = rows[index];
             TrendPoint point;
@@ -322,7 +312,15 @@ QVector<TrendAxis> combinedAxes(const QVector<TrendPoint>& lapPoints, const QVec
     };
 }
 
-QVector<TrendSeries> combinedSeries(bool showRecharge) {
+// File B's traces behind A's: the colour at the comparison laps' alpha.
+QColor dimmed(QColor color) {
+    color.setAlpha(105);
+    return color;
+}
+
+// `overlay` (B's date) set: file B drawn behind A, its per-lap values riding
+// on A's lap points as channels 3-5.
+QVector<TrendSeries> combinedSeries(bool showRecharge, const QString& overlay = QString()) {
     const TrendColors colors = trendColors();
     // Channels follow the lap points' values: used, recharged, lap time.
     QVector<TrendSeries> series{{QStringLiteral("Used"), colors.used, 1, true, 0, QString()}};
@@ -330,7 +328,33 @@ QVector<TrendSeries> combinedSeries(bool showRecharge) {
     series.push_back({QStringLiteral("Lap time"), colors.lapTime, 0, true, 2, QString()});
     for (int corner = 0; corner < 4; ++corner)
         series.push_back({QString::fromLatin1(kCorners[corner]), cornerColor(corner), 2, false, -1, QString()});
+    if (!overlay.isEmpty()) {
+        const QString suffix = QStringLiteral(" · ") + overlay;
+        series.push_back({QStringLiteral("Used") + suffix, dimmed(colors.used), 1, true, 3, QString()});
+        if (showRecharge)
+            series.push_back({QStringLiteral("Recharged") + suffix, dimmed(colors.recharged), 1, true, 4, QString()});
+        series.push_back({QStringLiteral("Lap time") + suffix, dimmed(colors.lapTime), 0, true, 5, QString()});
+    }
     return series;
+}
+
+// Electron lapStretchMap: a session time in file B lands at the same fraction
+// of A's lap with that number. The last lap of either, with no following
+// line, keeps B's own pace.
+std::function<double(double)> lapStretchMap(const QVector<TrendLapBoundary>& a,
+                                            const QVector<TrendLapBoundary>& b) {
+    return [aStarts = lapStarts(a), b](double time) {
+        const auto next = std::upper_bound(b.cbegin(), b.cend(), time,
+            [](double value, const TrendLapBoundary& boundary) { return value < boundary.sessionTime; });
+        if (next == b.cbegin()) return kNaN;
+        const TrendLapBoundary& lap = *(next - 1);
+        const auto start = aStarts.constFind(lap.lapNum);
+        if (start == aStarts.cend()) return kNaN;
+        const auto end = aStarts.constFind(lap.lapNum + 1);
+        if (next == b.cend() || end == aStarts.cend() || next->sessionTime <= lap.sessionTime)
+            return *start + (time - lap.sessionTime);
+        return *start + (time - lap.sessionTime) * (*end - *start) / (next->sessionTime - lap.sessionTime);
+    };
 }
 
 // Left to right in each lap: the four tyres stacked FL to RR from the
@@ -406,7 +430,7 @@ void TrendsPage::buildCards() {
         cards_[i] = new SummaryCard(QString::fromLatin1(TrendsLayout::statLabel(i)),
                                     QString::fromLatin1(kUnits[i]), density_);
         static_cast<QHBoxLayout*>(layout)->addWidget(cards_[i], 1);
-        cards_[i]->setSecondaryShown(secondary_ != nullptr);
+        cards_[i]->setSecondaryShown(secondary_ != nullptr || background_ != nullptr);
     }
     copySecondaryCards();
 }
@@ -525,7 +549,8 @@ void TrendsPage::buildCharts() {
                 config.discrete = true;
             } else {
                 config.title = combinedTitle(life_);
-                config.series = combinedSeries(chartLayout_ != TrendsChartLayout::CombinedNoRecharge);
+                config.series = combinedSeries(chartLayout_ != TrendsChartLayout::CombinedNoRecharge,
+                                               background_ ? backgroundLabel_ : QString());
             }
             singleChart_ = new TrendChart(config);
             combinedRange_ = makeRangeSelect(bars ? QStringLiteral("Bar graph range") : QStringLiteral("Combined graph range"),
@@ -588,7 +613,7 @@ void TrendsPage::setSecondaryPage(TrendsPage* page) {
     }
     secondary_ = page;
     for (SummaryCard* card : cards_)
-        if (card) card->setSecondaryShown(page != nullptr);
+        if (card) card->setSecondaryShown(page != nullptr || background_ != nullptr);
     if (!page) {
         if (secondaryDivider_) secondaryDivider_->hide();
         return;
@@ -607,11 +632,34 @@ void TrendsPage::setSecondaryPage(TrendsPage* page) {
     copySecondaryCards();
 }
 
+void TrendsPage::setBackgroundPage(TrendsPage* page, const QString& label) {
+    const QString name = label.isEmpty() ? QStringLiteral("Second file") : label;
+    if (background_ == page && (!page || backgroundLabel_ == name)) return;
+    if (background_ != page) {
+        if (background_) {
+            disconnect(background_, nullptr, this, nullptr);
+            background_->deleteLater();
+        }
+        background_ = page;
+        if (page) {
+            page->setParent(this);
+            page->hide();
+            connect(page, &TrendsPage::sourceChanged, this, &TrendsPage::requestRefresh);
+        }
+    }
+    backgroundLabel_ = name;
+    for (SummaryCard* card : cards_)
+        if (card) card->setSecondaryShown(secondary_ != nullptr || background_ != nullptr);
+    // The combined chart names file B's series.
+    buildCharts();
+}
+
 void TrendsPage::copySecondaryCards() {
-    if (!secondary_) return;
+    TrendsPage* other = secondary_ ? secondary_.data() : background_.data();
+    if (!other) return;
     for (int i = 0; i < TrendsLayout::StatCount; ++i) {
         SummaryCard* card = cards_[i];
-        SummaryCard* source = secondary_->cards_[i];
+        SummaryCard* source = other->cards_[i];
         if (card && source) card->setSecondaryValue(source->valueText(), source->valueColor());
     }
 }
@@ -715,12 +763,14 @@ void TrendsPage::changeEvent(QEvent* event) {
     if (tyreChart_) tyreChart_->refreshColors();
     if (singleChart_)
         singleChart_->setSeriesColors(colorsOf(chartLayout_ == TrendsChartLayout::Bars
-            ? barSeries() : combinedSeries(chartLayout_ != TrendsChartLayout::CombinedNoRecharge)));
+            ? barSeries() : combinedSeries(chartLayout_ != TrendsChartLayout::CombinedNoRecharge,
+                                           background_ ? backgroundLabel_ : QString())));
     requestRefresh();
 }
 
 void TrendsPage::requestRefresh() {
     dirty_ = true;
+    emit sourceChanged();
     if (!isVisible()) return;
     PresentationScheduler::instance().request(this, [this] {
         if (dirty_ && isVisible()) { dirty_ = false; refresh(); }
@@ -732,31 +782,31 @@ void TrendsPage::requestRefresh() {
 void TrendsPage::refresh() {
     if (!model_) return;
     const SessionData& data = model_->data();
-
-    // Lap start times of the streamed driver, as the chart axes label them.
-    QVector<TrendLapBoundary> boundaries;
-    boundaries.reserve(data.laps.size() + 1);
-    for (const LapBlock& lap : data.laps) boundaries.push_back({lap.lapNum, lap.startSessionTime});
-    if (data.curLapNum >= 0) boundaries.push_back({data.curLap.lapNum, data.curLap.startSessionTime});
-    std::stable_sort(boundaries.begin(), boundaries.end(),
-        [](const TrendLapBoundary& a, const TrendLapBoundary& b) { return a.sessionTime < b.sessionTime; });
-
-    // Completed laps and the stint boundary arrive as a push whenever they change.
-    const bool haveHistory = history_ && history_->car_idx == driver_;
-    const int stintStart = haveHistory && history_->stint_start_lap > 0 ? history_->stint_start_lap : 1;
-    QVector<Lap> allLaps;
-    if (haveHistory) allLaps = QVector<Lap>(history_->laps.cbegin(), history_->laps.cend());
-    QVector<Lap> stintLaps;
-    for (const Lap& lap : allLaps)
-        if (lap.lap_num >= stintStart) stintLaps.push_back(lap);
+    const Source a = source();
+    const QVector<TrendLapBoundary>& boundaries = a.boundaries;
+    const bool haveHistory = a.haveHistory;
+    const int stintStart = a.stintStart;
+    const QVector<Lap>& allLaps = a.allLaps;
+    const QVector<Lap>& stintLaps = a.stintLaps;
+    const QHash<int, TrendLapMeasure>& measures = a.measures;
     const auto lapsFor = [&](QComboBox* select) -> const QVector<Lap>& {
         return select && select->currentData().toString() == QLatin1String("all") ? allLaps : stintLaps;
     };
-
-    const QHash<int, TrendLapMeasure> measures =
-        measures_ ? trendLapMeasures(*measures_) : QHash<int, TrendLapMeasure>{};
     const SampleRange<DamageSample> damage = data.damage();
     refreshCards(stintLaps, haveHistory ? stintStart : -1, measures);
+
+    // Side-by-side off (Electron TrendPanel's overlay): file B's values from
+    // its hidden page, dimmed behind A's on the same charts; its cards under A's.
+    TrendsPage* const b = background_ && background_->model_ ? background_.data() : nullptr;
+    const Source bSource = b ? b->source() : Source{};
+    if (b) {
+        b->refreshCards(bSource.stintLaps, bSource.haveHistory ? bSource.stintStart : -1, bSource.measures);
+        copySecondaryCards();
+    }
+    const auto bLapsFor = [&](QComboBox* select) -> const QVector<Lap>& {
+        return select && select->currentData().toString() == QLatin1String("all") ? bSource.allLaps : bSource.stintLaps;
+    };
+    const SampleRange<DamageSample> bDamage = b ? b->model_->data().damage() : SampleRange<DamageSample>{};
 
     const bool dynamicTyres = model_->dynamicYAxis(tnr::GraphSection::TyreWear);
     const bool sync = model_->cursorSync();
@@ -764,9 +814,8 @@ void TrendsPage::refresh() {
     const bool secondaryH = model_->secondaryHorizontalCrosshair();
     const TrendColors colors = trendColors();
 
-    if (lapChart_) {
-        // Fastest marks the quickest valid lap among those the graph shows.
-        const QVector<Lap>& laps = lapsFor(lapRange_);
+    // Fastest marks the quickest valid lap among those the graph shows.
+    const auto lapTimePoints = [](const QVector<Lap>& laps, const QVector<TrendLapBoundary>& lapLines) {
         const std::optional<int> shownFastest = fastestValid(laps);
         QVector<TrendPoint> points;
         for (const Lap& lap : laps) {
@@ -776,21 +825,42 @@ void TrendsPage::refresh() {
             point.label = QStringLiteral("Lap %1").arg(lap.lap_num);
             point.invalid = lap.lap_time_ms > 0 && !lap.lap_valid;
             point.fastest = lap.lap_valid && shownFastest && lap.lap_time_ms == *shownFastest;
-            point.lapStart = trendLapStart(boundaries, lap.lap_num);
+            point.lapStart = trendLapStart(lapLines, lap.lap_num);
             points.push_back(point);
         }
-        lapChart_->setData(withGaps(points, embedded_));
+        return points;
+    };
+    if (lapChart_) {
+        lapChart_->setComparison(b ? withGaps(lapTimePoints(bLapsFor(lapRange_), {}), true) : QVector<TrendPoint>{},
+                                 backgroundLabel_);
+        lapChart_->setData(withGaps(lapTimePoints(lapsFor(lapRange_), boundaries), embedded_));
         lapChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (usedChart_) {
+        usedChart_->setComparison(b ? withGaps(energyPoints(true, bLapsFor(usedRange_), bSource.measures, {}), true)
+                                    : QVector<TrendPoint>{}, backgroundLabel_);
         usedChart_->setData(withGaps(energyPoints(true, lapsFor(usedRange_), measures, boundaries), embedded_));
         usedChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (rechargeChart_) {
+        rechargeChart_->setComparison(b ? withGaps(energyPoints(false, bLapsFor(rechargeRange_), bSource.measures, {}), true)
+                                        : QVector<TrendPoint>{}, backgroundLabel_);
         rechargeChart_->setData(withGaps(energyPoints(false, lapsFor(rechargeRange_), measures, boundaries), embedded_));
         rechargeChart_->applyCursorSync(sync, secondaryV, secondaryH);
     }
     if (tyreChart_) {
+        // B's wear placed on A's clock lap by lap, each B lap stretched to A's
+        // lap of the same number.
+        if (b) {
+            const QVector<TrendLapBoundary>& bLines = bSource.boundaries;
+            const QString key = QStringLiteral("%1:%2|%3:%4|%5")
+                .arg(boundaries.size()).arg(boundaries.isEmpty() ? 0.0 : boundaries.last().sessionTime)
+                .arg(bLines.size()).arg(bLines.isEmpty() ? 0.0 : bLines.last().sessionTime)
+                .arg(b->model_->playbackDataRevision());
+            tyreChart_->setComparison(bDamage, lapStretchMap(boundaries, bLines), key);
+        } else {
+            tyreChart_->clearComparison();
+        }
         // Stint Laps start at the Session History stint's first lap, else the
         // model's tyre-change heuristic; All Laps at the first lap.
         const bool all = tyreRange_ && tyreRange_->currentData().toString() == QLatin1String("all");
@@ -808,19 +878,61 @@ void TrendsPage::refresh() {
     if (singleChart_) {
         const bool all = combinedRange_ && combinedRange_->currentData().toString() == QLatin1String("all");
         const QVector<Lap>& laps = all ? allLaps : stintLaps;
+        const QVector<Lap>& bLaps = all ? bSource.allLaps : bSource.stintLaps;
+        // Both files share the scales, so the same lap or value sits at the same place.
         if (chartLayout_ == TrendsChartLayout::Bars) {
             const QVector<TrendPoint> points = buildBarPoints(laps, measures, boundaries, damage, life_);
-            singleChart_->setData(points, {}, barAxes(points, colors.lapTime, dynamicTyres));
+            const QVector<TrendPoint> bPoints = b
+                ? withGaps(buildBarPoints(bLaps, bSource.measures, bSource.boundaries, bDamage, life_), true)
+                : QVector<TrendPoint>{};
+            singleChart_->setComparison(bPoints, backgroundLabel_);
+            singleChart_->setData(points, {}, barAxes(points + bPoints, colors.lapTime, dynamicTyres));
         } else {
             const int firstLap = all ? (allLaps.isEmpty() ? 1 : allLaps.first().lap_num) : stintStart;
-            const QVector<TrendPoint> lapPoints = withGaps(buildLapEndPoints(laps, measures), embedded_);
+            QVector<TrendPoint> lapPoints = withGaps(buildLapEndPoints(laps, measures), embedded_);
             const QVector<TrendPoint> tyrePoints =
                 buildTyreSamples(laps, firstLap, currentLap_, boundaries, damage, life_);
-            singleChart_->setData(tyrePoints, lapPoints,
-                combinedAxes(lapPoints, tyrePoints, chartLayout_ != TrendsChartLayout::CombinedNoRecharge,
-                             colors.lapTime, dynamicTyres));
+            QVector<TrendPoint> bLapPoints, bTyrePoints;
+            if (b) {
+                const int bFirstLap = all ? (bSource.allLaps.isEmpty() ? 1 : bSource.allLaps.first().lap_num)
+                                          : bSource.stintStart;
+                bLapPoints = withGaps(buildLapEndPoints(bLaps, bSource.measures), true);
+                bTyrePoints = buildTyreSamples(bLaps, bFirstLap, b->currentLap_, bSource.boundaries, bDamage, life_);
+            }
+            const QVector<TrendAxis> axes = combinedAxes(lapPoints + bLapPoints, tyrePoints + bTyrePoints,
+                chartLayout_ != TrendsChartLayout::CombinedNoRecharge, colors.lapTime, dynamicTyres);
+            if (b) {
+                // B's per-lap values ride on A's lap points as channels 3-5.
+                QHash<int, QVector<double>> byLap;
+                for (const TrendPoint& point : bLapPoints) byLap.insert(int(std::lround(point.x)), point.values);
+                for (TrendPoint& point : lapPoints)
+                    point.values += byLap.value(int(std::lround(point.x)), QVector<double>(3, kNaN));
+            }
+            singleChart_->setComparison(bTyrePoints, backgroundLabel_);
+            singleChart_->setData(tyrePoints, lapPoints, axes);
         }
     }
+}
+
+TrendsPage::Source TrendsPage::source() const {
+    Source out;
+    if (!model_) return out;
+    const SessionData& data = model_->data();
+    // Lap start times of the streamed driver, as the chart axes label them.
+    out.boundaries.reserve(data.laps.size() + 1);
+    for (const LapBlock& lap : data.laps) out.boundaries.push_back({lap.lapNum, lap.startSessionTime});
+    if (data.curLapNum >= 0) out.boundaries.push_back({data.curLap.lapNum, data.curLap.startSessionTime});
+    std::stable_sort(out.boundaries.begin(), out.boundaries.end(),
+        [](const TrendLapBoundary& a, const TrendLapBoundary& b) { return a.sessionTime < b.sessionTime; });
+
+    // Completed laps and the stint boundary arrive as a push whenever they change.
+    out.haveHistory = history_ && history_->car_idx == driver_;
+    out.stintStart = out.haveHistory && history_->stint_start_lap > 0 ? history_->stint_start_lap : 1;
+    if (out.haveHistory) out.allLaps = QVector<Lap>(history_->laps.cbegin(), history_->laps.cend());
+    for (const Lap& lap : out.allLaps)
+        if (lap.lap_num >= out.stintStart) out.stintLaps.push_back(lap);
+    if (measures_) out.measures = trendLapMeasures(*measures_);
+    return out;
 }
 
 // The summary strip. `stintStart` is -1 while no lap history is known.

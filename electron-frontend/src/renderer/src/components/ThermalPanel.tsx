@@ -6,7 +6,7 @@ import GraphTable, { type GraphTableColumn } from './GraphTable'
 import { useColorFn } from '../lib/cards'
 import type { TyreYAxisGroupState } from '../lib/graphSections'
 import { useChartCoordinates } from '../lib/chartCoordinates'
-import FileTableCards, { type FileTableCard } from './FileTableCards'
+import { SecondaryFigure, type SecondaryFigureValue } from './SecondaryFigure'
 import { useSecondaryCards } from '../lib/secondaryLive'
 import { useSecondaryLapState } from '../lib/chartSplit'
 import { buildLapProgressMap, interpolateTimeAtDistance } from '../lib/lapDelta'
@@ -52,31 +52,44 @@ interface Props {
 // / wear) via the card colour evaluator, so they stay in lockstep with the native
 // recorder and the stat cards.
 
-export const TempRow = memo(function TempRow({ label, value, color, noData, compact, spacious }: {
+export const TempRow = memo(function TempRow({ label, value, color, noData, compact, spacious, secondary }: {
   label: string; value: number; color: string; noData?: boolean; compact?: boolean; spacious?: boolean
+  /** File B's temperature, a size smaller under A's; absent with one file. */
+  secondary?: SecondaryFigureValue
 }) {
   return (
     <div className={`flex justify-between items-center ${compact ? 'py-px' : spacious ? 'py-1' : 'py-0.5'}`}>
       <span className={`text-[var(--text-secondary)] ${compact ? 'text-xs' : spacious ? 'text-base font-medium' : 'text-sm'}`}>{label}</span>
-      <span className={`font-bold tabular-nums ${compact ? 'text-xs' : spacious ? 'text-base font-black' : 'text-sm'}`} style={{ color: noData ? '#4a4a4a' : color }}>
-        {noData ? '—' : `${value}°C`}
+      <span className="flex flex-col items-end">
+        <span className={`font-bold tabular-nums ${compact ? 'text-xs' : spacious ? 'text-base font-black' : 'text-sm'}`} style={{ color: noData ? '#4a4a4a' : color }}>
+          {noData ? '—' : `${value}°C`}
+        </span>
+        {secondary && <SecondaryFigure figure={secondary} density={spacious ? 'normal' : 'compact'} />}
       </span>
     </div>
   )
 })
 
-export const WearBar = memo(function WearBar({ pct, blisters, noData, compact, spacious, isDark = true }: {
+export const WearBar = memo(function WearBar({ pct, blisters, noData, compact, spacious, isDark = true, secondary }: {
   pct: number | null; blisters: number | null; noData?: boolean; compact?: boolean; spacious?: boolean; isDark?: boolean
+  /** File B's wear: a thin bar under A's and its figure under A's; absent with one file. */
+  secondary?: { pct: number | null }
 }) {
   const ramp = useColorFn(null, null, isDark)
   const color = pct !== null ? (ramp('wear', pct) ?? '#888') : '#4a4a4a'
+  const bPct = secondary?.pct ?? null
+  const bColor = bPct !== null ? (ramp('wear', bPct) ?? '#888') : '#4a4a4a'
+  const bText = bPct !== null ? `${bPct.toFixed(1)}%` : '—'
   return (
     <div className={compact ? '' : `${spacious ? 'pt-3' : 'pt-2'} border-t border-[var(--border)]`}>
       {!compact && (
         <div className={`flex justify-between ${spacious ? 'text-xs font-semibold' : 'text-[9px]'} text-[var(--text-secondary)] mb-1.5`}>
           <span>Wear</span>
-          <span style={{ color: noData ? '#4a4a4a' : color }}>
-            {noData || pct === null ? '—' : `${pct.toFixed(1)}%${blisters ? ` · ${blisters}% blisters` : ''}`}
+          <span className="flex flex-col items-end">
+            <span style={{ color: noData ? '#4a4a4a' : color }}>
+              {noData || pct === null ? '—' : `${pct.toFixed(1)}%${blisters ? ` · ${blisters}% blisters` : ''}`}
+            </span>
+            {secondary && <span className="opacity-85" style={{ color: bColor }}>{bText}</span>}
           </span>
         </div>
       )}
@@ -85,9 +98,17 @@ export const WearBar = memo(function WearBar({ pct, blisters, noData, compact, s
           <div className="h-full rounded-full" style={{ width: `${Math.min(pct, 100)}%`, background: color }} />
         )}
       </div>
+      {secondary && (
+        <div className={`w-full bg-[var(--border)] rounded-full overflow-hidden mt-0.5 ${spacious ? 'h-1' : 'h-0.5'}`}>
+          {bPct !== null && <div className="h-full rounded-full" style={{ width: `${Math.min(bPct, 100)}%`, background: bColor }} />}
+        </div>
+      )}
       {compact && (
-        <div className="text-xs tabular-nums mt-0.5" style={{ color: noData ? '#4a4a4a' : color }}>
-          {noData || pct === null ? '—' : `${pct.toFixed(1)}%`}
+        <div className="flex items-baseline gap-1.5 mt-0.5">
+          <span className="text-xs tabular-nums" style={{ color: noData ? '#4a4a4a' : color }}>
+            {noData || pct === null ? '—' : `${pct.toFixed(1)}%`}
+          </span>
+          {secondary && <span className="text-[10px] tabular-nums opacity-85" style={{ color: bColor }}>{bText}</span>}
         </div>
       )}
     </div>
@@ -95,15 +116,21 @@ export const WearBar = memo(function WearBar({ pct, blisters, noData, compact, s
 })
 
 export const WheelCard = memo(function WheelCard({
-  pos, corner, surface, inner, brake, wear, blisters, noData, compact, level, isDark = true, view, history, telemetry, secondaryValues, secondaryLatest,
+  pos, corner, surface, inner, brake, wear, blisters, noData, compact, level, isDark = true, view, history, telemetry, secondaryValues, secondaryLatest, secondaryWear,
 }: {
   pos: string; corner: Corner; surface: number; inner: number; brake: number
   wear: number | null; blisters: number | null; noData?: boolean; compact?: boolean; level?: number; isDark?: boolean
   view?: 'chart' | 'table'; history?: AlignedTable; telemetry?: ColumnView<TelemetryRow>
   /** Table view with a second file: B's surface, inner and brake for a row (Tyre tables 1). */
   secondaryValues?: (sessionTime: number, x: number) => readonly number[] | null
-  /** B's newest surface, inner and brake temperatures, which colour B's figures as A's colour A's. */
+  /**
+   * A second file open: B's newest surface, inner and brake temperatures (null
+   * while B has none), drawn a size smaller under A's at every level and
+   * colouring B's figures in the table view. Absent with one file.
+   */
   secondaryLatest?: { surface: number; inner: number; brake: number } | null
+  /** B's wear, with `secondaryLatest`. */
+  secondaryWear?: number | null
 }) {
   const ramp = useColorFn(null, null, isDark)
   const getTableValues = useCallback((rows: ColumnView<TelemetryRow>, i: number) => [
@@ -147,11 +174,23 @@ export const WheelCard = memo(function WheelCard({
   // The four metrics, in native's Surface/Inner/Brake/Wear order, each with its
   // ramped colour. Temps are integers with °C; wear is an integer percent.
   const noWear = noData || wear === null
+  // File B's figure for one metric; undefined with one file.
+  const hasSecondary = secondaryLatest !== undefined
+  const figureB = (value: number | null | undefined, scale: string, unit: string): SecondaryFigureValue | undefined => {
+    if (!hasSecondary) return undefined
+    return value != null && Number.isFinite(value)
+      ? { value: String(Math.round(value)), unit, color: ramp(scale, value) ?? '#888' }
+      : { value: '—' }
+  }
+  const surfaceFigureB = figureB(secondaryLatest?.surface, 'temp.tyre', '°C')
+  const innerFigureB = figureB(secondaryLatest?.inner, 'temp.tyre', '°C')
+  const brakeFigureB = figureB(secondaryLatest?.brake, 'temp.brake', '°C')
+  const wearFigureB = figureB(secondaryWear, 'wear', '%')
   const metrics = [
-    { label: 'Surface', text: noData ? '—' : `${Math.round(surface)}°C`, color: noData ? '#4a4a4a' : (ramp('temp.tyre', surface) ?? '#888') },
-    { label: 'Inner',   text: noData ? '—' : `${Math.round(inner)}°C`,   color: noData ? '#4a4a4a' : (ramp('temp.tyre', inner) ?? '#888') },
-    { label: 'Brake',   text: noData ? '—' : `${Math.round(brake)}°C`,   color: noData ? '#4a4a4a' : (ramp('temp.brake', brake) ?? '#888') },
-    { label: 'Wear',    text: noWear ? '—' : `${Math.round(wear!)}%`,     color: noWear ? '#4a4a4a' : (ramp('wear', wear!) ?? '#888') },
+    { label: 'Surface', text: noData ? '—' : `${Math.round(surface)}°C`, color: noData ? '#4a4a4a' : (ramp('temp.tyre', surface) ?? '#888'), b: surfaceFigureB },
+    { label: 'Inner',   text: noData ? '—' : `${Math.round(inner)}°C`,   color: noData ? '#4a4a4a' : (ramp('temp.tyre', inner) ?? '#888'), b: innerFigureB },
+    { label: 'Brake',   text: noData ? '—' : `${Math.round(brake)}°C`,   color: noData ? '#4a4a4a' : (ramp('temp.brake', brake) ?? '#888'), b: brakeFigureB },
+    { label: 'Wear',    text: noWear ? '—' : `${Math.round(wear!)}%`,     color: noWear ? '#4a4a4a' : (ramp('wear', wear!) ?? '#888'), b: wearFigureB },
   ]
 
   // ── Compact 1 & 2: the four metrics as one horizontal row (± a name heading) ──
@@ -161,7 +200,10 @@ export const WheelCard = memo(function WheelCard({
         {metrics.map((m, i) => (
           <div key={m.label} className={`flex-1 min-w-0 flex items-baseline justify-between gap-2 px-3 py-1 ${i > 0 ? 'border-l border-[var(--border)]' : ''}`}>
             <span className="text-[9px] uppercase tracking-wide text-[var(--text-secondary)]">{m.label}</span>
-            <span className="text-[11px] font-bold tabular-nums" style={{ color: m.color }}>{m.text}</span>
+            <span className="flex flex-col items-end">
+              <span className="text-[11px] font-bold tabular-nums" style={{ color: m.color }}>{m.text}</span>
+              {m.b && <SecondaryFigure figure={m.b} density="compact" className="[&>span:first-child]:text-[10px]" />}
+            </span>
           </div>
         ))}
       </div>
@@ -191,7 +233,10 @@ export const WheelCard = memo(function WheelCard({
           {metrics.map(m => (
             <span key={m.label} className={`flex items-baseline gap-1 ${showLabels ? 'pl-1.5' : ''}`}>
               {showLabels && <span className="text-[9px] text-[var(--text-secondary)]">{m.label}</span>}
-              <span className="text-[11px] font-bold tabular-nums" style={{ color: m.color }}>{m.text}</span>
+              <span className="flex flex-col items-end">
+                <span className="text-[11px] font-bold tabular-nums" style={{ color: m.color }}>{m.text}</span>
+                {m.b && <SecondaryFigure figure={m.b} density="compact" className="[&>span:first-child]:text-[10px]" />}
+              </span>
             </span>
           ))}
         </div>
@@ -209,12 +254,13 @@ export const WheelCard = memo(function WheelCard({
       <div className={`${isSpacious ? 'text-xs font-black' : 'text-[10px] font-bold'} text-[var(--text-secondary)] uppercase tracking-widest ${labelMb}`}>
         {pos}
       </div>
-      <TempRow label={isSpacious ? "Surface Temp" : "Surface"} value={surface} color={ramp('temp.tyre', surface) ?? '#888'} noData={noData} compact={isCompactCol} spacious={isSpacious} />
-      <TempRow label={isSpacious ? "Inner Temp" : "Inner"}   value={inner}   color={ramp('temp.tyre', inner) ?? '#888'}   noData={noData} compact={isCompactCol} spacious={isSpacious} />
+      <TempRow label={isSpacious ? "Surface Temp" : "Surface"} value={surface} color={ramp('temp.tyre', surface) ?? '#888'} noData={noData} compact={isCompactCol} spacious={isSpacious} secondary={surfaceFigureB} />
+      <TempRow label={isSpacious ? "Inner Temp" : "Inner"}   value={inner}   color={ramp('temp.tyre', inner) ?? '#888'}   noData={noData} compact={isCompactCol} spacious={isSpacious} secondary={innerFigureB} />
       {!isCompactCol && <div className={`${dividerMy} border-t border-[var(--border)]`} />}
-      <TempRow label={isSpacious ? "Brake Temp" : "Brake"}   value={brake}   color={ramp('temp.brake', brake) ?? '#888'}  noData={noData} compact={isCompactCol} spacious={isSpacious} />
+      <TempRow label={isSpacious ? "Brake Temp" : "Brake"}   value={brake}   color={ramp('temp.brake', brake) ?? '#888'}  noData={noData} compact={isCompactCol} spacious={isSpacious} secondary={brakeFigureB} />
       <div className={(isOverviewNormal || isSpacious) && !isCompactCol ? (isSpacious ? 'mt-3' : 'mt-2') : undefined}>
-        <WearBar pct={wear} blisters={blisters} noData={noData} compact={isCompactCol} spacious={isSpacious} isDark={isDark} />
+        <WearBar pct={wear} blisters={blisters} noData={noData} compact={isCompactCol} spacious={isSpacious} isDark={isDark}
+          secondary={hasSecondary ? { pct: secondaryWear != null && Number.isFinite(secondaryWear) ? secondaryWear : null } : undefined} />
       </div>
     </div>
   )
@@ -316,20 +362,24 @@ function useSecondaryPairing(enabled: boolean, windowSeconds: number): Secondary
   }, [enabled, hasSecondary, distanceMode, lap, lapNum, timeline, history])
 }
 
-const ThermalPanel = memo(function ThermalPanel({ latest, damage, telemetry, damageHistory, view, tyreWearMode, thermalGraphs, thermalCards, isDark, tyresLevel = 0, graphViews, cardViews, windowSeconds = 30, yAxis }: Props) {
-  const fullLapMode = useChartCoordinates().allLapsMode
-  // Side-by-side with a second file: the tyre cards become one table (Overview 6),
-  // except corners set to the table view, which pair B's values under A's (Tyre tables 1).
-  const secondary = useSecondaryCards()
-  const pairedTable = secondary !== null && view === 'cards' && CORNERS.some(corner => thermalCards[corner] && cardViews?.[corner] === 'table')
-  const pairing = useSecondaryPairing(pairedTable, windowSeconds)
-  const secondaryValues = useMemo(() => Object.fromEntries(CORNERS.map(corner => [corner, pairing ? (sessionTime: number, x: number) => {
+/** Per corner, B's surface, inner and brake paired with a table-view row (see `useSecondaryPairing`). */
+export function useSecondaryCornerValues(enabled: boolean, windowSeconds: number) {
+  const pairing = useSecondaryPairing(enabled, windowSeconds)
+  return useMemo(() => Object.fromEntries(CORNERS.map(corner => [corner, pairing ? (sessionTime: number, x: number) => {
     const hit = pairing(sessionTime, x)
     if (!hit) return null
     const { rows, index } = hit
     return [rows.num(`tyre_temp_surface_${corner}`, index), rows.num(`tyre_temp_inner_${corner}`, index), rows.num(`brake_temp_${corner}`, index)]
   } : undefined])) as Record<Corner, ((sessionTime: number, x: number) => readonly number[] | null) | undefined>, [pairing])
-  const ramp = useColorFn(null, null, isDark)
+}
+
+const ThermalPanel = memo(function ThermalPanel({ latest, damage, telemetry, damageHistory, view, tyreWearMode, thermalGraphs, thermalCards, isDark, tyresLevel = 0, graphViews, cardViews, windowSeconds = 30, yAxis }: Props) {
+  const fullLapMode = useChartCoordinates().allLapsMode
+  // A second file open: every card level shows B's figures under A's, and
+  // corners in the table view pair B's values under A's (Tyre tables 1).
+  const secondary = useSecondaryCards()
+  const pairedTable = secondary !== null && view === 'cards' && CORNERS.some(corner => thermalCards[corner] && cardViews?.[corner] === 'table')
+  const secondaryValues = useSecondaryCornerValues(pairedTable, windowSeconds)
   const sf = { fl: latest?.tyre_temp_surface_fl ?? 0, fr: latest?.tyre_temp_surface_fr ?? 0, rl: latest?.tyre_temp_surface_rl ?? 0, rr: latest?.tyre_temp_surface_rr ?? 0 }
   const inn = { fl: latest?.tyre_temp_inner_fl   ?? 0, fr: latest?.tyre_temp_inner_fr   ?? 0, rl: latest?.tyre_temp_inner_rl   ?? 0, rr: latest?.tyre_temp_inner_rr   ?? 0 }
   const brk = { fl: latest?.brake_temp_fl        ?? 0, fr: latest?.brake_temp_fr        ?? 0, rl: latest?.brake_temp_rl        ?? 0, rr: latest?.brake_temp_rr        ?? 0 }
@@ -346,76 +396,36 @@ const ThermalPanel = memo(function ThermalPanel({ latest, damage, telemetry, dam
   // stretching them to fill the flex region just spreads the rows apart with gaps.
   const compactCards = view === 'cards'
 
-  // One corner's column of the two-file summary strip: surface, inner and
-  // brake temperature, then wear, each figure in its own colour, as the
-  // one-file cards show them (the tyre and brake temperature ramps and the wear ramp).
-  const summaryCard = (corner: Corner): FileTableCard => {
-    const temps = (row: TelemetryRow | null, wear: number | null | undefined) => {
-      if (!row) return { value: '—' }
-      const part = (value: number | null | undefined, scale: string, suffix: string) =>
-        value != null && Number.isFinite(value)
-          ? { text: `${Math.round(value)}${suffix}`, color: ramp(scale, value) ?? undefined }
-          : { text: '—' }
-      const field = (name: string) => (row as unknown as Record<string, number | undefined>)[name]
-      const parts = [
-        part(field(`tyre_temp_surface_${corner}`), 'temp.tyre', '°'),
-        part(field(`tyre_temp_inner_${corner}`), 'temp.tyre', '°'),
-        part(field(`brake_temp_${corner}`), 'temp.brake', '°'),
-        part(wear, 'wear', '%'),
-      ]
-      return { value: parts.map(p => p.text).join(' '), parts }
-    }
-    return {
-      key: corner, label: CORNER_LABELS[corner],
-      a: temps(latest, damage?.[`tyre_wear_${corner}`]),
-      b: temps(secondary?.latest ?? null, secondary?.damage?.[`tyre_wear_${corner}`]),
-    }
-  }
-
   return (
     <div className={compactCards ? '' : 'h-full'}>
       {view === 'graphs' ? (
         <div className="h-full">
           <TyreTrendCharts telemetry={telemetry} damageHistory={damageHistory} tyreWearMode={tyreWearMode} visibleGraphs={thermalGraphs} isDark={isDark} graphViews={graphViews} windowSeconds={windowSeconds} fastScroll yAxis={yAxis} sectionGroup="overview" />
         </div>
-      ) : secondary && pairedTable ? (
-        // A corner in the table view pairs B's values under A's in each cell;
-        // the other corners keep their summary-strip column.
-        <div className="flex divide-x divide-[var(--border)]">
-          {CORNERS.filter(corner => thermalCards[corner]).map(corner => cardViews?.[corner] === 'table' ? (
-            <WheelCard key={corner} pos={CORNER_LABELS[corner]} corner={corner} surface={sf[corner]} inner={inn[corner]} brake={brk[corner]}
-              wear={damage?.[`tyre_wear_${corner}`] ?? null} blisters={damage?.[`blisters_${corner}`] ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
-              view="table" history={cornerHistory[corner]} telemetry={telemetry} secondaryValues={secondaryValues[corner]}
-              secondaryLatest={secondary.latest ? {
-                surface: secondary.latest[`tyre_temp_surface_${corner}`],
-                inner: secondary.latest[`tyre_temp_inner_${corner}`],
-                brake: secondary.latest[`brake_temp_${corner}`],
-              } : null} />
-          ) : (
-            <div key={corner} className="flex-1 min-w-0">
-              <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={[summaryCard(corner)]} noBorderBottom />
-            </div>
-          ))}
-        </div>
-      ) : secondary ? (
-        <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={CORNERS.filter(corner => thermalCards[corner]).map(summaryCard)} />
       ) : (
         <div className={`flex divide-x divide-[var(--border)] ${compactCards ? '' : 'h-full'}`}>
-          {thermalCards.fl && <WheelCard pos="Front Left" corner="fl" surface={sf.fl}  inner={inn.fl}  brake={brk.fl}
-            wear={damage?.tyre_wear_fl ?? null} blisters={damage?.blisters_fl ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
-            view={cardViews?.fl} history={cornerHistory.fl} telemetry={telemetry} />}
-          {thermalCards.fr && <WheelCard pos="Front Right" corner="fr" surface={sf.fr}  inner={inn.fr}  brake={brk.fr}
-            wear={damage?.tyre_wear_fr ?? null} blisters={damage?.blisters_fr ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
-            view={cardViews?.fr} history={cornerHistory.fr} telemetry={telemetry} />}
-          {thermalCards.rl && <WheelCard pos="Rear Left" corner="rl" surface={sf.rl}  inner={inn.rl}  brake={brk.rl}
-            wear={damage?.tyre_wear_rl ?? null} blisters={damage?.blisters_rl ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
-            view={cardViews?.rl} history={cornerHistory.rl} telemetry={telemetry} />}
-          {thermalCards.rr && <WheelCard pos="Rear Right" corner="rr" surface={sf.rr}  inner={inn.rr}  brake={brk.rr}
-            wear={damage?.tyre_wear_rr ?? null} blisters={damage?.blisters_rr ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
-            view={cardViews?.rr} history={cornerHistory.rr} telemetry={telemetry} />}
+          {CORNERS.filter(corner => thermalCards[corner]).map(corner => (
+            <WheelCard key={corner} pos={CORNER_LABELS[corner]} corner={corner} surface={sf[corner]} inner={inn[corner]} brake={brk[corner]}
+              wear={damage?.[`tyre_wear_${corner}`] ?? null} blisters={damage?.[`blisters_${corner}`] ?? null} noData={!latest} level={tyresLevel} isDark={isDark}
+              view={cardViews?.[corner]} history={cornerHistory[corner]} telemetry={telemetry}
+              secondaryValues={secondaryValues[corner]} {...secondaryCornerProps(secondary, corner)} />
+          ))}
         </div>
       )}
     </div>
   )
 })
+
+/** File B's figures for one corner's card: absent with one file, null values while B has no rows. */
+export function secondaryCornerProps(secondary: { latest: TelemetryRow | null; damage: DamageRow | null } | null, corner: Corner) {
+  if (!secondary) return {}
+  return {
+    secondaryLatest: secondary.latest ? {
+      surface: secondary.latest[`tyre_temp_surface_${corner}`],
+      inner: secondary.latest[`tyre_temp_inner_${corner}`],
+      brake: secondary.latest[`brake_temp_${corner}`],
+    } : null,
+    secondaryWear: secondary.damage?.[`tyre_wear_${corner}`] ?? null,
+  }
+}
 export default ThermalPanel

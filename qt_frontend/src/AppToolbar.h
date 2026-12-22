@@ -65,6 +65,10 @@ public:
     // Electron they stay visible but disabled elsewhere. Trends plots per-lap
     // graphs: no sectors, but its graphs share a tooltip.
     void setChartToolsEnabled(bool sectorBoundaries, bool cursorSync);
+    // Side-by-side Charts (Electron's title-bar toggle): needs a second file
+    // that plays (not compare-only) and a page whose charts split, Trends
+    // included; elsewhere it stays visible but disabled and unchecked.
+    void setFileSplit(bool available, bool enabled);
     // Skip the delta readout's slide in/out (Settings ▸ Reduce Animations).
     void setReduceAnimations(bool on) { reduceAnimations_ = on; }
     void setPlaybackDrivers(const QVector<PlaybackDriverOption>& drivers,
@@ -77,6 +81,10 @@ public:
     // its own drop-down button before Open File, A's in blue and B's in orange.
     // `dateB` empty: no file buttons. `toolTip`: A's file name, a newline, B's.
     void setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip);
+    // Open File (Electron's upload button): what a click opens. `busy`: the
+    // second file is loading, so the button waits.
+    enum class OpenTarget { Recording, SecondFile, None };
+    void setOpenTarget(OpenTarget target, bool busy = false);
 
 signals:
     void pageSelected(int index);
@@ -84,9 +92,11 @@ signals:
     void chartReferenceLapChanged(int lapNum);
     void sectorBoundariesChanged(bool enabled);
     void cursorSyncChanged(bool enabled);
+    void fileSplitChanged(bool enabled);
     void openRecordingRequested();
-    // A file menu is about to open; the owner fills it. `file`: -1 for the
-    // Open File button's, 0 for file A's date button, 1 for file B's.
+    void compareRequested();   // Open File with one recording open
+    // A file date button's menu is about to open; the owner fills it.
+    // `file`: 0 for file A's date button, 1 for file B's.
     void fileMenuAboutToShow(QMenu* menu, int file);
     void editLayoutRequested();
     void settingsRequested();
@@ -124,6 +134,7 @@ private:
     QComboBox*    driverBtn_    = nullptr;   // TNRD V6 playback-only driver selector
     QAction*      driverAct_    = nullptr;
     QComboBox*    referenceLap_ = nullptr;
+    QToolButton*  fileSplitBtn_ = nullptr;
     QToolButton*  sectorBtn_ = nullptr;
     QToolButton*  syncBtn_ = nullptr;
     QAction*      analyzeAct_   = nullptr;   // Analyze-only zoom/pan controls
@@ -149,9 +160,10 @@ private:
     bool          analyzeVisible_ = false;
 
     QAction*  openAct_       = nullptr;   // the Open File button's toolbar slot
-    QToolButton* openBtn_    = nullptr;   // split button: click opens, arrow shows fileMenu_
+    QToolButton* openBtn_    = nullptr;
     QAction*  openRecordingAct_ = nullptr;
-    QMenu*    fileMenu_      = nullptr;
+    OpenTarget openTarget_   = OpenTarget::Recording;
+    bool      openBusy_      = false;
     QString   fileDateA_, fileDateB_;
     QWidget*     filesBox_  = nullptr;   // divider + one date button per file
     QAction*     filesAct_  = nullptr;   // its toolbar slot, shown with two files

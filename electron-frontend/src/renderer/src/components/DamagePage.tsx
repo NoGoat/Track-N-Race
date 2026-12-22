@@ -6,8 +6,8 @@ import carSvgSource from '../assets/car/f1-car-wireframe.svg?raw'
 import type { DensityMode } from '../lib/graphSections'
 import type { DamageRow } from '../types'
 import type { DamageLayout } from '../app/appConfig'
-import FileTableCards, { type FileTableCard, type FileTableValue } from './FileTableCards'
-import { useSecondaryCards } from '../lib/secondaryLive'
+import type { SecondaryFigureValue } from './SecondaryFigure'
+import { useSecondaryLive } from '../lib/secondaryLive'
 
 const missing = '—'
 
@@ -275,14 +275,15 @@ function wearValue(damage: DamageRow | null, key: DamageKey, isDark: boolean): S
   return value === null ? { value: missing } : { value: String(value), unit: '%', color: palette(isDark)[wearSeverity(value)] }
 }
 
-const tableValue = ({ value, unit, color }: StatusValue): FileTableValue => value === missing ? { value: missing } : { value, unit, color }
+const secondaryFigure = ({ value, unit, color }: StatusValue): SecondaryFigureValue => value === missing ? { value: missing } : { value, unit, color }
 
 // The page follows the streamed driver: the player live, the driver selector's car in
 // V6 playback. Everything comes from the latest damage row.
 export default memo(function DamagePage({ isDark, compact, visible }: { isDark: boolean; compact: DensityMode; visible: DamageLayout }) {
   const damage = useTelemetryStore(s => s.damage)
-  // Side-by-side with a second file (Damage 9): B's newest damage row at its moment on the playhead.
-  const secondary = useSecondaryCards()
+  // Both cars whenever a second file is open (Damage 9), whatever Side-by-side
+  // Charts is set to: B's newest damage row at its moment on the playhead.
+  const secondary = useSecondaryLive()
   const { t } = useLabels()
   const colors = palette(isDark)
   const pctText = (v: number | null) => v === null ? missing : String(v)
@@ -300,42 +301,41 @@ export default memo(function DamagePage({ isDark, compact, visible }: { isDark: 
   const statusCards = shownStatus.map(card => ({ ...card, ...statusA[card.id] }))
   const wearTiles = WEAR_TILES.filter(tile => visible.wearTiles[tile.id])
 
+  // A second file open: each card shows B's figure a size smaller under A's.
+  const statusB = secondary ? statusValues(secondary.damage, isDark) : null
+  const statusRow = statusCards.length > 0 && <div className="shrink-0 flex divide-x divide-[var(--border)] border-b border-[var(--border)]">
+    {statusCards.map(card => <StatCard key={card.id} label={card.label} value={card.value} unit={card.value === missing ? undefined : card.unit}
+      textColor={card.color} sub={compact === 'spacious' ? card.sub : undefined} compact={compact}
+      secondary={statusB ? secondaryFigure(statusB[card.id]) : undefined} />)}
+  </div>
+  // One row of Overview stat cards, laid out like the Overview stats row.
+  const wearRow = wearTiles.length > 0 && <div className="shrink-0 flex divide-x divide-[var(--border)] border-t border-[var(--border)]" aria-label="Power unit and gearbox wear">
+    {wearTiles.map(tile => {
+      const value = num(damage, tile.key)
+      return <StatCard key={tile.key} label={`${tile.name} (Wear)`} value={pctText(value)} unit={value === null ? undefined : '%'}
+        textColor={value === null ? undefined : colors[wearSeverity(value)]} compact={compact}
+        secondary={secondary ? secondaryFigure(wearValue(secondary.damage, tile.key, isDark)) : undefined} />
+    })}
+  </div>
+
   if (secondary) {
-    const statusB = statusValues(secondary.damage, isDark)
-    const statusTable: FileTableCard[] = shownStatus.map(card => ({
-      key: card.id, label: card.label, a: tableValue(statusA[card.id]), b: tableValue(statusB[card.id]),
-    }))
-    const wearTable: FileTableCard[] = wearTiles.map(tile => ({
-      key: tile.id, label: `${tile.name} (Wear)`,
-      a: tableValue(wearValue(damage, tile.key, isDark)), b: tableValue(wearValue(secondary.damage, tile.key, isDark)),
-    }))
     return <div className="h-full min-h-0 overflow-hidden bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col">
-      <FileTableCards cards={statusTable} />
+      {statusRow}
       <div className="flex-1 min-h-0 flex divide-x divide-[var(--border)]">
         <FileHalf scope="damage-car-a" date={secondary.dateA} colorVar="--file-a"
           damage={damage} isDark={isDark} showDiagram={visible.showDiagram} />
         <FileHalf scope="damage-car-b" date={secondary.dateB} colorVar="--file-b"
           damage={secondary.damage} isDark={isDark} showDiagram={visible.showDiagram} />
       </div>
-      {wearTable.length > 0 && <div className="shrink-0 border-t border-[var(--border)] [&>div]:border-b-0"><FileTableCards cards={wearTable} /></div>}
+      {wearRow}
     </div>
   }
 
   return <div className="h-full min-h-0 overflow-hidden bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col">
-    {statusCards.length > 0 && <div className="shrink-0 flex divide-x divide-[var(--border)] border-b border-[var(--border)]">
-      {statusCards.map(card => <StatCard key={card.id} label={card.label} value={card.value} unit={card.value === missing ? undefined : card.unit}
-        textColor={card.color} sub={compact === 'spacious' ? card.sub : undefined} compact={compact} />)}
-    </div>}
+    {statusRow}
     {visible.showDiagram ? <div className="flex-1 min-h-0 px-3 pt-3 pb-2" aria-label="Car damage">
       <CarDiagram damage={damage} isDark={isDark} />
     </div> : <div className="flex-1 min-h-0" />}
-    {/* One row of Overview stat cards, laid out like the Overview stats row. */}
-    {wearTiles.length > 0 && <div className="shrink-0 flex divide-x divide-[var(--border)] border-t border-[var(--border)]" aria-label="Power unit and gearbox wear">
-      {wearTiles.map(tile => {
-        const value = num(damage, tile.key)
-        return <StatCard key={tile.key} label={`${tile.name} (Wear)`} value={pctText(value)} unit={value === null ? undefined : '%'}
-          textColor={value === null ? undefined : colors[wearSeverity(value)]} compact={compact} />
-      })}
-    </div>}
+    {wearRow}
   </div>
 })

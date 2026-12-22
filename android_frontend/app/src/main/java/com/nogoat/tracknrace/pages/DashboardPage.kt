@@ -828,7 +828,10 @@ private fun RaceGrid(
 
 // ── Tyres ───────────────────────────────────────────────────────────────────
 
-/** Each corner's wear, then its surface temperature in the colour of its window. */
+/**
+ * Each corner's wear, then its surface temperature in the colour of its
+ * window; below, its brake temperature.
+ */
 @Composable
 private fun TyreRow(frame: DashboardFrameState, modifier: Modifier, b: DashboardFrameState? = null) {
     val c = LocalDashPalette.current
@@ -843,6 +846,13 @@ private fun TyreRow(frame: DashboardFrameState, modifier: Modifier, b: Dashboard
                         add(if (wear == null) ReadoutRun("–", c.dis) else ReadoutRun("$wear%", c.hi))
                         if (surface > 0) add(ReadoutRun(" $surface°", tyreTemperatureColor(c, surface), bold = false, scale = 12f / 14f))
                     }
+                }
+                Live(BLine, Modifier.fillMaxWidth()) {
+                    val brake = frame.brakeTemp(corner)
+                    listOf(
+                        if (brake > 0) ReadoutRun("B $brake°", brakeTemperatureColor(c, brake), bold = false)
+                        else ReadoutRun("B –", c.dis, bold = false),
+                    )
                 }
                 if (b != null) {
                     Live(BLine, Modifier.fillMaxWidth()) {
@@ -1820,10 +1830,12 @@ private class DashboardFrameState(initialHot: HotTelemetry) {
         private set
     private val surfaces = Array(4) { mutableIntStateOf(0) }
     private val inners = Array(4) { mutableIntStateOf(0) }
+    private val brakes = Array(4) { mutableIntStateOf(0) }
     private val wears = Array(4) { mutableStateOf<Int?>(null) }
 
     fun surface(corner: Int): Int = surfaces[corner].intValue
     fun inner(corner: Int): Int = inners[corner].intValue
+    fun brakeTemp(corner: Int): Int = brakes[corner].intValue
     fun wear(corner: Int): Int? = wears[corner].value
 
     var cold by mutableStateOf(DashboardColdState())
@@ -1913,6 +1925,10 @@ private class DashboardFrameState(initialHot: HotTelemetry) {
             inners[1].intValue = hot.tyreInnerFr
             inners[2].intValue = hot.tyreInnerRl
             inners[3].intValue = hot.tyreInnerRr
+            brakes[0].intValue = hot.brakeFl
+            brakes[1].intValue = hot.brakeFr
+            brakes[2].intValue = hot.brakeRl
+            brakes[3].intValue = hot.brakeRr
             lastHot = hot
         }
         if (latestCold !== lastCold) {
@@ -2188,6 +2204,13 @@ private fun tyreTemperatureColor(c: DashPalette, value: Int): Color = when {
     value < 80 -> c.cold
     value <= 105 -> c.gain
     value <= 120 -> c.caution
+    else -> c.loss
+}
+
+// The library's temp.brake ramp (CardColors.cpp).
+private fun brakeTemperatureColor(c: DashPalette, value: Int): Color = when {
+    value < 200 -> c.gain
+    value < 600 -> c.caution
     else -> c.loss
 }
 

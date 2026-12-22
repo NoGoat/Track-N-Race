@@ -706,7 +706,54 @@ export interface PlaybackLapBlocksMsg {
   analysisDrivers?: AnalysisDriverLapCatalog[]
 }
 
+// Live lap facts from the engine's lap tracker (tnrp/LapTracker.h): sent when
+// they change, and after a rewind, a reset or a host restore.
+export interface LapStateLap {
+  lap: number
+  start: number
+  end?: number | null
+  time_ms?: number | null
+  valid: boolean
+  from_start: boolean
+}
+
+export interface LapStateMsg {
+  type: 'lap_state'
+  session_time: number
+  tracking: boolean
+  lap_num?: number | null
+  lap_start?: number | null
+  laps: LapStateLap[]
+  /** Fastest valid lap. */
+  fastest_lap?: number | null
+  fastest_ms?: number | null
+  /** Track distances (m) where sectors 1 and 2 end. */
+  sector_ends: Array<number | null>
+  stint_start?: number | null
+  fuel_upper_limit?: number | null
+}
+
+// The live lap's gap to the reference (fastest valid) lap, after each lap row.
+export interface LiveDeltaMsg {
+  type: 'live_delta'
+  session_time: number
+  available: boolean
+  lap_num?: number | null
+  reference_lap?: number | null
+  delta_s?: number | null
+  sectors_s: Array<number | null>
+}
+
+// A live rewind (flashback): every row after session_time is gone.
+export interface TruncateAfterMsg {
+  type: 'truncate_after'
+  session_time: number
+}
+
 export type GatewayMsg =
+  | LapStateMsg
+  | LiveDeltaMsg
+  | TruncateAfterMsg
   | TelemetryRow
   | MotionRow
   | MotionExRow
@@ -1004,6 +1051,7 @@ declare global {
       setStreaming: (enabled: boolean, driverIndex: number, longMask?: number, longSeconds?: number) => void
       setLapHistoryCar: (carIdx: number) => void
       setFocusDriver: (driverIndex: number) => void
+      setRowMask: (rowMask: number) => void
       onBatch: (callback: (message: SecondaryStreamMessage) => void) => () => void
       lapHistory: (lapNum: number, rowTypeMask: number, driverIndex: number, v6Types?: number[]) => Promise<{
         lapNum: number; startSessionTime: number; endSessionTime: number; rowTypeMask: number; history: Uint8Array

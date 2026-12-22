@@ -8,12 +8,12 @@ export interface FileHeaderCell {
 }
 
 /**
- * File B's live rows at its moment on the lap-synced playhead, for the table
- * cards (Cards 5): the cards run the same resolvers on these that they run on
- * file A's latest rows. Present only while side-by-side is on.
+ * File B's live rows at its moment on the lap-synced playhead, for the cards:
+ * they run the same resolvers on these that they run on file A's latest rows.
+ * Present whenever B is shown.
  */
 export interface SecondaryLiveRows {
-  /** Side-by-side is on: the table cards show both files. Off, only the Tyres rack does. */
+  /** Side-by-side charts are on. The cards show both files either way. */
   split: boolean
   dateA: string
   dateB: string
@@ -35,10 +35,9 @@ export function useSecondaryLive(): SecondaryLiveRows | null {
   return useContext(SecondaryLiveContext)
 }
 
-/** B's rows for the table cards: only while side-by-side is on. */
+/** B's rows for the cards, whenever B is shown, side-by-side charts on or off. */
 export function useSecondaryCards(): SecondaryLiveRows | null {
-  const live = useContext(SecondaryLiveContext)
-  return live?.split ? live : null
+  return useContext(SecondaryLiveContext)
 }
 
 /** File A's own header cell (date, driver, "race · 71 laps"), for the rack with one file or live. */

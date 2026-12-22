@@ -113,7 +113,7 @@ final class RecorderViewModel: ObservableObject {
 
     /// Called when editing ends, so a half-typed number never becomes the limit.
     func commitDiscardSeconds() {
-        bridge.setDiscardRuleIndex(discardRuleIndex, seconds: Int(discardSecondsText) ?? bridge.discardSeconds)
+        bridge.setDiscardRule(discardRuleIndex, seconds: Int(discardSecondsText) ?? bridge.discardSeconds)
         discardSecondsText = String(bridge.discardSeconds)
     }
 }

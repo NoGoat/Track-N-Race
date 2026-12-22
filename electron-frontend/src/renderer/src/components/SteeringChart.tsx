@@ -36,7 +36,7 @@ function SteeringChartContent({ isDark, view = 'chart', windowSeconds = 30 }: Pr
   const [hiddenSeries, setHiddenSeries] = useSplitLegendState<Record<string, boolean>>({})
   const toggleSeries = useCallback((label: string) => {
     setHiddenSeries(prev => ({ ...prev, [label]: !prev[label] }))
-  }, [])
+  }, [setHiddenSeries])
   const chartSeries = useMemo(() => SERIES.map(series => ({
     ...series,
     color: colorSteer,

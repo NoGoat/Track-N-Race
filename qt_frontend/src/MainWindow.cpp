@@ -103,6 +103,7 @@
 #include <QKeySequence>
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -270,6 +271,18 @@ MainWindow::MainWindow(QWidget* parent)
         settings.value("ui/toolbarShowLabels", false).toBool(), this);
     addToolBar(Qt::TopToolBarArea, toolbar_);
     toolbar_->setReduceAnimations(reduceAnimations());
+    // Side-by-side Charts (Electron's Columns2 toggle, off by default): file
+    // B's charts beside A's, or B drawn behind A on the same charts.
+    fileSplitEnabled_ = settings.value("ui/fileSplitEnabled", false).toBool();
+    connect(toolbar_, &AppToolbar::fileSplitChanged, this, [this](bool on) {
+        if (fileSplitEnabled_ == on) return;
+        fileSplitEnabled_ = on;
+        settings.setValue("ui/fileSplitEnabled", on);
+        applyMergedTimeline();
+        applySecondaryPages();
+        schedulePlaybackDataRequirements();
+        scheduleUiRefresh();
+    });
     // QMainWindow draws its own separator line between the toolbar area and the
     // central widget — a different element from QToolBar's own borders; keep it
     // suppressed so no stray line shows under the toolbar.
@@ -520,39 +533,22 @@ MainWindow::MainWindow(QWidget* parent)
     // File A's laps decide the timeline too (a new file A, another driver).
     connect(playback_, &PlaybackController::lapCatalogInstalled, this, &MainWindow::applyMergedTimeline);
     // B's chart halves follow B's playhead, and A's chart settings.
+    // As A's playhead: only the page on screen takes B's rows; the others
+    // catch up when shown (catchUpSecondaryPage).
     connect(secondaryPlayback_, &SecondaryPlayback::updated, this, [this] {
-        const float t = secondaryPlayback_->time();
-        auto ptr = [](const auto& row) { return row ? &*row : nullptr; };
-        if (overviewPage_) {
-            overviewPage_->setSecondaryTime(t);
-            overviewPage_->setSecondaryRows(ptr(secondaryPlayback_->telemetry()), ptr(secondaryPlayback_->status()),
-                                            ptr(secondaryPlayback_->lap()), ptr(secondaryPlayback_->damage()));
-        }
-        if (sessionPage_)
-            sessionPage_->updateSecondary(ptr(secondaryPlayback_->session()), ptr(secondaryPlayback_->timing()),
-                                          ptr(secondaryPlayback_->participants()), ptr(secondaryPlayback_->positions()));
-        if (damagePage_) damagePage_->updateSecondary(ptr(secondaryPlayback_->damage()));
-        if (trendsPageB_) {
-            if (const auto& timing = secondaryPlayback_->timing()) trendsPageB_->setDriver(timing->player_idx);
-            if (const auto& history = secondaryPlayback_->lapHistory()) trendsPageB_->setLapHistory(*history);
-            if (const auto& measures = secondaryPlayback_->lapMeasures()) trendsPageB_->setLapMeasures(*measures);
-            trendsPageB_->update(ptr(secondaryPlayback_->status()), ptr(secondaryPlayback_->tyreSets()),
-                                 ptr(secondaryPlayback_->lap()));
-            trendsPageB_->setCurrentTime(t);
-        }
-        if (tyresPage_) tyresPage_->updateSecondary(ptr(secondaryPlayback_->tyreSets()), ptr(secondaryPlayback_->telemetry()),
-                                                    ptr(secondaryPlayback_->damage()));
+        uint32_t changed = secondaryPlayback_->takeChanged();
         if (standingsPage_ && standingsPage_->shownFile() == 1) {
             dirtyTiming_ = dirtyRacePanel_ = true;
             scheduleUiRefresh();
         }
-        if (inputPage_) inputPage_->setSecondaryTime(t);
-        if (powerPage_) {
-            powerPage_->setSecondaryTime(t);
-            powerPage_->updateSecondary(ptr(secondaryPlayback_->status()));
+        if (!renderingActive_) {
+            secondaryStalePages_ = ~0u;
+            return;
         }
-        if (miscPage_) miscPage_->setSecondaryTime(t);
-        if (tyresPage_) tyresPage_->setSecondaryTime(t);
+        const uint32_t page = 1u << currentPage_;
+        if (secondaryStalePages_ & page) changed = SecondaryPlayback::kAllChanged;
+        secondaryStalePages_ = ~page;
+        feedSecondaryPage(changed);
     });
     connect(model_, &SessionModel::chartConfigurationChanged, this, [this] {
         if (playback_->mergedTimeline()) secondaryPlayback_->model()->copyChartConfiguration(*model_);
@@ -620,9 +616,9 @@ MainWindow::MainWindow(QWidget* parent)
     auto* ol = new QVBoxLayout(loadingOverlay_);
     ol->setAlignment(Qt::AlignCenter);
     ol->setSpacing(12);
-    auto* loadingLabel = new QLabel("Loading recording…", loadingOverlay_);
-    loadingLabel->setAlignment(Qt::AlignCenter);
-    ol->addWidget(loadingLabel);
+    loadingLabel_ = new QLabel("Loading recording…", loadingOverlay_);
+    loadingLabel_->setAlignment(Qt::AlignCenter);
+    ol->addWidget(loadingLabel_);
     auto* spinner = new QProgressBar(loadingOverlay_);
     spinner->setRange(0, 0);
     spinner->setFixedWidth(300);
@@ -663,11 +659,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(analyzePage_, &AnalysisPage::dataRequirementsChanged,
             this, &MainWindow::updatePlaybackDataRequirements);
     connect(toolbar_, &AppToolbar::pageSelected, this, [this](int i) {
-        const Page previousPage = currentPage_;
         currentPage_ = static_cast<Page>(i);   // refresh the newly-shown page from any pending data
-        if (previousPage == Strategy && currentPage_ != Strategy && inPlayback_ &&
-            playback_ && playback_->tnrdVersion() == QStringLiteral("TNRD_V6"))
-            playbackSparseRebuildPending_ = true;
         if (currentPage_ == Overview || currentPage_ == Tyres) dirtyTyres_ = true;
         if (currentPage_ == Trends) dirtyTrends_ = true;
         if (currentPage_ == Damage) dirtyDamage_ = true;
@@ -682,8 +674,10 @@ MainWindow::MainWindow(QWidget* parent)
                                       currentPage_ == Tyres;
         // Trends plots per-lap graphs: no sectors, but its graphs share a tooltip.
         toolbar_->setChartToolsEnabled(sectorBoundaries, sectorBoundaries || currentPage_ == Trends);
+        updateFileSplitTool();
         // The Trends page claims the streamed driver's lap history while shown.
         syncTrendsDriver();
+        catchUpSecondaryPage();
         // Return from the click handler before pruning/requesting history or
         // rebuilding the newly visible page.  This lets the tab selection paint
         // immediately and collapses rapid tab changes onto the final page.
@@ -698,23 +692,25 @@ MainWindow::MainWindow(QWidget* parent)
         rememberDialogDirectory(path);
         offerRecordingFile(path);
     });
+    connect(toolbar_, &AppToolbar::compareRequested, this, &MainWindow::compareWithRecording);
     connect(toolbar_, &AppToolbar::fileMenuAboutToShow, this, &MainWindow::fillFileMenu);
     connect(secondaryFile_, &SecondaryFile::stateChanged, this, &MainWindow::refreshFileButton);
+    connect(secondaryFile_, &SecondaryFile::stateChanged, this, &MainWindow::updateLoadingOverlay);
     connect(new QShortcut(QKeySequence::Open, this), &QShortcut::activated,
             toolbar_, &AppToolbar::openRecordingRequested);
     connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), this), &QShortcut::activated,
             this, &MainWindow::compareWithRecording);
 
     connect(playback_, &PlaybackController::loadingStarted, this, [this] {
-        loadingOverlay_->setGeometry(container_->rect());
-        loadingOverlay_->raise();
-        loadingOverlay_->show();
+        recordingLoading_ = true;
+        updateLoadingOverlay();
     });
 
     connect(playback_, &PlaybackController::loadFailed, this, [this](const QString& reason) {
         pendingSecondaryPath_.clear();
         qWarning("[open] load failed — surfacing 'Load Failed' dialog (see [player]/[tnrd] logs above)");
-        loadingOverlay_->hide();
+        recordingLoading_ = false;
+        updateLoadingOverlay();
         QMessageBox::critical(
             this, "Load Failed",
             QStringLiteral("Could not open the recording file.\n\n") +
@@ -725,7 +721,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(playback_, &PlaybackController::entered, this,
             [this](const tnrp::HeaderRow& hdr, float currentTime) {
-        loadingOverlay_->hide();
+        recordingLoading_ = false;
+        updateLoadingOverlay();
         inPlayback_ = true;
         // The catalog (and with it the events list) arrives after this.
         streamedEvents_.clear();
@@ -733,12 +730,11 @@ MainWindow::MainWindow(QWidget* parent)
         playbackEventCount_ = 0;
         dirtyEvents_ = true;
         refreshSafetyCarBanner();
-        playbackPatchMerger_.clear();
+        recordRows_.clear();
         newParticipantsRoster_ = true;   // the recording brings its own grid
         playerStatusDrsAvailable_ = true;
         allStatusDrsAvailable_.clear();
         playbackDriverRestricted_ = false;
-        playbackSparseRebuildPending_ = false;
         strategyRebuilding_ = false;
         resetPlaybackDriverSelection();
         // Resolve labels against the recorded clip's presentation format
@@ -819,12 +815,11 @@ MainWindow::MainWindow(QWidget* parent)
         playbackSeekInstalling_ = true;   // waiting-flush: drop old-cursor rows
         if (seekOverlay_) seekOverlay_->arm();
         playbackSeekGeneration_ = generation;
-        playbackPatchMerger_.clear();
+        recordRows_.clear();
         // Strategy rebuilds asynchronously after the seek installs; keep the
         // old snapshot visible with the plans marked as recalculating.
         strategyRebuilding_ = true;
         dirtyStrategy_ = true; scheduleUiRefresh();
-        qInfo("[strategy-trace] seekStarted id=%llu", static_cast<unsigned long long>(generation));   // TEMP
     });
     connect(playback_, &PlaybackController::historyInstalled, this, [this](uint64_t generation) {
         if (!playbackSeekInstalling_ || generation != playbackSeekGeneration_) return;
@@ -832,13 +827,6 @@ MainWindow::MainWindow(QWidget* parent)
         // new cursor's rows held since the flush are released in engine order.
         QVector<SeekReplayItem> replay;
         replay.swap(playbackSeekReplay_);
-        {   // TEMP strategy trace
-            int strategyRows = 0;
-            for (const SeekReplayItem& item : replay)
-                if (!item.binary) strategyRows += int(item.data.count("\"type\":\"strategy\""));
-            qInfo("[strategy-trace] historyInstalled id=%llu replay=%lld strategyRowsInReplay=%d",
-                  static_cast<unsigned long long>(generation), static_cast<long long>(replay.size()), strategyRows);
-        }
         resetSeekGate();
         for (const SeekReplayItem& item : replay) {
             if (item.binary) onEngineBinary(item.data);
@@ -908,12 +896,11 @@ MainWindow::MainWindow(QWidget* parent)
         model_->setPlaybackMode(false);
         syncTrendsDriver();
         resetSeekGate();
-        playbackPatchMerger_.clear();
+        recordRows_.clear();
         newParticipantsRoster_ = true;   // live rows bring their own grid
         playerStatusDrsAvailable_ = true;
         allStatusDrsAvailable_.clear();
         playbackDriverRestricted_ = false;
-        playbackSparseRebuildPending_ = false;
         strategyRebuilding_ = false;
         dirtyStrategy_ = true;
         titleSessionType_ = -1;
@@ -937,10 +924,6 @@ MainWindow::MainWindow(QWidget* parent)
         if (flush && flush->authoritativeSeek && playbackSeekInstalling_ &&
             flush->requestId == playbackSeekGeneration_)
             playbackSeekFlushReceived_ = true;
-        if (flush) qInfo("[strategy-trace] seekFlush id=%llu authoritative=%d installing=%d expected=%llu received=%d",   // TEMP
-                         static_cast<unsigned long long>(flush->requestId), int(flush->authoritativeSeek),
-                         int(playbackSeekInstalling_), static_cast<unsigned long long>(playbackSeekGeneration_),
-                         int(playbackSeekFlushReceived_));
         if (playback_) playback_->handleSeekFlush(flush);
     });
     connect(engineSink_, &EngineSink::pairStateReady, this,
@@ -1248,6 +1231,7 @@ void MainWindow::setRenderingActive(bool on) {
                 default: break;
             }
         }
+        catchUpSecondaryPage();
         flushUiRefresh();
     } else {
         // Pause presentation only. Do not zero the engine requirements: doing so
@@ -1725,6 +1709,7 @@ void MainWindow::resetAdditionalDiagnostics() {
 
 void MainWindow::setAdditionalLoggingEnabled(bool on) {
     const bool changed = additionalLoggingEnabled() != on;
+    additionalLogging_ = on;
     settings.setValue("debug/additionalLogging", on);
     if (engine_) engine_->setDiagnosticsEnabled(on);
     if (!diagnosticTimer_) return;
@@ -2623,39 +2608,12 @@ void MainWindow::onEngineRow(const QByteArray& json) {
     // EngineSink coalesces cold/control traffic into JSONL. Process each row in
     // order while retaining only one GUI callback for the whole producer burst.
     if (json.contains('\n')) {
-        QList<QByteArray> rows;
         qsizetype offset = 0;
         while (offset < json.size()) {
             qsizetype end = json.indexOf('\n', offset);
             if (end < 0) end = json.size();
-            if (end > offset) rows.push_back(json.mid(offset, end - offset));
+            if (end > offset) onEngineRow(json.mid(offset, end - offset));
             offset = end + 1;
-        }
-        // V6 all_status/timing/positions patches feed only latest-state
-        // tables and the map. When the GUI falls behind, a burst carries many
-        // of them (one per driver per field group); decoding and routing each
-        // re-serialises the whole 22-car state, which froze Standings. Fold
-        // superseded patches into the merger's state and fully decode only
-        // the last patch of each type in the burst.
-        QList<QByteArray> latestType(rows.size());
-        QHash<QByteArray, qsizetype> lastOfType;
-        if (inPlayback_) {
-            for (qsizetype i = 0; i < rows.size(); ++i) {
-                latestType[i] = playbackLatestStatePatchType(rows[i]);
-                if (!latestType[i].isNull()) lastOfType.insert(latestType[i], i);
-            }
-        }
-        for (qsizetype i = 0; i < rows.size(); ++i) {
-            if (!latestType[i].isNull() && lastOfType.value(latestType[i]) != i &&
-                inPlayback_ && !playbackSeekInstalling_) {
-                if (additionalLoggingEnabled()) {
-                    ++diagnosticJsonRows_;
-                    diagnosticJsonBytes_ += static_cast<quint64>(rows[i].size());
-                }
-                playbackPatchMerger_.mergeOnly(rows[i]);
-                continue;
-            }
-            onEngineRow(rows[i]);
         }
         return;
     }
@@ -2700,26 +2658,16 @@ void MainWindow::onEngineRow(const QByteArray& json) {
 
     if (inPlayback_ && playbackSeekInstalling_ &&
         type != "protocol_status" && type != "protocol_warning") {
-        if (type == "strategy")   // TEMP strategy trace
-            qInfo("[strategy-trace] strategy row at seek gate: %s",
-                  playbackSeekFlushReceived_ ? "buffered" : "DROPPED (before flush)");
         if (playbackSeekFlushReceived_) bufferSeekReplay(json, false);
         return;
     }
 
-    std::optional<PlaybackDecodedRow> playbackDecoded;
-    std::optional<tnrp::AnyRow> parsed;
-    const QJsonObject* sparseObject = nullptr;
-    if (inPlayback_) {
-        playbackDecoded = playbackPatchMerger_.decode(json);
-        if (!playbackDecoded) return;
-        if (playbackDecoded->sparse)
-            sparseObject = &playbackDecoded->normalizedObject;
-    } else {
-        parsed = tnrp::parseRow(std::string_view(json.constData(), (size_t)json.size()));
-        if (!parsed) return;
-    }
-    tnrp::AnyRow& row = inPlayback_ ? playbackDecoded->row : *parsed;
+    if (handleLapRow(type, json)) return;
+
+    std::optional<tnrp::AnyRow> parsed =
+        tnrp::parseRow(std::string_view(json.constData(), (size_t)json.size()));
+    if (!parsed) return;
+    tnrp::AnyRow& row = *parsed;
 
     // Track the active packet format so UI labels resolve through the library's
     // i18n catalog (tnr::Labels). The engine emits protocol_status on connect and
@@ -2759,27 +2707,14 @@ void MainWindow::onEngineRow(const QByteArray& json) {
         if (!inPlayback_) return;
     }
 
-    // Strategy's in-engine reducer deliberately requests complete compatibility
-    // rows even when V6 sparse output is enabled. They are reducer inputs, not a
-    // truthful frontend projection: allowing them into the Qt caches would turn
-    // unavailable private values into zero while this page is open. The derived
-    // strategy row and shared/public rows still flow normally.
-    if (inPlayback_ && currentPage_ == Strategy && playback_ &&
-        playback_->tnrdVersion() == QStringLiteral("TNRD_V6") && !sparseObject &&
-        (std::holds_alternative<TelemetryRow>(row) ||
-         std::holds_alternative<StatusRow>(row) ||
-         std::holds_alternative<DamageRow>(row) ||
-         std::holds_alternative<AllStatusRow>(row) ||
-         std::holds_alternative<tnrp::TyreSetsRow>(row)))
-        return;
-
     // The same typed path serves live and playback. In playback, histories are
     // bounded by SessionModel and authoritative seeks replace them atomically.
-    routeLiveRow(row, sparseObject);
+    routeLiveRow(row);
 }
 
-// Hot 60 Hz rows (telemetry/motion/motion_ex/positions) as one packed batch —
-// decoded straight into typed structs, no JSON anywhere on this path.
+// The sampled families as records (tag 6), live and in playback — decoded
+// straight into typed structs, no JSON anywhere on this path. Each record holds
+// its family's whole state; per-car records update their car in the tables.
 void MainWindow::onEngineBinary(const QByteArray& batch) {
     if (additionalLoggingEnabled()) {
         ++diagnosticBinaryCallbacks_;
@@ -2795,34 +2730,57 @@ void MainWindow::onEngineBinary(const QByteArray& batch) {
     // panel update per packed record made catch-up batches monopolise the GUI
     // thread without changing anything the user could see.
     std::optional<TelemetryRow> latestTelemetry;
-    std::optional<PositionsRow> latestPositions;
+    bool timingChanged = false;
+    bool allStatusChanged = false;
+    bool positionsChanged = false;
     if (model_) model_->beginIngestBatch();
-    tnrp::bin::decodeBatch(reinterpret_cast<const uint8_t*>(batch.constData()),
-                           (size_t)batch.size(),
-                           [this, &latestTelemetry, &latestPositions](auto&& decoded) {
-        tnrp::AnyRow row(std::move(decoded));
-        ingestForModel(row);
-        if (const auto* telemetry = std::get_if<TelemetryRow>(&row))
-            latestTelemetry = *telemetry;
-        else if (const auto* positions = std::get_if<PositionsRow>(&row))
-            latestPositions = *positions;
+    tnrp::bin::forEachRecord(reinterpret_cast<const uint8_t*>(batch.constData()),
+                             (size_t)batch.size(),
+                             [&](const tnrp::bin::Record& record) {
+        auto row = recordRows_.apply(record);
+        switch (record.rowType) {
+            case 7: timingChanged = true; return;
+            case 9: allStatusChanged = true; return;
+            case 13: positionsChanged = true; return;
+            default: break;
+        }
+        if (!row) return;
+        if (auto* telemetry = std::get_if<TelemetryRow>(&*row)) {
+            // Every sample enters SessionModel; the panels need only the
+            // newest of a producer burst.
+            ingestForModel(*row);
+            latestTelemetry = std::move(*telemetry);
+        } else if (std::holds_alternative<MotionRow>(*row) ||
+                   std::holds_alternative<MotionExRow>(*row)) {
+            ingestForModel(*row);
+        } else {
+            if (std::holds_alternative<StatusRow>(*row))
+                playerStatusDrsAvailable_ = recordRows_.has(2, "drs_allowed");
+            routeLiveRow(*row);
+        }
     });
+    recordRows_.endBatch();
     if (model_) model_->endIngestBatch();
     if (latestTelemetry) emitLiveData(*latestTelemetry);
-    if (latestPositions) emitLiveData(*latestPositions);
+    if (timingChanged) routeLiveRow(recordRows_.timing());
+    if (allStatusChanged) {
+        allStatusDrsAvailable_.clear();
+        for (const auto& car : recordRows_.allStatus().cars)
+            if (recordRows_.carHas(car.idx, "drs_allowed")) allStatusDrsAvailable_.insert(car.idx);
+        routeLiveRow(recordRows_.allStatus());
+    }
+    if (positionsChanged) routeLiveRow(recordRows_.positions());
 }
 
 // Shared tail of the live paths: panels + SessionModel.
-void MainWindow::routeLiveRow(const tnrp::AnyRow& row,
-                              const QJsonObject* sparseObject) {
-    emitLiveData(row, sparseObject);
+void MainWindow::routeLiveRow(const tnrp::AnyRow& row) {
+    emitLiveData(row);
     ingestForModel(row);
 }
 
 // ── Live data extraction → signals ─────────────────────────────────────────
 
-void MainWindow::emitLiveData(const tnrp::AnyRow& row,
-                              const QJsonObject* sparseObject) {
+void MainWindow::emitLiveData(const tnrp::AnyRow& row) {
     // Every packet that carries the header session_time drives the toolbar timer.
     const float st = tnrp::rowSessionTime(row);
     if (st >= 0.0f && toolbar_) toolbar_->updateSessionTimer(st);
@@ -2832,8 +2790,6 @@ void MainWindow::emitLiveData(const tnrp::AnyRow& row,
         lastPlayerTelemetryData = *tel;
         dirtyTyres_ = true; scheduleUiRefresh();
     } else if (const auto* status = std::get_if<StatusRow>(&row)) {
-        playerStatusDrsAvailable_ = playbackFieldAvailable(
-            sparseObject, "drs_allowed");
         if (overviewPage_) overviewPage_->onStatus(*status);
         lastPlayerStatusData = *status;
         dirtyRacePanel_ = true; dirtyPower_ = true; dirtyTrends_ = true; scheduleUiRefresh();
@@ -2969,19 +2925,10 @@ void MainWindow::emitLiveData(const tnrp::AnyRow& row,
         }
         dirtyTiming_ = true; dirtyTrackMapParticipants_ = true; scheduleUiRefresh();
     } else if (const auto* as = std::get_if<AllStatusRow>(&row)) {
-        allStatusDrsAvailable_.clear();
-        const QHash<int, QJsonObject> sparseCars =
-            sparseObject ? playbackCarsByIndex(*sparseObject) : QHash<int, QJsonObject>{};
-        for (const AllStatusCar& car : as->cars)
-            if (!sparseObject ||
-                sparseCars.value(car.idx).contains(QLatin1String("drs_allowed")))
-                allStatusDrsAvailable_.insert(car.idx);
         lastAllStatusData = *as;
         dirtyTiming_ = true; scheduleUiRefresh();
     } else if (const auto* strategy = std::get_if<tnrp::StrategySnapshotRow>(&row)) {
         lastStrategyData = *strategy;
-        if (strategyRebuilding_)   // TEMP strategy trace
-            qInfo("[strategy-trace] strategy row received state=%s lap=%d", strategy->state.c_str(), strategy->lap_num);
         strategyRebuilding_ = false;
         dirtyStrategy_ = true; scheduleUiRefresh();
     } else if (const auto* fl = std::get_if<tnrp::FastestLapRow>(&row)) {
@@ -3142,15 +3089,11 @@ void MainWindow::flushUiRefresh() {
     }
 }
 
-// Routes a parsed row into the lap-aware SessionModel. Shared by the live UDP
-// path and (for completeness) any streamed source. The model — not the chart —
-// owns chart state; the chart re-queries the model on its change signals.
-// A backward jump in session time is an in-game flashback/rewind or the clock
-// reset at a race start: drop only the samples newer than it and keep the rest
-// (not a full reset, which wiped all live data). The 0.2 s guard matches the
-// recording side's.
+// The engine's truncate_after: an in-game flashback/rewind or the clock reset
+// at a race start. Drop only the samples newer than it and keep the rest (not
+// a full reset, which wiped all live data).
 void MainWindow::rewindLiveClock(float sessionTime) {
-    if (inPlayback_ || !(sessionTime < model_->data().latestTime - 0.2f)) return;
+    if (inPlayback_) return;
     std::erase_if(streamedEvents_, [sessionTime](const tnrp::RaceEventRow& e) {
         return e.session_time > sessionTime;
     });
@@ -3158,17 +3101,32 @@ void MainWindow::rewindLiveClock(float sessionTime) {
     model_->truncateAfter(sessionTime);
 }
 
+bool MainWindow::handleLapRow(std::string_view type, const QByteArray& json) {
+    const std::string_view text(json.constData(), static_cast<size_t>(json.size()));
+    if (type == "lap_state") {
+        tnrp::LapStateRow state;
+        if (model_ && !glz::read<glz::opts{.error_on_unknown_keys = false}>(state, text))
+            model_->applyLapState(state);
+        return true;
+    }
+    if (type == "truncate_after") {
+        constexpr std::string_view key = "\"session_time\":";
+        const size_t at = text.find(key);
+        if (at != std::string_view::npos && model_) {
+            const float target = std::strtof(json.constData() + at + key.size(), nullptr);
+            if (std::isfinite(target) && target >= 0.0f) rewindLiveClock(target);
+        }
+        return true;
+    }
+    // Qt shows no live delta.
+    return type == "live_delta";
+}
+
+// Routes a parsed row into the lap-aware SessionModel. The model — not the
+// chart — owns chart state; the chart re-queries the model on its change signals.
 void MainWindow::ingestForModel(const tnrp::AnyRow& row) {
     if (!model_) return;
-    if (const auto* ev = std::get_if<tnrp::RaceEventRow>(&row)) {
-        // Electron never applies live-rewind mutation to playback. A delayed
-        // pre-seek row must not truncate the immutable playback lap catalog.
-        if (!inPlayback_ && ev->code == "FLBK" && ev->flashback_session_time &&
-            std::isfinite(*ev->flashback_session_time) && *ev->flashback_session_time >= 0.0f)
-            model_->truncateAfter(*ev->flashback_session_time);
-    }
-    else if (const auto* t = std::get_if<TelemetryRow>(&row)) {
-        rewindLiveClock(t->session_time);
+    if (const auto* t = std::get_if<TelemetryRow>(&row)) {
         model_->onTelemetry(t->session_time, playbackNumber(t->speed_kph),
                             playbackNumber(t->rpm), playbackNumber(t->gear),
                             t->throttle, t->brake, (float)t->steering);
@@ -3201,10 +3159,6 @@ void MainWindow::ingestForModel(const tnrp::AnyRow& row) {
                          (float)d->tyre_wear_fl, (float)d->tyre_wear_fr,
                          (float)d->tyre_wear_rl, (float)d->tyre_wear_rr);
     else if (const auto* l = std::get_if<LapRow>(&row)) {
-        // Lap rows stream on every page, telemetry only where it is charted: a
-        // page without telemetry (Misc) would otherwise miss the race start's
-        // clock reset and keep the formation lap under the race's times.
-        rewindLiveClock(l->session_time);
         const int sessionType = lastSessionData ? lastSessionData->session_type : 0;
         model_->onLap(l->lap_num, l->current_lap_ms, l->last_lap_ms, l->lap_invalid,
                       l->driver_status, sessionType >= 1 && sessionType <= 14,
@@ -3398,14 +3352,13 @@ void MainWindow::updatePlaybackDataRequirements() {
     playback_->setDataRequirements(stream, history, windowSeconds,
                                    std::move(v6Types), std::move(v6HistoryTypes));
     // File B's half shows the same windows, so its flushes reach as far back.
-    if (secondaryPlayback_) secondaryPlayback_->setHistory(history, windowSeconds < 0.0f ? -1.0f : windowSeconds);
+    if (secondaryPlayback_) {
+        secondaryPlayback_->setHistory(history, windowSeconds < 0.0f ? -1.0f : windowSeconds);
+        // B's half of a page reads the families A's does.
+        secondaryPlayback_->setRowMask(stream | history);
+    }
 
     if (!inPlayback_) return;
-    if (playbackSparseRebuildPending_) {
-        playbackSparseRebuildPending_ = false;
-        playback_->rebuildCurrentCursor();
-        return;
-    }
     QSet<int> requestedLaps;
     const LapBlock* currentLap = model_->data().currentLapAt(playback_->currentTime());
     if (currentPage_ == Analyze && analyzePage_) {
@@ -3426,6 +3379,14 @@ void MainWindow::updatePlaybackDataRequirements() {
         if (chartWindowIsDistance(window) && currentLap &&
             !model_->playbackLapCovered(currentLap->lapNum, lapMask))
             requestedLaps.insert(currentLap->lapNum);
+        // Side-by-side off: B's lap with A's lap number plays behind Current Lap
+        // and the time windows; a time window reaches back into B's lap before it.
+        if (model_->secondaryBackground() && currentLap &&
+            (window == ChartWindow::CurrentLap || chartWindowIsTime(window))) {
+            requestedLaps.insert(kSecondaryReferenceLapBase + currentLap->lapNum);
+            if (chartWindowIsTime(window) && currentLap->lapNum > 1)
+                requestedLaps.insert(kSecondaryReferenceLapBase + currentLap->lapNum - 1);
+        }
         int lap = 0;
         if (window == ChartWindow::SelectedLap) lap = model_->referenceLap(section);
         else if (window == ChartWindow::FastestLap) lap = model_->data().fastestLapNum;
@@ -3450,11 +3411,16 @@ void MainWindow::updatePlaybackDataRequirements() {
 
 // ── Second recording (file B) ───────────────────────────────────────────────
 
-// Open File's menu (Load 1): Open, Compare With / Replace File B, and with two
-// files open each file, Swap and Close File B (Files 9); then recent recordings.
+// A file date button's menu (Files 9): what the file is, then Open or Replace,
+// Swap, Close File B and the recent recordings.
 void MainWindow::fillFileMenu(QMenu* menu, int file) {
     const QString pathA = inPlayback_ && playback_ ? playback_->loadedPath() : QString();
     const bool twoFiles = secondaryFile_->isOpen();
+    // Breeze's monochrome glyphs, tinted to the menu text as the toolbar's are.
+    auto icon = [menu](const char* name) {
+        return adaptThemeIcon(QIcon::fromTheme(QLatin1String(name)),
+                              menu->palette().color(QPalette::WindowText), QIcon());
+    };
     // Recordings to compare with: recent ones other than the open files.
     auto addRecent = [this, menu, &pathA] {
         if (pathA.isEmpty()) return;
@@ -3479,28 +3445,20 @@ void MainWindow::fillFileMenu(QMenu* menu, int file) {
         }
         menu->setToolTipsVisible(true);
     };
-    auto addCompare = [this, menu, &pathA, twoFiles] {
-        QAction* compare = menu->addAction(QIcon::fromTheme(QStringLiteral("view-split-left-right")),
+    auto addCompare = [this, menu, &pathA, twoFiles, &icon] {
+        QAction* compare = menu->addAction(icon("view-split-left-right"),
                                            twoFiles ? (filesSwapped() ? QStringLiteral("Replace File A…\tCtrl+Shift+O")
                                                                       : QStringLiteral("Replace File B…\tCtrl+Shift+O"))
                                                     : QStringLiteral("Compare With Recording…\tCtrl+Shift+O"),
                                            this, &MainWindow::compareWithRecording);
         compare->setEnabled(!pathA.isEmpty() && !secondaryFile_->isLoading());
     };
-    auto addSwap = [this, menu] {
-        menu->addAction(QIcon::fromTheme(QStringLiteral("exchange-positions")), QStringLiteral("Swap A and B"),
+    auto addSwap = [this, menu, &icon] {
+        menu->addAction(icon("exchange-positions"), QStringLiteral("Swap A and B"),
                         this, &MainWindow::swapFiles);
     };
 
-    // Open File (File button 4): opening and comparing; each file's own
-    // actions sit in its date button's menu.
-    if (file < 0 || !twoFiles) {
-        menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), QStringLiteral("Open Recording…\tCtrl+O"),
-                        toolbar_, &AppToolbar::openRecordingRequested);
-        addCompare();
-        addRecent();
-        return;
-    }
+    if (!twoFiles) return;
 
     // A file's date button: what the file is (Grand Prix · session, and the
     // driver it follows), then what applies to it. The buttons are in label
@@ -3521,7 +3479,10 @@ void MainWindow::fillFileMenu(QMenu* menu, int file) {
     {
         const auto& participants = fileB ? secondaryPlayback_->participants() : lastParticipantsData;
         const auto& timing = fileB ? secondaryPlayback_->timing() : lastTimingData;
+        // B's lap row always streams; its timing only on pages that show it.
+        const auto* lapB = fileB && secondaryPlayback_->lap() ? &*secondaryPlayback_->lap() : nullptr;
         const int followed = !fileB && selectedPlaybackDriverIndex_ >= 0 ? selectedPlaybackDriverIndex_
+                           : lapB && lapB->player_idx >= 0 ? lapB->player_idx
                            : timing ? timing->player_idx : -1;
         if (participants && followed >= 0)
             for (const tnrp::Driver& entry : participants->drivers)
@@ -3545,14 +3506,14 @@ void MainWindow::fillFileMenu(QMenu* menu, int file) {
     menu->addSeparator();
 
     if (!fileB) {
-        menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), QStringLiteral("Open Recording…\tCtrl+O"),
+        menu->addAction(icon("document-open"), QStringLiteral("Open Recording…\tCtrl+O"),
                         toolbar_, &AppToolbar::openRecordingRequested);
         addSwap();
         return;
     }
     addCompare();
     addSwap();
-    menu->addAction(QIcon::fromTheme(QStringLiteral("window-close")), QStringLiteral("Close File %1").arg(letter),
+    menu->addAction(icon("window-close"), QStringLiteral("Close File %1").arg(letter),
                     secondaryFile_, &SecondaryFile::close);
     addRecent();
 }
@@ -3626,12 +3587,32 @@ void MainWindow::reloadSwapped() {
     playback_->load(pathB);
 }
 
+// Electron's loading scrim: over the whole window while the recording or the
+// second file is being read.
+void MainWindow::updateLoadingOverlay() {
+    if (!loadingOverlay_ || !loadingLabel_ || !container_) return;
+    const bool secondLoading = secondaryFile_ && secondaryFile_->isLoading();
+    if (!recordingLoading_ && !secondLoading) {
+        loadingOverlay_->hide();
+        return;
+    }
+    loadingLabel_->setText(recordingLoading_ ? QStringLiteral("Loading recording…")
+                                             : QStringLiteral("Loading second file…"));
+    loadingOverlay_->setGeometry(container_->rect());
+    loadingOverlay_->raise();
+    loadingOverlay_->show();
+}
+
 void MainWindow::refreshFileButton() {
     if (!toolbar_) return;
     const QString nameA = inPlayback_ && playback_ ? QFileInfo(playback_->loadedPath()).fileName() : QString();
-    if (!secondaryFile_ || !secondaryFile_->isOpen()) {
-        toolbar_->setFileDates({}, {}, secondaryFile_ && secondaryFile_->isLoading()
-                                           ? QStringLiteral("Loading the second file…") : QString());
+    const bool twoFiles = secondaryFile_ && secondaryFile_->isOpen();
+    toolbar_->setOpenTarget(nameA.isEmpty() ? AppToolbar::OpenTarget::Recording
+                            : twoFiles      ? AppToolbar::OpenTarget::None
+                                            : AppToolbar::OpenTarget::SecondFile,
+                            secondaryFile_ && secondaryFile_->isLoading());
+    if (!twoFiles) {
+        toolbar_->setFileDates({}, {}, {});
         return;
     }
     const auto [dateA, dateB] = tnrp::fileDateLabels(nameA.toStdString(), secondaryFile_->filename().toStdString());
@@ -3721,7 +3702,8 @@ void MainWindow::applyMergedTimeline() {
         if (playbackSessionType_ > 0) a.session_type = playbackSessionType_;
         if (catalog->sessionType > 0) b.session_type = catalog->sessionType;
         if (!a.laps.empty() && !b.laps.empty()) {
-            auto built = tnrp::buildMergedLapTimeline(a, b);
+            // B behind A on the same charts: A's laps set the pace.
+            auto built = tnrp::buildMergedLapTimeline(a, b, !fileSplitEnabled_);
             if (!built.segments.empty()) timeline = std::move(built);
         }
     }
@@ -3746,89 +3728,222 @@ void MainWindow::applyMergedTimeline() {
     if (!timeline && !had) return;
     playback_->setMergedTimeline(timeline);
     secondaryPlayback_->setEnabled(timeline.has_value());
-    // Charts 1: every telemetry chart gets file B's half while both play.
-    SessionModel* modelB = timeline ? secondaryPlayback_->model() : nullptr;
+    applySecondaryPages();
+}
+
+// File B's place on every page while both files play, by the merged timeline
+// and the Side-by-side Charts toggle.
+void MainWindow::applySecondaryPages() {
+    if (!playback_ || !secondaryPlayback_) return;
+    const auto catalog = secondaryFile_ ? secondaryFile_->catalog() : nullptr;
+    const auto& timeline = playback_->mergedTimeline();
+    SessionModel* modelB = timeline && secondaryFile_ ? secondaryPlayback_->model() : nullptr;
     if (modelB) modelB->copyChartConfiguration(*model_);
     // A race file A against a non-race file B: B never plays. It sits at its
     // final frame, which the Session, Damage, Standings and Tyres pages show;
     // the chart pages and their cards stay file A's alone.
-    SessionModel* chartModelB = timeline && timeline->compare_only == "b" ? nullptr : modelB;
-    // Its laps are then Selected laps on file A's charts instead.
-    if (timeline && timeline->compare_only == "b" && catalog && modelB) {
+    const bool compareOnly = modelB && timeline->compare_only == "b";
+    // Charts 1, side-by-side on: every telemetry chart gets file B's half. Off
+    // (Electron's default): B's lap is drawn behind A's on the same charts.
+    // Either way, and compared only, the cards show B under A.
+    const bool split = modelB && !compareOnly && fileSplitEnabled_;
+    const bool background = modelB && !compareOnly && !fileSplitEnabled_;
+    SessionModel* chartModelB = split ? modelB : nullptr;
+    QString dateA, dateB;
+    if (modelB) {
         const auto dates = tnrp::fileDateLabels(QFileInfo(playback_->loadedPath()).fileName().toStdString(),
                                                 secondaryFile_->filename().toStdString());
-        model_->setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow>(catalog, &catalog->laps),
-                                      QString::fromStdString(dates.second), modelB);
-    } else {
-        model_->setSecondaryReference(nullptr, {}, nullptr);
+        dateA = QString::fromStdString(dates.first);
+        dateB = QString::fromStdString(dates.second);
     }
+    // B's laps are Selected laps on file A's charts unless they sit beside them.
+    if ((compareOnly || background) && catalog) {
+        model_->setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow>(catalog, &catalog->laps),
+                                      dateA, dateB, modelB);
+    } else {
+        model_->setSecondaryReference(nullptr, {}, {}, nullptr);
+    }
+    model_->setSecondaryBackground(background && catalog);
+    // The tyre corner tables pair A's rows with B's at the same lap-synced moment.
+    const auto bTimeForA = [this](float aTime) -> std::optional<float> {
+        if (!playback_) return std::nullopt;
+        const auto& merged = playback_->mergedTimeline();
+        if (!merged || merged->segments.empty()) return std::nullopt;
+        const std::optional<double> at = tnrp::mergedTimeForA(*merged, aTime);
+        if (!at) return std::nullopt;
+        return tnrp::mergedPositionAt(*merged, *at).b.time;
+    };
+    const auto tableTimeB = modelB ? std::function<std::optional<float>(float)>(bTimeForA)
+                                   : std::function<std::optional<float>(float)>();
     if (overviewPage_) {
         overviewPage_->setSecondaryModel(chartModelB);
-        overviewPage_->setSecondaryCardsShown(chartModelB != nullptr);
+        overviewPage_->setSecondaryCardsShown(modelB != nullptr);
+        overviewPage_->setSecondaryTableSource(modelB, tableTimeB);
     }
     if (sessionPage_) sessionPage_->setSecondaryShown(modelB != nullptr);
+    // The Damage page shows both cars whenever B is open, as Session does.
     if (damagePage_) {
-        if (modelB) {
-            const auto [dateA, dateB] = tnrp::fileDateLabels(QFileInfo(playback_->loadedPath()).fileName().toStdString(),
-                                                             secondaryFile_->filename().toStdString());
-            damagePage_->setSecondaryShown(true, QString::fromStdString(dateA), QString::fromStdString(dateB));
-        } else {
-            damagePage_->setSecondaryShown(false);
-        }
+        if (modelB) damagePage_->setSecondaryShown(true, dateA, dateB);
+        else damagePage_->setSecondaryShown(false);
     }
-    if (chartModelB && !trendsPageB_) {
-        trendsPageB_ = new TrendsPage(chartModelB);
-        trendsPageB_->setChartLayout(trendsPage_->chartLayout());
-        trendsPageB_->setPlaybackMode(true, secondaryPlayback_->time());
-        trendsPageB_->setTyreLifeMode(trendsPage_->tyreLifeMode());
-        // Trends 6: B's charts beside A's under A's cards, which show B's values too.
-        trendsPage_->setSecondaryPage(trendsPageB_);
-    } else if (!chartModelB && trendsPageB_) {
-        trendsPageB_ = nullptr;
-        trendsPage_->setSecondaryPage(nullptr);
+    if (trendsPage_) {
+        const auto newPageB = [&] {
+            auto* page = new TrendsPage(modelB);
+            page->setChartLayout(trendsPage_->chartLayout());
+            page->setPlaybackMode(true, secondaryPlayback_->time());
+            page->setTyreLifeMode(trendsPage_->tyreLifeMode());
+            return page;
+        };
+        if (split) {
+            if (!trendsPage_->secondaryPage()) {
+                trendsPageB_ = nullptr;
+                trendsPage_->setBackgroundPage(nullptr, {});
+                trendsPageB_ = newPageB();
+                // Trends 6: B's charts beside A's under A's cards, which show B's values too.
+                trendsPage_->setSecondaryPage(trendsPageB_);
+                feedTrendsPageB(SecondaryPlayback::kAllChanged);
+            }
+        } else if (background) {
+            if (!trendsPage_->backgroundPage()) {
+                trendsPageB_ = nullptr;
+                trendsPage_->setSecondaryPage(nullptr);
+                trendsPageB_ = newPageB();
+                trendsPage_->setBackgroundPage(trendsPageB_, dateB);
+                feedTrendsPageB(SecondaryPlayback::kAllChanged);
+            } else {
+                trendsPage_->setBackgroundPage(trendsPage_->backgroundPage(), dateB);
+            }
+        } else {
+            trendsPageB_ = nullptr;
+            trendsPage_->setSecondaryPage(nullptr);
+            trendsPage_->setBackgroundPage(nullptr, {});
+        }
     }
     if (standingsPage_) {
         QString labelA, labelB;
         if (modelB) {
-            const QString nameA = QFileInfo(playback_->loadedPath()).fileName();
-            const auto [dateA, dateB] = tnrp::fileDateLabels(nameA.toStdString(), secondaryFile_->filename().toStdString());
-            const auto label = [](const std::string& date, const QString& file) {
+            const auto label = [](const QString& date, const QString& file) {
                 const std::string session = tnrp::recordingSessionLabel(file.toStdString());
-                QString text = date.empty() ? file : QString::fromStdString(date);
+                QString text = date.isEmpty() ? file : date;
                 if (!session.empty()) text += QStringLiteral(" · ") + QString::fromStdString(session);
                 return text;
             };
-            labelA = label(dateA, nameA);
+            labelA = label(dateA, QFileInfo(playback_->loadedPath()).fileName());
             labelB = label(dateB, secondaryFile_->filename());
         }
         standingsPage_->setFileTabs(labelA, labelB);
     }
     if (tyresPage_) {
-        if (modelB) {
-            const auto [dateA, dateB] = tnrp::fileDateLabels(QFileInfo(playback_->loadedPath()).fileName().toStdString(),
-                                                             secondaryFile_->filename().toStdString());
-            tyresPage_->setSecondaryShown(true, QString::fromStdString(dateA), QString::fromStdString(dateB));
-        } else {
-            tyresPage_->setSecondaryShown(false);
-        }
+        // The sets and the cards always show both files.
+        if (modelB) tyresPage_->setSecondaryShown(true, dateA, dateB);
+        else tyresPage_->setSecondaryShown(false);
     }
     if (inputPage_) inputPage_->setSecondaryModel(chartModelB);
     if (powerPage_) {
         powerPage_->setSecondaryModel(chartModelB);
-        powerPage_->setSecondaryCardsShown(chartModelB != nullptr);
+        powerPage_->setSecondaryCardsShown(modelB != nullptr);
     }
     if (miscPage_) miscPage_->setSecondaryModel(chartModelB);
-    if (tyresPage_) {
-        // The corner tables pair A's rows with B's at the same lap-synced moment.
-        auto bTimeForA = [this](float aTime) -> std::optional<float> {
-            if (!playback_) return std::nullopt;
-            const auto& merged = playback_->mergedTimeline();
-            if (!merged || merged->segments.empty()) return std::nullopt;
-            const std::optional<double> at = tnrp::mergedTimeForA(*merged, aTime);
-            if (!at) return std::nullopt;
-            return tnrp::mergedPositionAt(*merged, *at).b.time;
-        };
-        tyresPage_->setSecondaryModel(modelB, modelB ? std::function<std::optional<float>(float)>(bTimeForA)
-                                                     : std::function<std::optional<float>(float)>());
+    // B's tyre graphs sit beside A's unless B is drawn behind them.
+    if (tyresPage_) tyresPage_->setSecondaryModel(modelB, tableTimeB, !background);
+    updateFileSplitTool();
+    // B's cards and halves may be new: every page takes all of B's rows again.
+    secondaryStalePages_ = ~0u;
+    catchUpSecondaryPage();
+}
+
+// Side-by-side Charts applies with file B open, unless B is compared only
+// (its charts never show), on the chart pages and Trends.
+void MainWindow::updateFileSplitTool() {
+    if (!toolbar_) return;
+    bool available = false;
+    if (playback_) {
+        const auto& timeline = playback_->mergedTimeline();
+        available = timeline && timeline->compare_only != "b";
     }
+    switch (currentPage_) {
+    case Overview: case Input: case Misc: case Power: case Tyres: case Trends: break;
+    default: available = false;
+    }
+    toolbar_->setFileSplit(available, fileSplitEnabled_);
+}
+
+// File B's Trends page (beside A's or drawn behind it) reads B's latest rows:
+// those `changed` names (SecondaryPlayback::takeChanged).
+void MainWindow::feedTrendsPageB(uint32_t changed) {
+    if (!trendsPageB_ || !secondaryPlayback_) return;
+    auto ptr = [](const auto& row) { return row ? &*row : nullptr; };
+    const auto has = [changed](uint32_t bits) { return (changed & bits) != 0; };
+    // B's lap row (the followed car's) always streams; its timing only on pages that show it.
+    const int driver = trendsPageB_->driver();
+    if (const auto& lap = secondaryPlayback_->lap(); lap && lap->player_idx >= 0) trendsPageB_->setDriver(lap->player_idx);
+    else if (const auto& timing = secondaryPlayback_->timing()) trendsPageB_->setDriver(timing->player_idx);
+    // Another driver forgets the laps it held.
+    if (has(SecondaryPlayback::kLapTrendsChanged) || trendsPageB_->driver() != driver) {
+        if (const auto& history = secondaryPlayback_->lapHistory()) trendsPageB_->setLapHistory(*history);
+        if (const auto& measures = secondaryPlayback_->lapMeasures()) trendsPageB_->setLapMeasures(*measures);
+    }
+    if (has((1u << 2) | (1u << 4) | (1u << 10)))
+        trendsPageB_->update(ptr(secondaryPlayback_->status()), ptr(secondaryPlayback_->tyreSets()),
+                             ptr(secondaryPlayback_->lap()));
+    trendsPageB_->setCurrentTime(secondaryPlayback_->time());
+}
+
+// File B's rows into the page on screen, and B's playhead. The cards take
+// B's newest rows every time (a layout change rebuilds them empty); the
+// costlier feeds only what `changed` names (SecondaryPlayback::takeChanged).
+void MainWindow::feedSecondaryPage(uint32_t changed) {
+    if (!secondaryPlayback_) return;
+    const SecondaryPlayback& b = *secondaryPlayback_;
+    auto ptr = [](const auto& row) { return row ? &*row : nullptr; };
+    const auto has = [changed](uint32_t bits) { return (changed & bits) != 0; };
+    constexpr uint32_t damage = 1u << 3, participants = 1u << 8, positions = 1u << 13;
+    const float t = b.time();
+    switch (currentPage_) {
+    case Overview:
+        if (!overviewPage_) break;
+        overviewPage_->setSecondaryTime(t);
+        overviewPage_->setSecondaryRows(ptr(b.telemetry()), ptr(b.status()), ptr(b.lap()), ptr(b.damage()));
+        break;
+    case Session:
+        // B's map rebuilds its drivers and cars from each one it is given.
+        if (sessionPage_)
+            sessionPage_->updateSecondary(ptr(b.session()), ptr(b.timing()),
+                                          has(participants) ? ptr(b.participants()) : nullptr,
+                                          has(positions) ? ptr(b.positions()) : nullptr);
+        break;
+    case Damage:
+        if (damagePage_ && has(damage)) damagePage_->updateSecondary(ptr(b.damage()));
+        break;
+    case Trends:
+        feedTrendsPageB(changed);
+        break;
+    case Tyres:
+        if (!tyresPage_) break;
+        tyresPage_->updateSecondary(ptr(b.tyreSets()), ptr(b.telemetry()), ptr(b.damage()));
+        tyresPage_->setSecondaryTime(t);
+        break;
+    case Input:
+        if (inputPage_) inputPage_->setSecondaryTime(t);
+        break;
+    case Power:
+        if (!powerPage_) break;
+        powerPage_->setSecondaryTime(t);
+        powerPage_->updateSecondary(ptr(b.status()));
+        break;
+    case Misc:
+        if (miscPage_) miscPage_->setSecondaryTime(t);
+        break;
+    default:
+        break;
+    }
+}
+
+// The page now on screen takes everything of B's it missed while hidden.
+void MainWindow::catchUpSecondaryPage() {
+    if (!secondaryPlayback_ || !secondaryPlayback_->isOpen() || !renderingActive_) return;
+    const uint32_t page = 1u << currentPage_;
+    if (!(secondaryStalePages_ & page)) return;
+    secondaryStalePages_ &= ~page;
+    feedSecondaryPage(SecondaryPlayback::kAllChanged);
 }

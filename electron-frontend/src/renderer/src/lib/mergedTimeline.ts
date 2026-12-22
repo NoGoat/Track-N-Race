@@ -156,7 +156,8 @@ function mergedTimeFor(timeline: MergedTimeline, pick: 'a' | 'b', time: number):
   if (index < 0) return null
   const segment = timeline.segments[index]
   const span = segment[pick]!
-  return segment.start + Math.min(Math.max(0, time - span.start), span.end - span.start)
+  // A span cut at the other file's line ends with its segment.
+  return segment.start + Math.min(Math.max(0, time - span.start), span.end - span.start, segment.duration)
 }
 
 /** Merged time while file A is playing (not holding) at `aTime`. */

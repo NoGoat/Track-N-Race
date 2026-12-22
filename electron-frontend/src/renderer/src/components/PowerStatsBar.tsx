@@ -3,13 +3,15 @@ import type { StatusRow } from '../types'
 import { useLabels } from '../lib/labels'
 import { POWER_RESOLVERS, useColorFn, type CardCtx, type CardDesc } from '../lib/cards'
 import type { DensityMode } from '../lib/graphSections'
-import FileTableCards, { type FileTableCard } from './FileTableCards'
+import { SecondaryFigure, type SecondaryFigureValue } from './SecondaryFigure'
 import { tableValue, useSecondaryCards } from '../lib/secondaryLive'
 
 const Card = memo(function Card({
-  label, value, unit, color, sub, compact,
+  label, value, unit, color, sub, compact, secondary,
 }: {
   label: string; value: string; unit?: string; color?: string; sub?: string; compact?: DensityMode | boolean
+  /** File B's value, a size smaller under A's; absent with one file. */
+  secondary?: SecondaryFigureValue
 }) {
   const isCompact = compact === true || compact === 'compact'
   const isSpacious = compact === 'spacious'
@@ -19,10 +21,13 @@ const Card = memo(function Card({
     return (
       <div className="flex-1 min-w-0 px-3 py-1.5 flex items-center justify-between gap-2">
         <span className="text-[9px] text-[var(--text-secondary)] uppercase tracking-widest truncate">{label}</span>
-        <span className="flex items-baseline gap-0.5 shrink-0">
-          <span className="text-sm font-bold tabular-nums" style={{ color: color ?? 'var(--text-primary)' }}>{value}</span>
-          {unit && <span className="text-[9px] text-[var(--text-secondary)]">{unit}</span>}
-          {sub && <span className="text-[9px] ml-1 text-[var(--text-secondary)]">{sub}</span>}
+        <span className="flex flex-col items-end shrink-0">
+          <span className="flex items-baseline gap-0.5">
+            <span className="text-sm font-bold tabular-nums" style={{ color: color ?? 'var(--text-primary)' }}>{value}</span>
+            {unit && <span className="text-[9px] text-[var(--text-secondary)]">{unit}</span>}
+            {sub && <span className="text-[9px] ml-1 text-[var(--text-secondary)]">{sub}</span>}
+          </span>
+          {secondary && <SecondaryFigure figure={secondary} density="compact" />}
         </span>
       </div>
     )
@@ -38,6 +43,7 @@ const Card = memo(function Card({
           </span>
           {unit && <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
         </div>
+        {secondary && <SecondaryFigure figure={secondary} density="spacious" />}
         {sub && <div className="text-xs mt-1 truncate font-semibold text-[var(--text-secondary)]">{sub}</div>}
       </div>
     )
@@ -52,6 +58,7 @@ const Card = memo(function Card({
         </span>
         {unit && <span className="text-[10px] text-[var(--text-secondary)] shrink-0">{unit}</span>}
       </div>
+      {secondary && <SecondaryFigure figure={secondary} density="normal" />}
       {sub && <div className="text-[9px] mt-0.5 truncate text-[var(--text-secondary)]">{sub}</div>}
     </div>
   )
@@ -72,7 +79,7 @@ interface Props {
 const PowerStatsBar = memo(function PowerStatsBar({ status, visibleCards, isDark, compact }: Props) {
   const { t, tn } = useLabels()
   const color = useColorFn(null, status, isDark)
-  // Side-by-side with a second file: one table, A's values over B's at B's moment on the playhead.
+  // A second file open: each card shows B's value under A's, at B's moment on the playhead.
   const secondary = useSecondaryCards()
   const secondaryColor = useColorFn(null, secondary?.status ?? null, isDark)
 
@@ -86,21 +93,16 @@ const PowerStatsBar = memo(function PowerStatsBar({ status, visibleCards, isDark
     { key: 'fuel',       label: 'Fuel',        vis: 'fuel' },
   ]
   const ctx: CardCtx = { latest: null, status, lap: null, damage: null, session: null, isDark, t, tn, color }
-  if (secondary) {
-    const bCtx: CardCtx = { latest: null, status: secondary.status, lap: null, damage: null, session: null, isDark, t, tn, color: secondaryColor }
-    const resolve = (source: CardCtx, key: string) => {
-      if (!source.status) return { value: '—' }
-      try { return POWER_RESOLVERS[key]?.(source) ?? { value: '—' } } catch { return { value: '—' } }
-    }
-    const cards: FileTableCard[] = descs.filter(d => visibleCards[d.vis]).map(d => {
-      const a = resolve(ctx, d.key), b = resolve(bCtx, d.key)
-      return {
-        key: d.vis, label: d.label,
-        a: { value: tableValue(a.value), unit: a.unit, color: a.color },
-        b: { value: tableValue(b.value), unit: b.unit, color: b.color },
-      }
-    })
-    return <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={cards} />
+  const bCtx: CardCtx | null = secondary
+    ? { latest: null, status: secondary.status, lap: null, damage: null, session: null, isDark, t, tn, color: secondaryColor }
+    : null
+  const secondaryFigure = (key: string): SecondaryFigureValue | undefined => {
+    if (!bCtx) return undefined
+    if (!bCtx.status) return { value: '—' }
+    try {
+      const b = POWER_RESOLVERS[key]?.(bCtx) ?? { value: '—' }
+      return { value: tableValue(b.value), unit: b.unit, color: b.color }
+    } catch { return { value: '—' } }
   }
 
   const isSpacious = compact === 'spacious'
@@ -119,7 +121,7 @@ const PowerStatsBar = memo(function PowerStatsBar({ status, visibleCards, isDark
           else if (d.key === 'ersPct' && Number.isFinite(status.ers_pct)) sub = `${((status.ers_pct / 100) * 4).toFixed(2)} MJ Stored`
           else if (d.key === 'fuel' && Number.isFinite(status.fuel_laps)) sub = `${status.fuel_laps >= 0 ? '+' : ''}${status.fuel_laps.toFixed(1)} laps vs finish`
         }
-        return <Card key={d.vis} label={d.label} value={v.value} unit={v.unit} color={v.color} sub={sub} compact={compact} />
+        return <Card key={d.vis} label={d.label} value={v.value} unit={v.unit} color={v.color} sub={sub} compact={compact} secondary={secondaryFigure(d.key)} />
       })}
     </div>
   )

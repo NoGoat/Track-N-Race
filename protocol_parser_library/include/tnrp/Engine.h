@@ -17,9 +17,11 @@
 
 #include "tnrp/Config.h"
 #include "tnrp/LapMeasures.h"
+#include "tnrp/LapTracker.h"
 #include "tnrp/MergedLapTimeline.h"
 #include "tnrp/Parser.h"
 #include "tnrp/PairServer.h"
+#include "tnrp/RecordStream.h"
 #include "tnrp/Sink.h"
 #include "tnrp/Strategy.h"
 #include "tnrp/TnrdReader.h"
@@ -610,7 +612,25 @@ private:
     void issueLiveRestoreLocked();
     void runPlaybackRestore(float restoreFrom);
     void emitRow(const std::string& json);               // forward to the sink
+    // Packed tags 1-5 go out as records.
     void emitBinary(const uint8_t* data, size_t length);
+    void emitRecords(const std::vector<uint8_t>& records);
+    // Sampled rows leave as records (tnrp/RecordStream.h). A leaf lock: taken
+    // inside mutex_, never the other way round.
+    std::mutex        recordsMutex_;
+    RecordStream      records_;
+    // Forgets the merged state: a load, close, seek or driver switch.
+    void clearRecords();
+    // Restates the merged state of `rowMask` as seed records of `time`.
+    void restateRecords(uint32_t rowMask, float time);
+
+    // The player's laps in live mode (tnrp/LapTracker.h), guarded by mutex_.
+    LapTracker        liveLaps_;
+    bool              liveLapStateDirty_ = false;
+    // Feeds liveLaps_ one live row and collects the lap_state / live_delta
+    // rows it produces. mutex_ held.
+    void trackLiveLapsLocked(uint8_t type, const std::string& row, float rowTime,
+                             std::vector<std::string>& out);
     void setPairDataRequirements(uint32_t streamRowMask,
                                  const std::vector<uint8_t>& v6Types,
                                  bool refreshSnapshot);
@@ -624,7 +644,6 @@ private:
                                const std::vector<uint8_t>& v6Types,
                                const std::vector<uint8_t>& v6HistoryTypes,
                                uint32_t forceRestoreMask, bool pairInitiated);
-    void ingestStrategyRow(const std::string& json);
     void emitStrategy(bool force = false);
     void enqueueLiveStrategyWork(StrategyWork work);
     void strategyLoop();

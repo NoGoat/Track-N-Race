@@ -41,13 +41,19 @@ struct ThreadAttachment {
 };
 thread_local ThreadAttachment tAttachment;
 
-// The packed families the Kotlin decoder reads (logical row ids: telemetry,
-// motion, motion_ex, positions), from a packed batch.
+// The families the Kotlin decoder reads from a packed batch: every record row
+// type, which covers the fixed rows a seek flush before V6 carries
+// (telemetry, motion, motion_ex, positions).
+constexpr uint32_t kPhoneBinaryMask = [] {
+    uint32_t mask = 0;
+    for (const uint8_t rowType : tnrp::bin::kRecordRowTypes) mask |= 1u << rowType;
+    return mask;
+}();
+
 bool filterPhoneBinary(std::vector<uint8_t>& rows, const uint8_t* data, size_t len) {
     rows.clear();
     rows.reserve(len);
-    constexpr uint32_t mask = (1u << 1) | (1u << 11) | (1u << 12) | (1u << 13);
-    return tnrp::bin::appendFilteredBatch(rows, data, len, mask) && !rows.empty();
+    return tnrp::bin::appendFilteredBatch(rows, data, len, kPhoneBinaryMask) && !rows.empty();
 }
 
 JNIEnv* attachedEnvironment();
@@ -93,8 +99,7 @@ public:
 
     void onBinary(const uint8_t* data, size_t len) override {
         // The engine has already narrowed the batch to the subscribed
-        // families; keep only the packed ones the Kotlin decoder reads
-        // (logical row ids: telemetry, motion, motion_ex, positions).
+        // families; keep only the ones the Kotlin decoder reads.
         thread_local std::vector<uint8_t> rows;
         if (!filterPhoneBinary(rows, data, len)) return;
         deliverBinary(rows.data(), rows.size());
@@ -386,6 +391,12 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeStart(
     return nullptr;
 }
 
+// The record field tables the Kotlin decoder reads records by (RecordSchema).
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeRecordSchemaJson(JNIEnv* env, jclass) {
+    return env->NewStringUTF(tnrp::bin::recordSchemaJson().c_str());
+}
+
 // Rebinds the running listener; its session, recording and requirements stay.
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nogoat_tracknrace_NativeTelemetry_nativeRestartUdp(
@@ -675,7 +686,8 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeOpenSecondary(JNIEnv* env, jobj
     tnrp::TimelineFile a;
     current->engine->playerReadRecording([&a](const tnrp::TnrdReader& reader) { a = tnrp::timelineFileOf(reader); });
     if (a.laps.empty() || b.laps.empty()) return fail("One of the recordings has no complete laps");
-    tnrp::MergedLapTimelineRow timeline = tnrp::buildMergedLapTimeline(a, b);
+    // Android always draws B behind A on the same charts: A's laps set the pace.
+    tnrp::MergedLapTimelineRow timeline = tnrp::buildMergedLapTimeline(a, b, true);
     if (timeline.segments.empty()) return fail("The recordings share no laps");
     std::shared_ptr<SecondaryFile> previous;
     {
@@ -719,6 +731,13 @@ Java_com_nogoat_tracknrace_NativeTelemetry_nativeConfigureSecondary(
     JNIEnv*, jobject, jboolean enabled, jint driver, jint longMask, jfloat longSeconds) {
     if (auto secondary = secondaryOf(session()))
         secondary->stream.configure(enabled == JNI_TRUE, driver, static_cast<uint32_t>(longMask), longSeconds);
+}
+
+// The row families the open page shows from file B (row type bits), as
+// nativeSetRequirements' stream mask for A: B reads and sends only those.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nogoat_tracknrace_NativeTelemetry_nativeSecondaryRowMask(JNIEnv*, jobject, jint rowMask) {
+    if (auto secondary = secondaryOf(session())) secondary->stream.setRowMask(static_cast<uint32_t>(rowMask));
 }
 
 // The car whose lap-times sheet is open on file B (-1: none); its

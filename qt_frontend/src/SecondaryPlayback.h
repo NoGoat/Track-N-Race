@@ -8,10 +8,13 @@
 #include <QString>
 #include <QVector>
 
+#include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include <tnrp/AnyRow.h>
+#include <tnrp/RecordRowState.h>
 #include <tnrp/SecondaryStream.h>
 #include <tnrp/control_rows.h>
 
@@ -44,6 +47,9 @@ public:
     // How far back B's flushes reach for the longer windows (row type bits and
     // seconds, -1 the whole race), as file A's history covers its widest window.
     void setHistory(uint32_t rowTypeMask, float seconds);
+    // The row families the open page shows from B (row type bits), as file A's
+    // stream mask: B's stream reads and sends only those (SecondaryStream::setRowMask).
+    void setRowMask(uint32_t rowTypeMask);
 
     // B's position: its session time at the playhead and the followed car's lap.
     float time() const { return time_; }
@@ -65,27 +71,42 @@ public:
     const std::optional<tnrp::DriverLapHistoryRow>& lapHistory() const { return lapHistory_; }
     const std::optional<tnrp::LapMeasuresRow>& lapMeasures() const { return lapMeasures_; }
 
+    // Which of the rows above changed since the last call (row type bits as
+    // the stream's, kLapTrendsChanged for lapHistory/lapMeasures); a flush
+    // changes them all.
+    static constexpr uint32_t kLapTrendsChanged = 1u << 16;
+    static constexpr uint32_t kAllChanged = ~0u;
+    uint32_t takeChanged() { return std::exchange(changed_, 0u); }
+
 signals:
-    // Rows arrived (at most once per stream tick).
+    // Rows arrived (once for the batches the event loop had waiting).
     void updated();
     void closed();
 
 private:
-    void deliver(std::unique_ptr<tnrp::SecondaryStreamBatch> batch);
-    void apply(const tnrp::AnyRow& row);
+    struct DecodeContext;
+    struct Delivery;
+    static std::unique_ptr<Delivery> decode(std::unique_ptr<tnrp::SecondaryStreamBatch> batch,
+                                            DecodeContext& context);
+    void deliver(std::unique_ptr<Delivery> delivery);
+    void apply(tnrp::AnyRow&& row);
     void ingest(const tnrp::AnyRow& row);
     void reset();
 
+    std::shared_ptr<DecodeContext> decode_;
     std::shared_ptr<tnrp::SecondaryStream> stream_;
     QThreadPool loader_;   // one thread: B's opens and closes in order
+    bool updatePending_ = false;
+    uint32_t changed_ = 0;
     SessionModel* model_ = nullptr;
-    PlaybackPatchMerger merger_;
-    QVector<PlaybackLapRange> lapRanges_;
+    // B's records (tag 6) as typed rows.
+    tnrp::bin::RecordRowState records_{{kPlaybackMissingInt, std::numeric_limits<double>::quiet_NaN()}};
     bool open_ = false;
     bool enabled_ = false;
     int driver_ = -1;
     uint32_t historyMask_ = 0;
     float historySeconds_ = 0.0f;
+    uint32_t rowMask_ = tnrp::SecondaryStream::kRowMask;
     uint64_t generation_ = 0;
     float time_ = 0.0f;
     int lapNum_ = 0;

@@ -232,15 +232,23 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
             this, &AppToolbar::applyChartWindow);
     windowToolsLayout->addWidget(windowBtn_);
 
-    referenceLap_ = new QComboBox(windowTools);
+    referenceLap_ = new tnr::LapPickerCombo(windowTools);
     referenceLap_->setToolTip("Selected reference lap");
-    referenceLap_->setItemDelegate(new tnr::LapPickerDelegate(referenceLap_));
-    referenceLap_->view()->setMinimumWidth(tnr::kLapPickerMenuWidth);
     referenceLap_->hide();
     connect(referenceLap_, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
         emit chartReferenceLapChanged(referenceLap_->currentData().toInt());
     });
     windowToolsLayout->addWidget(referenceLap_);
+
+    // Charts 1: with a second file, each chart split A | B, or B behind A.
+    fileSplitBtn_ = new SegmentButton(windowTools);
+    fileSplitBtn_->setText("A|B");
+    fileSplitBtn_->setCheckable(true);
+    fileSplitBtn_->setAutoRaise(true);
+    fileSplitBtn_->setToolTip("Side-by-side Charts");
+    fileSplitBtn_->setEnabled(false);
+    connect(fileSplitBtn_, &QToolButton::toggled, this, &AppToolbar::fileSplitChanged);
+    windowToolsLayout->addWidget(fileSplitBtn_);
 
     sectorBtn_ = new SegmentButton(windowTools);   // checked: the segmented controls' look
     sectorBtn_->setText("S1|S2");
@@ -292,20 +300,16 @@ AppToolbar::AppToolbar(const QStringList& pageNames, bool showLabels, QWidget* p
     filesAct_ = addWidget(filesBox_);
     filesAct_->setVisible(false);
 
-    // Open File: a click opens a recording; the arrow lists Open, Compare
-    // With and the recent recordings (filled by the owner as it opens).
+    // Open File (Electron's upload button): with no recording it opens one,
+    // with one it opens the second file to compare, with both it is hidden.
     openRecordingAct_ = new QAction(openRecordingIcon(this), "Open File", this);
-    connect(openRecordingAct_, &QAction::triggered, this, &AppToolbar::openRecordingRequested);
+    connect(openRecordingAct_, &QAction::triggered, this, [this] {
+        if (openTarget_ == OpenTarget::SecondFile) emit compareRequested();
+        else if (openTarget_ == OpenTarget::Recording) emit openRecordingRequested();
+    });
     openBtn_ = new QToolButton(this);
     openBtn_->setDefaultAction(openRecordingAct_);
     openBtn_->setAutoRaise(true);
-    openBtn_->setPopupMode(QToolButton::MenuButtonPopup);
-    fileMenu_ = new QMenu(openBtn_);
-    openBtn_->setMenu(fileMenu_);
-    connect(fileMenu_, &QMenu::aboutToShow, this, [this] {
-        fileMenu_->clear();
-        emit fileMenuAboutToShow(fileMenu_, -1);
-    });
     openAct_ = addWidget(openBtn_);
     editLayoutAct_ = addAction(editLayoutIcon(this), "Edit Layout");
     editLayoutAct_->setEnabled(true); // Default is the Overview page (0)
@@ -364,6 +368,14 @@ void AppToolbar::selectPage(int index) {
 void AppToolbar::setChartToolsEnabled(bool sectorBoundaries, bool cursorSync) {
     if (sectorBtn_) sectorBtn_->setEnabled(sectorBoundaries);
     if (syncBtn_) syncBtn_->setEnabled(cursorSync);
+}
+
+void AppToolbar::setFileSplit(bool available, bool enabled) {
+    if (!fileSplitBtn_) return;
+    fileSplitBtn_->setEnabled(available);
+    fileSplitBtn_->blockSignals(true);
+    fileSplitBtn_->setChecked(available && enabled);
+    fileSplitBtn_->blockSignals(false);
 }
 
 void AppToolbar::setEditLayoutEnabled(bool on) {
@@ -435,7 +447,7 @@ void AppToolbar::updateColorScheme() {
 
     // Breeze sizes these buttons well itself. Elsewhere they hug their text, so
     // match the combos beside them.
-    for (QToolButton* button : {sectorBtn_, syncBtn_}) {
+    for (QToolButton* button : {fileSplitBtn_, sectorBtn_, syncBtn_}) {
         if (breeze) {
             button->setMinimumSize(0, 0);
             button->setMaximumHeight(QWIDGETSIZE_MAX);
@@ -718,7 +730,7 @@ void AppToolbar::relayout() {
     };
     auto setIconsVisible = [&](bool v) {
         if (filesAct_)      filesAct_->setVisible(v && filesShown_);
-        if (openAct_)       openAct_->setVisible(v);
+        if (openAct_)       openAct_->setVisible(v && openTarget_ != OpenTarget::None);
         if (editLayoutAct_) editLayoutAct_->setVisible(v);
         if (settingsAct_)   settingsAct_->setVisible(v);
     };
@@ -734,7 +746,8 @@ void AppToolbar::relayout() {
         : actW(windowAct_);
     // The file date buttons collapse with the icons, into the same ⋯ section.
     const int wFiles = filesShown_ ? actW(filesAct_) + spacing : 0;
-    const int wIcons = wFiles + actW(openAct_) + actW(editLayoutAct_) + actW(settingsAct_);
+    const int wOpen = openTarget_ != OpenTarget::None ? actW(openAct_) : 0;
+    const int wIcons = wFiles + wOpen + actW(editLayoutAct_) + actW(settingsAct_);
     const int wOver  = overflowBtn_->sizeHint().width();
     // The session timer and comparison delta live inside the (otherwise
     // collapsible) spacer, so reserve their visible width. Neither readout joins
@@ -824,6 +837,13 @@ void AppToolbar::relayout() {
                 });
             }
         }
+        if (fileSplitBtn_) {
+            QAction* split = overflowMenu_->addAction("Side-by-side Charts");
+            split->setCheckable(true);
+            split->setChecked(fileSplitBtn_->isChecked());
+            split->setEnabled(fileSplitBtn_->isEnabled());
+            connect(split, &QAction::toggled, fileSplitBtn_, &QToolButton::setChecked);
+        }
         if (sectorBtn_ && !sectorBtn_->isHidden()) {
             QAction* sectors = overflowMenu_->addAction("Sector Boundaries");
             sectors->setCheckable(true);
@@ -858,9 +878,11 @@ void AppToolbar::relayout() {
                 file->setText(button->text());
             }
         }
-        QAction* mo = overflowMenu_->addMenu(fileMenu_);
-        mo->setIcon(openRecordingIcon(this));
-        mo->setText("Open File");
+        if (openTarget_ != OpenTarget::None && openRecordingAct_) {
+            QAction* mo = overflowMenu_->addAction(openRecordingIcon(this), openRecordingAct_->text());
+            mo->setEnabled(openRecordingAct_->isEnabled());
+            connect(mo, &QAction::triggered, openRecordingAct_, &QAction::trigger);
+        }
         QAction* me = overflowMenu_->addAction(editLayoutIcon(this), "Edit Layout");
         me->setEnabled(editLayoutAct_ && editLayoutAct_->isEnabled());
         connect(me, &QAction::triggered, editLayoutAct_, &QAction::trigger);
@@ -872,8 +894,6 @@ void AppToolbar::relayout() {
 void AppToolbar::setFileDates(const QString& dateA, const QString& dateB, const QString& toolTip) {
     fileDateA_ = dateA;
     fileDateB_ = dateB;
-    if (openRecordingAct_)
-        openRecordingAct_->setToolTip(dateB.isEmpty() && !toolTip.isEmpty() ? toolTip : QStringLiteral("Open File"));
     if (fileABtn_ && fileBBtn_) {
         const QStringList names = toolTip.split(QLatin1Char('\n'));
         fileABtn_->setToolTip(dateB.isEmpty() ? QString() : names.value(0));
@@ -882,13 +902,25 @@ void AppToolbar::setFileDates(const QString& dateA, const QString& dateB, const 
     refreshFileButton();
 }
 
+void AppToolbar::setOpenTarget(OpenTarget target, bool busy) {
+    if (openTarget_ == target && openBusy_ == busy) return;
+    openTarget_ = target;
+    openBusy_ = busy;
+    refreshFileButton();
+}
+
 // Open File keeps its icon (with its label when labels are on). With two
 // files, each file's date shows as its own drop-down button in its file
 // colour (File button 4).
 void AppToolbar::refreshFileButton() {
     if (!openBtn_ || !openRecordingAct_) return;
+    const bool second = openTarget_ == OpenTarget::SecondFile;
     openRecordingAct_->setIcon(openRecordingIcon(this));
-    openRecordingAct_->setText(QStringLiteral("Open File"));
+    openRecordingAct_->setText(second ? QStringLiteral("Open Second File") : QStringLiteral("Open File"));
+    openRecordingAct_->setToolTip(openBusy_ ? QStringLiteral("Loading the second file…")
+                                  : second ? QStringLiteral("Open a second file to compare (.tnrd)")
+                                           : QStringLiteral("Open a recording (.tnrd)"));
+    openRecordingAct_->setEnabled(!openBusy_);
     openBtn_->setIconSize(iconSize());
     openBtn_->setToolButtonStyle(showLabels_ ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
     filesShown_ = !fileDateB_.isEmpty();

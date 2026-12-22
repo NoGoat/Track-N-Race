@@ -57,6 +57,7 @@ out/
 # Frontend build artifacts
 qt_frontend/build*/
 minimal_frontend/build*/
+protocol_parser_library/build*/
 
 # Generated/project assets
 dashboard/dist/

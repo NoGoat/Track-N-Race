@@ -66,7 +66,7 @@ bool isRaceSession(int sessionType) {
     return sessionType >= 15 && sessionType <= 17;
 }
 
-MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const TimelineFile& b) {
+MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const TimelineFile& b, bool aDrives) {
     MergedLapTimelineRow out;
     auto aLaps = lapsByNumber(a);
     auto bLaps = lapsByNumber(b);
@@ -74,7 +74,9 @@ MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const Timelin
     out.a_last_lap = aLaps.empty() ? 0 : aLaps.rbegin()->first;
     out.b_last_lap = bLaps.empty() ? 0 : bLaps.rbegin()->first;
 
-    const Plan plan = planFor(a, b, aLaps.size(), bLaps.size());
+    Plan plan = planFor(a, b, aLaps.size(), bLaps.size());
+    const bool paceOfA = aDrives && !plan.otherCompareOnly;
+    if (paceOfA) plan.lead = Lead::A;
     if (plan.lead == Lead::A) {
         out.lead = "a";
         if (plan.otherCompareOnly) {
@@ -98,7 +100,8 @@ MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const Timelin
 
     double cursor = 0.0;
     const auto push = [&](std::string kind, int lapNum, std::optional<MergedSpan> spanA, std::optional<MergedSpan> spanB) {
-        const double duration = std::max(spanLength(spanA), spanLength(spanB));
+        const double duration = paceOfA ? spanLength(spanA)
+                                        : std::max(spanLength(spanA), spanLength(spanB));
         if (duration <= 0.0) return;
         out.segments.push_back({std::move(kind), lapNum, cursor, duration, spanA, spanB});
         cursor += duration;
@@ -151,6 +154,7 @@ namespace detail {
 struct MergedLapTimelineInput {
     TimelineFile a;
     TimelineFile b;
+    bool a_drives{};
 };
 } // namespace detail
 using detail::MergedLapTimelineInput;
@@ -158,7 +162,7 @@ using detail::MergedLapTimelineInput;
 std::optional<MergedLapTimelineRow> mergedLapTimelineFromInput(const std::string& inputJson) {
     MergedLapTimelineInput input;
     if (glz::read<glz::opts{.error_on_unknown_keys = false}>(input, inputJson)) return std::nullopt;
-    MergedLapTimelineRow row = buildMergedLapTimeline(input.a, input.b);
+    MergedLapTimelineRow row = buildMergedLapTimeline(input.a, input.b, input.a_drives);
     if (row.segments.empty()) return std::nullopt;
     return row;
 }
@@ -215,7 +219,8 @@ std::optional<double> mergedTimeFor(const MergedLapTimelineRow& timeline,
     if (!found) return std::nullopt;
     const auto& segment = segments[*found];
     const auto& span = *(segment.*pick);
-    const double length = span.end - span.start;
+    // A span cut at the other file's line ends with its segment.
+    const double length = std::min(static_cast<double>(span.end - span.start), segment.duration);
     return segment.start + std::clamp(static_cast<double>(time - span.start), 0.0, length);
 }
 } // namespace
@@ -232,7 +237,7 @@ std::string mergedLapTimelineJson(const std::string& inputJson) {
     MergedLapTimelineInput input;
     if (glz::read<glz::opts{.error_on_unknown_keys = false}>(input, inputJson)) return {};
     std::string out;
-    (void)glz::write_json(buildMergedLapTimeline(input.a, input.b), out);
+    (void)glz::write_json(buildMergedLapTimeline(input.a, input.b, input.a_drives), out);
     return out;
 }
 

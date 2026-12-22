@@ -15,6 +15,7 @@
 #include <QString>
 #include <tnrp/control_rows.h>
 #include <tnrp/LapProgress.h>
+#include <tnrp/LapTracker.h>
 #include "ChartSettings.h"
 #include "SampleRange.h"
 
@@ -125,9 +126,8 @@ struct SessionData {
     // Fuel chart ceiling (kg), as Electron: live = highest fuel seen + 1,
     // playback = the recording's initial fuel + 1. <= 0 means unknown.
     float fuelUpperLimit = -1;
-    // Live only: S1/S2 boundaries learned from completed laps. Sector positions
-    // are track geometry, so once known they stay fixed for the whole session
-    // instead of being rediscovered (and missing) at the start of every lap.
+    // Live only: the S1/S2 ends the engine learned (lap_state). Sector
+    // positions are track geometry, so they hold for the whole session.
     QVector<LapProgressSample> sessionSectorSplits;
     bool  trimBuffers   = true;    // source histories use Electron's 750,000-row cap
 
@@ -162,7 +162,6 @@ struct SessionData {
     double distanceAtTime(const LapBlock* lap, float t) const;
     double timeAtDistance(const LapBlock* lap, double distance) const;
     QVector<LapProgressSample> sectorSplits(const LapBlock* lap) const;
-    void learnSessionSectorSplits(const LapBlock& lap);
 
 private:
     void finalizeCurrentLap(int lastLapMs);
@@ -229,6 +228,8 @@ public:
     void onLap(int lapNum, int currentLapMs, int lastLapMs, bool invalid,
                int driverStatus = -1, bool timedSession = false,
                float sessionTime = -1, float lapDistanceM = 0, int sector = 0, int pitStatus = 0);
+    // Live: the lap facts the engine's LapTracker computed (lap_state).
+    void applyLapState(const tnrp::LapStateRow& state);
     void onSessionReset(float newTime);
     void truncateAfter(float newTime);
     void clear();
@@ -250,13 +251,21 @@ public:
     bool playbackLapCovered(int lapNum, uint32_t rowTypeMask) const;
     const LapBlock* playbackLapData(int lapNum) const;
     // File B's laps as Selected laps (kSecondaryReferenceLapBase + lap): B's
-    // catalog for the lap menus, B's date for their rows, and B's model, which
-    // holds the laps read for the charts. Null catalog: none.
+    // catalog for the lap menus, each file's date for their headers, and B's
+    // model, which holds the laps read for the charts. Null catalog: none.
     void setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow> catalog,
-                               const QString& date, SessionModel* model);
+                               const QString& primaryDate, const QString& date, SessionModel* model);
     const tnrp::PlaybackLapBlocksRow* secondaryReferenceCatalog() const { return secondaryReferenceCatalog_.get(); }
+    const QString& primaryReferenceDate() const { return primaryReferenceDate_; }
     const QString& secondaryReferenceDate() const { return secondaryReferenceDate_; }
     SessionModel* secondaryReferenceModel() const { return secondaryReferenceModel_; }
+    // Side-by-side off with file B playing: Current Lap and the time windows
+    // take B's lap with A's lap number as their comparison (B's laps come
+    // through setSecondaryReference). Current Lap lines it up by lap distance;
+    // a time window by time into the lap, B's previous lap filling the window
+    // back across the line.
+    void setSecondaryBackground(bool on);
+    bool secondaryBackground() const { return secondaryBackground_; }
     const LapBlock* chartPrimaryLap(float sessionTime) const;
     const LapBlock* chartReferenceLap(ChartWindow window, int selectedLap,
                                       float sessionTime) const;
@@ -322,9 +331,15 @@ signals:
     void referenceLapsInstalled();
 private:
     std::shared_ptr<const tnrp::PlaybackLapBlocksRow> secondaryReferenceCatalog_;
+    QString primaryReferenceDate_;
     QString secondaryReferenceDate_;
     QPointer<SessionModel> secondaryReferenceModel_;
     QMetaObject::Connection secondaryReferenceConnection_;
+    bool secondaryBackground_ = false;
+    const LapBlock* secondaryBackgroundLap(ChartWindow window, float sessionTime) const;
+    // A time window's background lap, its rows on A's clock; rebuilt when its key changes.
+    mutable LapBlock backgroundTimeLap_;
+    mutable QString backgroundTimeKey_;
     bool discardUnavailableChartOverrides();
     // Coalesces the several per-packet ingest setters into a single
     // telemetryAppended()/tyreAppended() emission per event-loop pass (once per

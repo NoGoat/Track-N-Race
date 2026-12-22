@@ -38,6 +38,23 @@ function Resolve-MakeNsis {
     throw "NSIS was not found. Install NSIS or pass -MakeNsisPath."
 }
 
+# installer.nsi ships this list and its uninstaller deletes only these paths.
+# Files come first, then folders (ending in \) deepest first. UTF-16LE without
+# a BOM, for FileReadUTF16LE.
+function Write-InstalledFileList {
+    param([string]$SourceDir, [string]$Path)
+
+    $root = [System.IO.Path]::GetFullPath($SourceDir).TrimEnd('\') + '\'
+    $items = Get-ChildItem -LiteralPath $root -Recurse -Force
+    $files = @($items | Where-Object { -not $_.PSIsContainer } |
+        ForEach-Object { $_.FullName.Substring($root.Length) })
+    $folders = @($items | Where-Object { $_.PSIsContainer } |
+        ForEach-Object { $_.FullName.Substring($root.Length) + '\' } |
+        Sort-Object { ($_ -split '\\').Count } -Descending)
+    $text = (($files + $folders) | ForEach-Object { "$_`r`n" }) -join ''
+    [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UnicodeEncoding($false, $false)))
+}
+
 $buildArgs = @{
     QtPrefix = $QtPrefix
     BreezeRuntimeDir = $BreezeRuntimeDir
@@ -54,9 +71,17 @@ $outputFile = [System.IO.Path]::GetFullPath(
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 
 $makeNsis = Resolve-MakeNsis $MakeNsisPath
-$nsisDefines = @("/DSOURCE_DIR=$sourceDir", "/DOUTPUT_FILE=$outputFile")
+$installedFiles = [System.IO.Path]::GetTempFileName()
+$nsisDefines = @("/DSOURCE_DIR=$sourceDir", "/DOUTPUT_FILE=$outputFile",
+    "/DINSTALLED_FILES=$installedFiles")
 if ($env:TNR_APP_VERSION) { $nsisDefines += "/DAPP_VERSION=$env:TNR_APP_VERSION" }
-& $makeNsis @nsisDefines "$PSScriptRoot\installer.nsi"
+try {
+    Write-InstalledFileList -SourceDir $sourceDir -Path $installedFiles
+    & $makeNsis @nsisDefines "$PSScriptRoot\installer.nsi"
+}
+finally {
+    Remove-Item -LiteralPath $installedFiles -ErrorAction SilentlyContinue
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Installer: $outputFile" -ForegroundColor Green

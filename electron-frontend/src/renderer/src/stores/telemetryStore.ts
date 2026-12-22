@@ -6,19 +6,20 @@ import type {
   LapMeasuresMsg,
   AnalyzeLapData, AnalysisDriverLapCatalog, PlaybackLapDataMsg,
   StrategySnapshotMsg, PlaybackLapBlock, FastestLapMsg, PlaybackSeekFlushBinMsg, HostRestoreRanges,
-  LiveFastestLapDataMsg, LiveLapDataMsg,
+  LiveFastestLapDataMsg, LiveLapDataMsg, LapStateMsg, LiveDeltaMsg, TruncateAfterMsg, PositionsMsg,
 } from '../types'
-import { decodeBinaryBatchRange, forEachDecodedBinaryRow } from '../lib/decodeBinaryBatch'
+import { decodeBinaryBatchRange, forEachDecodedBinaryRow, setRecordSchema } from '../lib/decodeBinaryBatch'
+import { RecordRowState } from '../lib/recordRows'
 import { scheduleCooperativeTask, yieldToMainThread } from '../lib/cooperativeTask'
 import { playbackDebug } from '../lib/playbackDebug'
 import { HISTORY_ROW } from '../lib/historyDependencies'
 import { mergeAnalyzeLapData } from '../lib/analyzeLapData'
 import { FastestLapHolder } from '../lib/fastestLapHolder'
-import { findSectorSplits, type SectorSplit } from '../lib/lapDelta'
+import type { SectorSplit } from '../lib/lapDelta'
 import { getTelemetryChartRetentionDiagnostics } from '../diagnostics/telemetryRetention'
 import { getDebugSettings, subscribeDebugSettings } from '../lib/debugSettings'
 import {
-  ColumnTable, V6_PATCH_FIELDS, columnStorageBytes, concatAfter, countColumnStorages, decodeV6History, emptyView, installHistory,
+  ColumnTable, columnStorageBytes, concatAfter, countColumnStorages, decodeV6History, emptyView, installHistory,
   isV6HistoryPayload, viewOfRows, type ColumnView, type HistoryFamily,
 } from '../lib/columnStore'
 
@@ -60,81 +61,13 @@ function reconcileReversal(table: ColumnTable, sessionTime: number): void {
   else table.retainRange(sessionTime - RETENTION_S, sessionTime)
 }
 
-/**
- * A V6 playback patch over the previous row: it carries the previous row's
- * other fields, and `available: false` drops its family's fields. A row that
- * is not a V6 patch stands as it is. `onWipe` sees each such drop.
- */
-export function mergeV6Patch<T extends object>(
-  previous: T | undefined, patch: T,
-  onWipe?: (v6Type: number, fields: Record<string, unknown>, merged: Record<string, unknown>, dropped: readonly string[]) => void,
-): T {
-  const fields = patch as Record<string, unknown>
-  const v6Type = Number(fields._v6_type)
-  if (!Number.isInteger(v6Type)) return patch
-  const merged: Record<string, unknown> = { ...(previous as Record<string, unknown> | undefined), ...fields }
-  if (fields.available === false) {
-    const dropped = V6_PATCH_FIELDS[v6Type] ?? []
-    onWipe?.(v6Type, fields, merged, dropped)
-    for (const field of dropped) {
-      delete merged[field]
-    }
-  }
-  delete merged.available
-  return merged as T
-}
-
-function mergePlaybackPatch<T extends object>(previous: T | undefined, patch: T): T {
-  if (!isPlaybackFlag) return patch
-  return mergeV6Patch(previous, patch, (v6Type, fields, merged, dropped) => playbackDebug('patch-availability-wipe', {
-    v6Type,
-    rowType: fields.type ?? null,
-    sessionTime: fields.session_time ?? null,
-    droppedFields: dropped,
-    hadSlmBefore: merged.slm !== undefined,
-  }))
-}
-
-// Playback V6 patches carry forward the previous row's other fields; every
-// other row is appended as it stands.
-function appendPlaybackPatch<T extends { session_time: number }>(
-  table: ColumnTable<T>, patch: T, maxRows: number,
-): void {
-  const row = patch as T & Record<string, unknown>
-  if (isPlaybackFlag && Number.isInteger(Number(row._v6_type))) {
-    reconcileReversal(table, patch.session_time)
-    table.appendPatch(row, maxRows)
-  } else {
-    appendRow(table, patch, maxRows)
-  }
-}
-
-type CarFields = Record<string, unknown>
-export function mergeCarPatches<T extends { cars: object[] }>(previous: T | null, patch: T): T {
-  const v6Type = Number((patch as Record<string, unknown>)._v6_type)
-  if (!previous || !Number.isInteger(v6Type)) return patch
-  const cars = new Map((previous.cars as CarFields[]).map(car => [Number(car.idx), car]))
-  for (const carPatch of patch.cars as CarFields[]) {
-    const prior = cars.get(Number(carPatch.idx))
-    const merged: CarFields = { ...prior, ...carPatch }
-    if (carPatch.available === false)
-      for (const field of V6_PATCH_FIELDS[v6Type] ?? []) delete merged[field]
-    delete merged.available
-    cars.set(Number(carPatch.idx), merged)
-  }
-  return {
-    ...previous,
-    ...patch,
-    cars: [...cars.values()].sort((left, right) => Number(left.idx) - Number(right.idx)),
-  }
-}
-
 declare global {
   interface Window {
     telemetryBridge: {
       on: (callback: (row: unknown) => void) => (() => void)
       onBatch: (callback: (batch: string) => void) => (() => void)
       onBinary: (callback: (batch: Uint8Array) => void) => (() => void)
+      recordSchema: () => string
       onLiveLapData: (callback: (header: string, history: Uint8Array) => void) => (() => void)
       reportRetention: (snapshot: unknown) => void
     }
@@ -189,10 +122,11 @@ export interface TelemetryStoreState {
   playbackLapDataCache: Record<number, AnalyzeLapData>
   livePreviousLapData: AnalyzeLapData | null
   liveFastestLapData: AnalyzeLapData | null
-  // Live only: S1/S2 end distances learned from the first completed lap that
-  // crossed them. Sector positions are track geometry, so they stay fixed for
-  // the whole session instead of being rediscovered on every new lap.
+  // Live only: S1/S2 end distances, from the engine's lap state (it learns
+  // them from the first completed lap that crossed them).
   liveSectorSplits: SectorSplit[]
+  // Live only: the current lap's gap to the fastest valid lap.
+  liveDelta: LiveDeltaMsg | null
   lapTimesByNum: Record<number, number>
   speedRpmBlocks: PlaybackLapBlock[] | null
   isConnected: boolean
@@ -241,6 +175,7 @@ export const useTelemetryStore = create<TelemetryStoreState>()(() => ({
   livePreviousLapData: null,
   liveFastestLapData: null,
   liveSectorSplits: [],
+  liveDelta: null,
   lapTimesByNum: {}, speedRpmBlocks: null, isConnected: true, error: null,
   protocolStatus: null, protocolWarning: null, fuelUpperLimit: null, seconds: 30,
   lapBoundaries: [],
@@ -299,40 +234,36 @@ let lapState: LapRow | null = null
 let lapNum: number | null = null
 let lapStartTime = 0
 let lapTrackingActive = false
-let fastestLapTime = Infinity
-let fastestRecoveryTimer: ReturnType<typeof setTimeout> | null = null
-let fastestRecoveryGeneration = 0
-let fastestRecoveryPending = false
-let fastestRecoveryDeadline: number | null = null
-let lapNumAtHide: number | null = null
-
-function cancelFastestRecovery(): void {
-  if (fastestRecoveryTimer !== null) clearTimeout(fastestRecoveryTimer)
-  fastestRecoveryTimer = null
-  fastestRecoveryPending = false
-  fastestRecoveryDeadline = null
-  fastestRecoveryGeneration++
-}
-
-function scheduleFastestRecovery(): void {
-  const deadline = fastestRecoveryDeadline ?? Date.now() + 30_000
-  cancelFastestRecovery()
-  fastestRecoveryPending = true
-  fastestRecoveryDeadline = deadline
-  const requestId = fastestRecoveryGeneration
-  fastestRecoveryTimer = setTimeout(() => {
-    fastestRecoveryTimer = null
-    if (!isPlaybackFlag && !useTelemetryStore.getState().liveFastestLapData) {
-      window.playerBridge.getLiveFastestLap(requestId)
-    }
-  }, Math.max(0, deadline - Date.now()))
-}
 const fastestLapHolder = new FastestLapHolder()
 // Live Tyre Sets packets cycle through every car (one car per packet), so
 // only the player's latest set is published to the Tyres page.
 const liveTyreSetsByCar = new Map<number, TyreSetsMsg>()
 let isPlaybackFlag = false
-let fuelMaxReceived = -Infinity
+
+// The engine's records (lib/recordRows.ts): followed-driver rows and the
+// per-car tables. Positions go to their listeners (the track map) rather
+// than the store, at display rate.
+const recordRows = new RecordRowState()
+const positionsListeners = new Set<(positions: PositionsMsg) => void>()
+let latestPositions: PositionsMsg | null = null
+
+export function subscribePositions(listener: (positions: PositionsMsg) => void): () => void {
+  positionsListeners.add(listener)
+  if (latestPositions) listener(latestPositions)
+  return () => { positionsListeners.delete(listener) }
+}
+
+function publishPositions(positions: PositionsMsg): void {
+  latestPositions = positions
+  for (const listener of positionsListeners) listener(positions)
+}
+
+// Forgets the per-car tables; their emptied state goes out with the next
+// binary batch, and the track map empties now.
+function clearRecordRows(): void {
+  recordRows.clear()
+  publishPositions({ type: 'positions', ts: '', player_idx: -1, cars: [] })
+}
 
 let raceEventsArr: RaceEventMsg[] = []
 let speedRpmBlocksVal: PlaybackLapBlock[] | null = null
@@ -926,8 +857,8 @@ function resetSession(): void {
   // until React publishes the empty views below keep only their own snapshot.
   for (const table of Object.values(TABLE_OF_FAMILY)) table.clear()
   lapState = null; lapNum = null; lapStartTime = 0; lapTrackingActive = false
-  fastestLapTime = Infinity; fastestLapHolder.clear()
-  cancelFastestRecovery()
+  fastestLapHolder.clear()
+  clearRecordRows()
   forgetStoredLaps()
   invalidateWholeLiveLap()
   liveTyreSetsByCar.clear()
@@ -941,7 +872,6 @@ function resetSession(): void {
   pendingAnalyzeLapReset = false
   waitingForAllLapsHistory = false
   requestedHistoryRowMask = 0
-  fuelMaxReceived = -Infinity
   set({
     // Clear every published hot/history view immediately. recompute() normally
     // republishes these from the working buffers, but requirement masks can
@@ -963,6 +893,7 @@ function resetSession(): void {
     livePreviousLapData: null,
     liveFastestLapData: null,
     liveSectorSplits: [],
+    liveDelta: null,
     lapBoundaries: [],
     allLapsLapBoundaries: [],
     currentStintStartTime: -Infinity,
@@ -1174,12 +1105,10 @@ function trimPlaybackWorkingSet(): void {
   invalidateHistoryCoverage(historyRowMask)
 }
 
+// The engine's truncate_after (a flashback): every row after `target` is gone.
+// The lap facts (times, Fastest, stint, fuel limit) follow in its lap_state.
 function applyLiveRewind(target: number): void {
   if (isPlaybackFlag || !Number.isFinite(target) || target < 0) return
-  const before = useTelemetryStore.getState()
-  const previousLapNum = liveLapBoundaries[liveLapBoundaries.length - 2]?.lapNum
-  const oldCurrentLapNum = lapNum
-
   invalidateWholeLiveLap()
   for (const table of Object.values(TABLE_OF_FAMILY)) table.truncateAt(target)
   raceEventsArr = raceEventsArr.filter(e => e.session_time == null || e.session_time <= target)
@@ -1202,22 +1131,7 @@ function applyLiveRewind(target: number): void {
   lapTrackingActive = !garageAware || lastLap?.driver_status === 1
   if (!lapTrackingActive) lapNum = null
 
-  const survivingTimes: Record<number, number> = {}
-  for (let i = 0; i + 1 < liveLapBoundaries.length; i++) {
-    const n = liveLapBoundaries[i].lapNum
-    if (liveLapTimes[n] != null) survivingTimes[n] = liveLapTimes[n]
-  }
-  liveLapTimes = survivingTimes
-  // A flashback only invalidates Fastest when it was Previous and we crossed
-  // back into that lap. Older fastest snapshots must survive buffer trimming.
-  const invalidatesFastest = before.liveFastestLapData !== null &&
-    before.liveFastestLapData.lapNum === previousLapNum &&
-    oldCurrentLapNum !== null && currentBoundary !== undefined &&
-    currentBoundary.lapNum < oldCurrentLapNum
-  if (invalidatesFastest) fastestLapTime = Infinity
-
   const previousData = liveLapData(previousBoundary, currentBoundary?.sessionTime ?? target)
-  currentStintStartTime = findCurrentStintStart(stsTable.frozen())
   analyzeLapRevisionVal++
   pendingAnalyzeLapReset = false
 
@@ -1228,37 +1142,52 @@ function applyLiveRewind(target: number): void {
     lapBoundaries: liveLapBoundaries,
     allLapsLapBoundaries,
     livePreviousLapData: previousData,
-    ...(invalidatesFastest ? { liveFastestLapData: null, fastestLapNum: null } : {}),
-    lapTimesByNum: liveLapTimes,
     raceEvents: raceEventsArr,
-    currentStintStartTime,
     analyzeLapRevision: analyzeLapRevisionVal,
   })
-  // Supersede an in-flight native result after any further flashback.
-  if (invalidatesFastest || fastestRecoveryPending) {
-    scheduleFastestRecovery()
-  }
   forgetStoredLaps()
   requestStoredLiveLaps()
 }
 
-// Fill in any sector boundary not yet known for this session from a completed
-// lap. Known boundaries are never replaced, so the chart axis stays put.
-function learnLiveSectorSplits(completed: AnalyzeLapData): void {
-  const known = useTelemetryStore.getState().liveSectorSplits
-  if (known.length >= 2) return
-  const learned = findSectorSplits(completed)
-  const merged = [...known]
-  for (const split of learned) {
-    if (!merged.some(existing => existing.afterSector === split.afterSector)) merged.push(split)
+// The engine's live lap facts. Fastest's lap data is the completed lap's own
+// snapshot when this window held it, else the engine's stored copy.
+function applyLapState(state: LapStateMsg): void {
+  if (isPlaybackFlag) return
+  const times: Record<number, number> = {}
+  for (const lap of state.laps) {
+    if (lap.time_ms != null && lap.time_ms > 0) times[lap.lap] = lap.time_ms
   }
-  if (merged.length === known.length) return
-  merged.sort((a, b) => a.afterSector - b.afterSector)
-  set({ liveSectorSplits: merged })
+  liveLapTimes = times
+  const splits: SectorSplit[] = []
+  state.sector_ends.forEach((distance, index) => {
+    if (distance != null && Number.isFinite(distance))
+      splits.push({ afterSector: (index + 1) as 1 | 2, distance, elapsedSeconds: 0 })
+  })
+  const fastestLapNum = state.fastest_lap ?? null
+  const current = useTelemetryStore.getState()
+  const update: Partial<TelemetryStoreState> = {
+    lapTimesByNum: liveLapTimes,
+    fastestLapNum,
+    currentStintStartTime: state.stint_start ?? -Infinity,
+    fuelUpperLimit: state.fuel_upper_limit ?? null,
+  }
+  currentStintStartTime = update.currentStintStartTime as number
+  const knownSplits = current.liveSectorSplits
+  if (splits.length !== knownSplits.length ||
+      splits.some((split, i) => split.distance !== knownSplits[i].distance || split.afterSector !== knownSplits[i].afterSector))
+    update.liveSectorSplits = splits
+  if (current.liveFastestLapData?.lapNum !== fastestLapNum) {
+    update.liveFastestLapData = fastestLapNum !== null && current.livePreviousLapData?.lapNum === fastestLapNum
+      ? current.livePreviousLapData
+      : null
+  }
+  set(update)
+  requestStoredLiveLaps()
 }
 
-// The old useEffect([lap]): on a lap-number change, snapshot the completed lap
-// and update live lap times / fastest lap. Runs in the 'lap' handler now.
+// On a lap-number change, snapshot the completed lap as Previous (and as
+// Fastest when the engine's lap state names it). Lap times, Fastest, the stint
+// and the sector ends come from the engine's lap_state (applyLapState).
 function onLap(lap: LapRow): void {
   if (Number.isFinite(lap.lap_distance_m)) appendRow(lapProgressTable, lap, MAX_ROWS)
   const priorLapRow = lapState
@@ -1368,29 +1297,20 @@ function onLap(lap: LapRow): void {
       lapProgress: completed.analyzeLapProgress,
       playerPositions: [],
     }
-    set({ livePreviousLapData: completedLapData })
-    learnLiveSectorSplits(completedLapData)
+    // The engine's lap_state names Fastest; it can arrive before this lap row.
+    const fastestIsCompleted = completed.fastestLapNum === prevLapNum &&
+      completed.liveFastestLapData?.lapNum !== prevLapNum &&
+      completedLapData.telemetry.length > 0 && completedLapData.lapProgress.length > 0
+    set({
+      livePreviousLapData: completedLapData,
+      ...(fastestIsCompleted ? { liveFastestLapData: completedLapData } : {}),
+    })
   }
 
   analyzeLapRevisionVal++
   pendingAnalyzeLapReset = true
 
-  // Playback has an authoritative session-wide fastest lap from its index.
-  // Never let whichever lap happens to cross a boundary after a seek replace it.
   if (!isPlaybackFlag && completedLapData) {
-    const lapTimeMs = lap.last_lap_ms
-    // last_lap_ms is the lap just before this one. That is prevLapNum unless
-    // laps passed while the window was hidden.
-    const completedLapNum = lap.lap_num - 1
-    if (lapTimeMs > 0 && lapTimeMs < 300_000 && completedLapNum > 0) {
-      if (liveLapTimes[completedLapNum] !== lapTimeMs) liveLapTimes = { ...liveLapTimes, [completedLapNum]: lapTimeMs }
-    }
-    if (lapTimeMs > 0 && lapTimeMs < 300_000 && lapTimeMs < fastestLapTime &&
-        completedLapData.telemetry.length > 0 && completedLapData.lapProgress.length > 0) {
-      fastestLapTime = lapTimeMs
-      cancelFastestRecovery()
-      set({ fastestLapNum: prevLapNum, liveFastestLapData: completedLapData })
-    }
     // The snapshots above are what this window happened to receive. A lap
     // received whole is cut again from the tables once its last rows are in;
     // any other is replaced by the store's copy.
@@ -1551,17 +1471,6 @@ async function decodeStoredLap(msg: LiveFastestLapDataMsg | LiveLapDataMsg,
   return data
 }
 
-// The engine's fastest completed lap, asked for when the renderer has none.
-async function installLiveFastestLap(msg: LiveFastestLapDataMsg): Promise<void> {
-  const data = await decodeStoredLap(msg, () => msg.requestId === fastestRecoveryGeneration)
-  // A newer request, or a lap completed meanwhile that set its own data, wins.
-  if (!data || isPlaybackFlag || msg.requestId !== fastestRecoveryGeneration ||
-      useTelemetryStore.getState().liveFastestLapData) return
-  fastestLapTime = msg.lapTimeMs
-  cancelFastestRecovery()
-  set({ liveFastestLapData: data, fastestLapNum: data.lapNum })
-}
-
 // A lap asked for by requestStoredLiveLaps(): it replaces whichever of
 // Previous and Fastest it still is.
 async function installStoredLiveLap(msg: LiveLapDataMsg): Promise<void> {
@@ -1571,10 +1480,7 @@ async function installStoredLiveLap(msg: LiveLapDataMsg): Promise<void> {
   const state = useTelemetryStore.getState()
   const current = state.lap?.lap_num ?? null
   const update: Partial<TelemetryStoreState> = {}
-  if (current !== null && data.lapNum === current - 1) {
-    update.livePreviousLapData = data
-    learnLiveSectorSplits(data)
-  }
+  if (current !== null && data.lapNum === current - 1) update.livePreviousLapData = data
   if (data.lapNum === state.fastestLapNum) update.liveFastestLapData = data
   if (update.livePreviousLapData || update.liveFastestLapData) set(update)
 }
@@ -1582,6 +1488,7 @@ async function installStoredLiveLap(msg: LiveLapDataMsg): Promise<void> {
 function handleMsg(msg: GatewayMsg): void {
   switch (msg.type) {
     case 'playback_loaded': {
+      clearRecordRows()
       set({
         playbackTrackId: msg.ok ? msg.header?.track_id ?? null : null,
         playbackTrackName: msg.ok ? msg.header?.track_name ?? null : null,
@@ -1595,70 +1502,60 @@ function handleMsg(msg: GatewayMsg): void {
       break
     }
     case 'telemetry': {
-      const lastTime = telTable.lastTime()
-      if (lastTime !== undefined && msg.session_time < lastTime && !isPlaybackFlag) {
-        // Playback can deliver a slightly older hot row around a seek/backfill
-        // boundary. appendRow reconciles the renderer history below, but this
-        // must not clear the Analyze GPU buffers. Explicit seek flushes carry
-        // the revision that identifies a real timeline reset.
-        applyLiveRewind(msg.session_time)
-      }
-      appendPlaybackPatch(telTable, msg as TelemetryRow, MAX_ROWS)
+      appendRow(telTable, msg as TelemetryRow, MAX_ROWS)
       if (isPlaybackFlag && !(historyRowMask & HISTORY_ROW.telemetry)) telTable.keepLastOnly()
       break
     }
     case 'motion': {
-      appendPlaybackPatch(motTable, msg as MotionRow, MAX_ROWS)
+      appendRow(motTable, msg as MotionRow, MAX_ROWS)
       break
     }
     case 'motion_ex': {
-      appendPlaybackPatch(motExTable, msg as MotionExRow, MAX_ROWS)
+      appendRow(motExTable, msg as MotionExRow, MAX_ROWS)
       break
     }
     case 'status': {
-      const previous = stsTable.last() ?? undefined
-      const merged = mergePlaybackPatch(previous, msg as StatusRow)
-      const next: Partial<TelemetryStoreState> = { status: merged }
-      const previousStintStartTime = currentStintStartTime
-      // A row older than the held tail is not necessarily a new timeline. After
-      // a playback seek the engine's per-type panel rows (JSON, %.9g) routinely
-      // land a hair before the flush's float32 tail, and resetting the stint to
-      // that row made Stint Laps start at the seek point. Re-derive the stint
-      // from the reconciled table instead.
-      const regressed = previous !== undefined && merged.session_time < previous.session_time
-      if (!previous) {
-        currentStintStartTime = merged.session_time
-      } else if (!regressed && isNewTyreStint(previous, merged)) {
-        currentStintStartTime = merged.session_time
+      const row = msg as StatusRow
+      const next: Partial<TelemetryStoreState> = { status: row }
+      if (isPlaybackFlag) {
+        // Live stints come from the engine's lap state. A row older than the
+        // held tail is not necessarily a new timeline: after a seek the panel
+        // seeds routinely land a hair before the flush's float32 tail, so the
+        // stint is re-derived from the reconciled table instead.
+        const previous = stsTable.last() ?? undefined
+        const previousStintStartTime = currentStintStartTime
+        const regressed = previous !== undefined && row.session_time < previous.session_time
+        if (!previous) {
+          currentStintStartTime = row.session_time
+        } else if (!regressed && isNewTyreStint(previous, row)) {
+          currentStintStartTime = row.session_time
+        }
+        appendRow(stsTable, row, MAX_ROWS)
+        if (regressed) currentStintStartTime = findCurrentStintStart(stsTable.frozen())
+        if (previousStintStartTime !== currentStintStartTime) next.currentStintStartTime = currentStintStartTime
+      } else {
+        appendRow(stsTable, row, MAX_ROWS)
       }
-      if (!isPlaybackFlag && Number.isFinite(msg.fuel_kg) && msg.fuel_kg >= 0 && msg.fuel_kg > fuelMaxReceived) {
-        fuelMaxReceived = msg.fuel_kg
-        // Keep exactly one kilogram of breathing room above the highest value
-        // received in this live session.
-        next.fuelUpperLimit = fuelMaxReceived + 1
-      }
-      appendPlaybackPatch(stsTable, msg as StatusRow, MAX_ROWS)
-      if (regressed) currentStintStartTime = findCurrentStintStart(stsTable.frozen())
-      if (previousStintStartTime !== currentStintStartTime) next.currentStintStartTime = currentStintStartTime
       set(next)
       if (isPlaybackFlag && !(historyRowMask & HISTORY_ROW.status)) stsTable.keepLastOnly()
       break
     }
     case 'damage': {
-      const previous = dmgTable.last() ?? undefined
-      const merged = mergePlaybackPatch(previous, msg as DamageRow)
-      set({ damage: merged })
-      appendPlaybackPatch(dmgTable, msg as DamageRow, MAX_ROWS)
+      set({ damage: msg as DamageRow })
+      appendRow(dmgTable, msg as DamageRow, MAX_ROWS)
       if (isPlaybackFlag && !(historyRowMask & HISTORY_ROW.damage)) dmgTable.keepLastOnly()
       break
     }
     case 'lap': {
-      const previous = useTelemetryStore.getState().lap
-      onLap((isPlaybackFlag && previous ? { ...previous, ...msg } : msg) as unknown as LapRow)
+      onLap(msg as unknown as LapRow)
       break
     }
+    case 'lap_state': applyLapState(msg as LapStateMsg); break
+    case 'live_delta': if (!isPlaybackFlag) set({ liveDelta: msg as LiveDeltaMsg }); break
+    case 'truncate_after': applyLiveRewind(Number((msg as TruncateAfterMsg).session_time)); break
+    case 'positions': publishPositions(msg as PositionsMsg); break
     case 'timing': {
-      set(state => ({ timing: mergeCarPatches(state.timing, msg as TimingMsg) as TimingMsg }))
+      set({ timing: msg as TimingMsg })
       // The player's Tyre Sets packet may have arrived before the player index.
       const { timing, tyreSets } = useTelemetryStore.getState()
       if (!isPlaybackFlag && timing) {
@@ -1686,7 +1583,7 @@ function handleMsg(msg: GatewayMsg): void {
       } })
       break
     }
-    case 'all_status':   set(state => ({ allStatus: mergeCarPatches(state.allStatus, msg as AllStatusMsg) as AllStatusMsg })); break
+    case 'all_status':   set({ allStatus: msg as AllStatusMsg }); break
     case 'driver_lap_history': set({ driverLapHistory: msg as DriverLapHistory }); break
     case 'lap_measures': set({ lapMeasures: msg as LapMeasuresMsg }); break
     case 'fastest_lap':
@@ -1713,10 +1610,6 @@ function handleMsg(msg: GatewayMsg): void {
     // after a seek is the rebuilt result.
     case 'strategy':     set({ strategy: msg as StrategySnapshotMsg, strategyRebuilding: false }); break
     case 'race_event': {
-      if ((msg as RaceEventMsg).code === 'FLBK') {
-        const target = Number((msg as RaceEventMsg).flashback_session_time)
-        if (Number.isFinite(target) && target >= 0) applyLiveRewind(target)
-      }
       const raceEvent = msg as RaceEventMsg
       if (isRetirementEvent(raceEvent) && raceEvent.car_idx != null) {
         const priorRetirement = raceEventsArr.findIndex(event =>
@@ -1752,14 +1645,6 @@ function handleMsg(msg: GatewayMsg): void {
     case 'protocol_warning': {
       const pw = msg as ProtocolWarningMsg
       set({ protocolWarning: (pw.detected_format === null || pw.detected_format === undefined) ? null : pw })
-      break
-    }
-    case 'live_fastest_lap_data': {
-      if (isPlaybackFlag || msg.requestId !== fastestRecoveryGeneration ||
-          useTelemetryStore.getState().liveFastestLapData) break
-      void installLiveFastestLap(msg).catch(error => {
-        console.error('Failed to decode the live fastest lap:', error)
-      })
       break
     }
     case 'live_lap_data': {
@@ -1821,7 +1706,6 @@ function handleMsg(msg: GatewayMsg): void {
       requestedHistoryRowMask = 0
       break
     case 'playback_lap_blocks': {
-      cancelFastestRecovery()
       isPlaybackFlag = true
       analyzeLapRevisionVal++
       const data = msg
@@ -1833,7 +1717,6 @@ function handleMsg(msg: GatewayMsg): void {
       allLapsSnapshot = null
       currentPlaybackDriver = nextDriver
       tablesFromDriverCache = false
-      fuelMaxReceived = -Infinity
       playbackLapCacheOrder = []
       historyCoverageStart.clear()
       historyV6Types.clear()
@@ -2132,56 +2015,12 @@ function applyRestoredLapState(payload: PlaybackSeekFlushBinMsg, restore: HostRe
     analyzeLapStartTime: lapStartTime,
   }
   if (!isPlaybackFlag) {
-    // A completed lap's time arrives as last_lap_ms on the first row of the
-    // next lap.
-    if (restoredLapRows) {
-      const times: Record<number, number> = {}
-      let previousLap = -1
-      for (let i = 0; i < restoredLapRows.length; i++) {
-        const lapNumber = restoredLapRows.num('lap_num', i)
-        const lastLapMs = restoredLapRows.num('last_lap_ms', i)
-        if (previousLap > 0 && lapNumber > previousLap && lastLapMs > 0 && lastLapMs < 300_000)
-          times[lapNumber - 1] = lastLapMs
-        if (Number.isFinite(lapNumber)) previousLap = lapNumber
-      }
-      const surviving: Record<number, number> = {}
-      for (const [key, value] of Object.entries(liveLapTimes)) {
-        if (restoredLapNum <= 0 || Number(key) < restoredLapNum) surviving[Number(key)] = value
-      }
-      liveLapTimes = { ...surviving, ...times }
-      update.lapTimesByNum = liveLapTimes
-    }
-
+    // Lap times, Fastest, the stint and the fuel limit come with the engine's
+    // lap_state on restore; only Previous is cut from the restored rows.
     const currentIndex = liveLapBoundaries.length - 1
     const currentBoundary = liveLapBoundaries[currentIndex]
     update.livePreviousLapData = liveLapData(liveLapBoundaries[currentIndex - 1],
       currentBoundary?.sessionTime ?? restore.through)
-
-    // Laps completed while hidden never reached onLap(); learn any still
-    // unknown sector boundaries from the restored completed laps instead.
-    if (restoredLapRows) {
-      for (let i = 0; i < currentIndex; i++) {
-        const completed = liveLapData(liveLapBoundaries[i], liveLapBoundaries[i + 1].sessionTime)
-        if (completed) learnLiveSectorSplits(completed)
-      }
-    }
-
-    // Laps completed while hidden may hold a new fastest lap, and the lap row
-    // that arrived first on show was snapshotted from a partial buffer. The
-    // engine's live history knows the real fastest lap; ask for it now.
-    if (restore.sessionChanged || lapNumAtHide === null || restoredLapNum !== lapNumAtHide) {
-      fastestLapTime = Infinity
-      update.liveFastestLapData = null
-      update.fastestLapNum = null
-      fastestRecoveryDeadline = Date.now()
-      scheduleFastestRecovery()
-    }
-
-    const restoredStatus = stsTable.frozen(stsTable.lowerBound(restore.chartFrom, true))
-    for (let i = 0; i < restoredStatus.length; i++) {
-      const fuel = restoredStatus.num('fuel_kg', i)
-      if (Number.isFinite(fuel) && fuel >= 0 && fuel > fuelMaxReceived) fuelMaxReceived = fuel
-    }
   }
   set(update)
   // Laps completed while hidden can leave more boundaries than the live
@@ -2307,17 +2146,12 @@ async function processPlaybackSeekFlush(payload: PlaybackSeekFlushBinMsg): Promi
       } catch { /* malformed row: skip it */ }
     }
   } else {
-    // V1-V5 recordings (and V6 on hosts without columnar history): packed hot
-    // rows plus JSON cold rows, appended into temporary tables.
+    // V1-V5 recordings: packed hot rows plus JSON cold rows, appended into
+    // temporary tables. (V6 history always arrives as column blocks.)
     const tableFor = (family: HistoryFamily): ColumnTable =>
       incoming[family] ??= new ColumnTable(family)
     const add = (family: HistoryFamily, row: { session_time: number }): void => {
-      if (isPlaybackFlag && Number.isInteger(Number((row as Record<string, unknown>)._v6_type))) {
-        overlay.add(family)
-        tableFor(family).appendPatch(row)
-      } else {
-        tableFor(family).append(row)
-      }
+      tableFor(family).append(row)
     }
     let binaryOffset = 0
     while (binaryOffset < binary.byteLength) {
@@ -2342,11 +2176,6 @@ async function processPlaybackSeekFlush(payload: PlaybackSeekFlushBinMsg): Promi
       if (end > start) {
         try {
           const row = JSON.parse(coldJson.slice(start, end)) as GatewayMsg
-          const v6Type = '_v6_type' in row ? Number(row._v6_type) : NaN
-          if (Number.isInteger(v6Type)) {
-            const key = String(v6Type)
-            decodedV6Types[key] = (decodedV6Types[key] ?? 0) + 1
-          }
           if (row.type === 'telemetry' || row.type === 'motion' || row.type === 'motion_ex' ||
               row.type === 'status' || row.type === 'damage' || row.type === 'lap') add(row.type, row)
           else if (row.type === 'race_event') raceEvents.push(row)
@@ -2449,7 +2278,8 @@ async function processPlaybackSeekFlush(payload: PlaybackSeekFlushBinMsg): Promi
     trimLiveWorkingSet()
   }
   if (restore) applyRestoredLapState(payload, restore)
-  currentStintStartTime = findCurrentStintStart(stsTable.frozen())
+  // Live stints come from the engine's lap state.
+  if (isPlaybackFlag) currentStintStartTime = findCurrentStintStart(stsTable.frozen())
   if (allHistory) waitingForAllLapsHistory = false
   markHistoryCoverage(restore ? Number(payload.rowTypeMask) & ~HISTORY_ROW.raceEvent : payload.rowTypeMask,
     payload.historyStart)
@@ -2496,8 +2326,7 @@ async function processPlaybackSeekFlush(payload: PlaybackSeekFlushBinMsg): Promi
     ...(latestDamage ? { damage: latestDamage } : {}),
     ...(!isPlaybackFlag && allLapsMode ? { allLapsLapBoundaries } : {}),
     ...(restore && !isPlaybackFlag ? { raceEvents: raceEventsArr } : {}),
-    ...(restore && !isPlaybackFlag && fuelMaxReceived > -Infinity ? { fuelUpperLimit: fuelMaxReceived + 1 } : {}),
-    currentStintStartTime,
+    ...(isPlaybackFlag ? { currentStintStartTime } : {}),
     historyReplacementRevision: historyReplacementRevisionVal,
   })
   const latestLap = lapProgressTable.last()
@@ -2785,6 +2614,12 @@ let started = false
 export function startTelemetryBridge(): void {
   if (started) return
   started = true
+  try {
+    const schema = window.telemetryBridge.recordSchema()
+    if (schema) setRecordSchema(schema)
+  } catch (error) {
+    console.error('Record schema unavailable:', error)
+  }
   const initialDebugSettings = getDebugSettings()
   configureRendererDiagnostics(initialDebugSettings.additionalLogging)
   configureMemoryLog(initialDebugSettings.memoryLog)
@@ -2799,6 +2634,8 @@ export function startTelemetryBridge(): void {
     // the new cursor until processPlaybackSeekFlush acknowledges installation.
     setSeekPending(true)
     set({ strategyRebuilding: true })
+    // The engine restates every record at the new cursor.
+    clearRecordRows()
     playbackDebug('seek-started-in-renderer', {
       allHistory,
       historyRowMask: `0x${historyRowMask.toString(16)}`,
@@ -2901,14 +2738,22 @@ export function startTelemetryBridge(): void {
     }
     if (seekRendererPending) return
     let dirty = DirtySlice.None
+    const deliver = (msg: GatewayMsg): void => {
+      if (additionalLoggingEnabled) observeRendererRow(msg, 'telemetry-binary')
+      dirty |= dirtySliceFor(msg)
+      handleMsg(msg)
+    }
     try {
       forEachDecodedBinaryRow(batch, row => {
         if (additionalLoggingEnabled) rendererDiagnostics.binaryRows++
-        const msg = row as GatewayMsg
-        if (additionalLoggingEnabled) observeRendererRow(msg, 'telemetry-binary')
-        dirty |= dirtySliceFor(msg)
-        handleMsg(msg)
+        if (row.type !== 'record') {
+          deliver(row as GatewayMsg)
+          return
+        }
+        const msg = recordRows.apply(row)
+        if (msg) deliver(msg as unknown as GatewayMsg)
       })
+      for (const msg of recordRows.takeChanged()) deliver(msg as unknown as GatewayMsg)
     } catch (e) {
       if (additionalLoggingEnabled) {
         rendererDiagnostics.binaryDecodeErrors++
@@ -2925,14 +2770,9 @@ export function startTelemetryBridge(): void {
     if (additionalLoggingEnabled && dirty !== DirtySlice.None) rendererDiagnostics.recomputes++
   })
 
-  // The lap the window was on when hidden; a restore that finds a different
-  // lap knows laps were completed while hidden.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      lapNumAtHide = lapNum
-      // Main stops forwarding rows to a hidden window.
-      invalidateWholeLiveLap()
-    }
+    // Main stops forwarding rows to a hidden window.
+    if (document.visibilityState === 'hidden') invalidateWholeLiveLap()
   })
 
 }

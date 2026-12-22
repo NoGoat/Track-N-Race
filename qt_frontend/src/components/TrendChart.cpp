@@ -45,6 +45,11 @@ QVector<double> niceTicks(double min, double max, int count = 5) {
 
 QString lapX(double value) { return QStringLiteral("L%1").arg(qRound(value)); }
 QString missingValue() { return QString::fromUtf8("—"); }
+// File B's lines: the series colour at the comparison laps' alpha.
+QColor comparisonColor(QColor color) {
+    color.setAlpha(105);
+    return color;
+}
 } // namespace
 
 TrendRange quarterAxisRange(double lo, double hi, double floor) {
@@ -111,11 +116,26 @@ TrendChart::TrendChart(const Config& config, QWidget* parent)
             linkSeriesVisibility(lineIds_.last(), dots);
         }
         dotIds_.push_back(dots);
+        int comparison = -1;
+        if (!item.perLap) {
+            SeriesSpec dimmed;
+            dimmed.color = comparisonColor(item.color);
+            dimmed.width = kLineWidth;
+            dimmed.xAxisId = xId_;
+            dimmed.yAxisId = yAxis;
+            dimmed.hoverSnap = HoverSnap::None;
+            comparison = addSeries(dimmed);
+            setSeriesVisible(comparison, false);
+            linkSeriesVisibility(lineIds_.last(), comparison);
+        }
+        comparisonIds_.push_back(comparison);
     }
     // Reversed so the first listed is drawn last, on top; a stack's bottom
     // segment, listed first, is its shortest rectangle and so stays visible.
-    // Per-lap lines are drawn above the rest.
+    // Per-lap lines are drawn above the rest, file B's beneath everything.
     QVector<int> order;
+    for (int i = config_.series.size() - 1; i >= 0; --i)
+        if (comparisonIds_[i] >= 0) order.push_back(comparisonIds_[i]);
     for (int i = config_.series.size() - 1; i >= 0; --i)
         if (!config_.series[i].perLap) order.push_back(lineIds_[i]);
     for (int i = config_.series.size() - 1; i >= 0; --i) {
@@ -143,8 +163,14 @@ void TrendChart::setSeriesColors(const QVector<QColor>& colors) {
         setSeriesColor(lineIds_[i], colors[i]);
         if (config_.bars) setSeriesFillColor(lineIds_[i], colors[i]);
         if (dotIds_[i] >= 0) setSeriesColor(dotIds_[i], colors[i]);
+        if (comparisonIds_[i] >= 0) setSeriesColor(comparisonIds_[i], comparisonColor(colors[i]));
     }
     requestReplot();
+}
+
+void TrendChart::setComparison(const QVector<TrendPoint>& points, const QString& label) {
+    comparison_ = points;
+    comparisonLabel_ = label;
 }
 
 void TrendChart::applyCursorSync(bool enabled, bool secondaryVertical, bool secondaryHorizontal) {
@@ -174,6 +200,10 @@ void TrendChart::setData(const QVector<TrendPoint>& points, const QVector<TrendP
     if (!lapPoints_.isEmpty()) {
         first = std::min(first, lapPoints_.first().x);
         last = std::max(last, lapPoints_.last().x);
+    }
+    if (!comparison_.isEmpty()) {
+        first = std::min(first, comparison_.first().x);
+        last = std::max(last, comparison_.last().x);
     }
     double lo = 0, hi = 1;
     if (std::isfinite(first)) {
@@ -228,13 +258,12 @@ void TrendChart::setData(const QVector<TrendPoint>& points, const QVector<TrendP
                 rowXs_ << left << left + kBarEdge << right - kBarEdge << right;
             }
         std::sort(rowXs_.begin(), rowXs_.end());
-        for (int i = 0; i < config_.series.size(); ++i) {
-            if (slotOf[i] < 0) { setSeriesData(lineIds_[i], {}, {}); continue; }
+        // Series i's rectangles over `source`, each reaching its stack's running total.
+        const auto bars = [&](const QVector<TrendPoint>& source, int i, QVector<double>& xs, QVector<double>& ys) {
             const int k = slotOf[i];
-            QVector<double> xs, ys;
-            xs.reserve(points_.size() * 4);
-            ys.reserve(points_.size() * 4);
-            for (const TrendPoint& point : points_) {
+            xs.reserve(source.size() * 4);
+            ys.reserve(source.size() * 4);
+            for (const TrendPoint& point : source) {
                 const double left = point.x - kBarGroupWidth / 2 + k * width + gap;
                 const double right = left + width - 2 * gap;
                 double total = 0;
@@ -246,24 +275,41 @@ void TrendChart::setData(const QVector<TrendPoint>& points, const QVector<TrendP
                 xs << left << left + kBarEdge << right - kBarEdge << right;
                 ys << 0.0 << total << total << 0.0;
             }
+        };
+        for (int i = 0; i < config_.series.size(); ++i) {
+            QVector<double> xs, ys, comparisonXs, comparisonYs;
+            if (slotOf[i] >= 0) {
+                bars(points_, i, xs, ys);
+                bars(comparison_, i, comparisonXs, comparisonYs);
+            }
             setSeriesData(lineIds_[i], xs, ys);
+            if (comparisonIds_[i] >= 0) setSeriesData(comparisonIds_[i], comparisonXs, comparisonYs);
         }
     } else {
         for (const TrendPoint& point : points_) rowXs_.push_back(point.x);
-        for (int i = 0; i < config_.series.size(); ++i) {
-            const QVector<TrendPoint>& source = config_.series[i].perLap ? lapPoints_ : points_;
-            const int channel = channelOf(i);
-            QVector<double> xs, ys;
+        const auto line = [&](const QVector<TrendPoint>& source, int channel, QVector<double>& xs, QVector<double>& ys) {
             xs.reserve(source.size());
             ys.reserve(source.size());
             for (const TrendPoint& point : source) {
                 xs.push_back(point.x);
                 ys.push_back(valueOf(point, channel));
             }
+        };
+        for (int i = 0; i < config_.series.size(); ++i) {
+            QVector<double> xs, ys;
+            line(config_.series[i].perLap ? lapPoints_ : points_, channelOf(i), xs, ys);
             setSeriesData(lineIds_[i], xs, ys);
             if (dotIds_[i] >= 0) setSeriesData(dotIds_[i], xs, ys);
+            if (comparisonIds_[i] >= 0) {
+                QVector<double> comparisonXs, comparisonYs;
+                line(comparison_, channelOf(i), comparisonXs, comparisonYs);
+                setSeriesData(comparisonIds_[i], comparisonXs, comparisonYs);
+            }
         }
     }
+    for (int i = 0; i < config_.series.size(); ++i)
+        if (comparisonIds_[i] >= 0)
+            setSeriesVisible(comparisonIds_[i], !comparison_.isEmpty() && seriesVisible(lineIds_[i]));
     updateYAxes();
     requestReplot();
 }
@@ -292,9 +338,10 @@ void TrendChart::updateYAxes() {
     // and flips between a degenerate and a padded axis.
     double lo = std::numeric_limits<double>::infinity();
     double hi = -std::numeric_limits<double>::infinity();
-    for (const TrendPoint& point : points_)
-        for (double value : point.values)
-            if (std::isfinite(value)) { lo = std::min(lo, value); hi = std::max(hi, value); }
+    for (const QVector<TrendPoint>* source : {&points_, &comparison_})
+        for (const TrendPoint& point : *source)
+            for (double value : point.values)
+                if (std::isfinite(value)) { lo = std::min(lo, value); hi = std::max(hi, value); }
     double min = 0, max = 1;
     if (std::isfinite(config_.zeroBaselineHeadroom)) {
         min = 0;
@@ -388,12 +435,41 @@ bool TrendChart::customTooltip(int, double key, TooltipContent& out) const {
         out << header(closingPoint ? pointLabel(*closingPoint)
                                    : QStringLiteral("Lap %1 · In progress").arg(lap));
         out += valueLines(point, closingPoint);
+        out += comparisonLines(x);
         return true;
     }
     // The point holds the raw values; the bars' own are running totals.
     out << header(point ? pointLabel(*point) : lapX(x));
     if (point) out += valueLines(point, nullptr);
+    out += comparisonLines(point ? point->x : x);
     return true;
+}
+
+// Electron comparisonTooltip: file B's values at the same lap, under its date.
+ChartView::TooltipContent TrendChart::comparisonLines(double x) const {
+    TooltipContent out;
+    if (comparison_.isEmpty() || comparisonLabel_.isEmpty()) return out;
+    const TrendPoint* best = nullptr;
+    for (const TrendPoint& candidate : comparison_)
+        if (!best || std::abs(candidate.x - x) < std::abs(best->x - x)) best = &candidate;
+    if (!best || std::abs(best->x - x) > 0.5) return out;
+    TooltipLine heading = tooltipTextLine(comparisonLabel_ + QStringLiteral(" · ") + best->label, tooltipMutedColor());
+    heading.marginTop = 5;
+    heading.ruleAbove = true;
+    heading.paddingTop = 4;
+    out << heading;
+    for (int i = 0; i < config_.series.size(); ++i) {
+        if (config_.series[i].perLap || !seriesVisible(lineIds_[i])) continue;
+        const int channel = channelOf(i);
+        const double value = channel < best->values.size()
+            ? best->values[channel] : std::numeric_limits<double>::quiet_NaN();
+        const TrendFormat format = tooltipFormatFor(i);
+        TooltipLine line = tooltipValueLine(config_.series[i].label, config_.series[i].color,
+            std::isfinite(value) ? (format ? format(value) : QString::number(value)) : missingValue());
+        line.opacity = 0.6;
+        out << line;
+    }
+    return out;
 }
 
 // Electron formatRow: "<title> · <lap>" then the lap's values, for the lap

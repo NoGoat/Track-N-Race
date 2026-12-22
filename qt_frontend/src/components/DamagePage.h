@@ -28,7 +28,8 @@ public:
     // Latest damage row (nullptr = none yet). Missing V6 fields carry
     // kPlaybackMissingInt and show as unavailable, never as 0.
     void update(const DamageRow* damage);
-    // Second file (Damage 9): file B's car beside file A's, at B's newest damage.
+    // Second file (Damage 9): file B's car beside file A's, at B's newest
+    // damage, and B's figures a size smaller under A's in every card.
     void setSecondaryShown(bool on, const QString& dateA = {}, const QString& dateB = {});
     void updateSecondary(const DamageRow* damage);
     // Re-resolve the format-dependent wing-fault title (DRS / Rear Wing).
@@ -47,9 +48,13 @@ private:
     void saveLayout(const DamageLayout& layout);
     void applyLayout(const DamageLayout& layout);
     void refresh();
+    void refreshSecondaryCards();
+    void applySecondaryCards();
 
     tnr::DensityMode density_ = tnr::DensityMode::Normal;
     std::optional<DamageRow> damage_;
+    std::optional<DamageRow> damageB_;   // file B's newest, while a second file is open
+    bool secondaryShown_ = false;
 
     QWidget* statusBar_ = nullptr;
     QFrame* statusDivider_ = nullptr;   // below the status strip

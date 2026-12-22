@@ -48,7 +48,6 @@ constexpr int kControlH = 26;
 constexpr int kSidePad = 8;
 constexpr int kControlTextInset = 6;
 constexpr int kTitleControlGap = 8;
-constexpr int kLapControlW = 72;   // "Lap 58" and the arrow
 constexpr int kAxisTextGap = 5;
 constexpr int kAxisLaneGap = 6;
 constexpr int kPlotEdgePad = 4;
@@ -2173,7 +2172,7 @@ void ChartView::bindPanelChartSettings(int id,SessionModel*model,tnr::GraphSecti
     if(id<0||id>=d_->panels.size()||!model)return;ensurePanelHeader(id);Panel&p=d_->panels[id];p.section=section;d_->model=model;
     if(!p.window){p.window=new InsetComboBox(this);p.window->setFrame(false);p.window->setFixedSize(106,kControlH);p.window->setToolTip("Chart window override");
         connect(p.window,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setChartWindow(p.section,chartWindowFromKey(p.window->itemData(i).toString()));});
-        p.lap=new InsetComboBox(this);p.lap->setFrame(false);p.lap->setFixedSize(kLapControlW,kControlH);p.lap->setToolTip("Selected reference lap for this chart");p.lap->setItemDelegate(new tnr::LapPickerDelegate(p.lap));p.lap->view()->setMinimumWidth(tnr::kLapPickerMenuWidth);connect(p.lap,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setReferenceLap(p.section,p.lap->itemData(i).toInt());});}
+        auto*lapPicker=new tnr::LapPickerCombo(this);lapPicker->setTextInset(kControlTextInset);p.lap=lapPicker;p.lap->setFrame(false);p.lap->setFixedHeight(kControlH);p.lap->setToolTip("Selected reference lap for this chart");connect(p.lap,QOverload<int>::of(&QComboBox::activated),this,[this,id](int i){auto&p=d_->panels[id];if(d_->model)d_->model->setReferenceLap(p.section,p.lap->itemData(i).toInt());});}
     connect(model,&SessionModel::chartConfigurationChanged,this,&ChartView::refreshPanelChartSettings,Qt::UniqueConnection);connect(model,&SessionModel::lapsChanged,this,&ChartView::refreshPanelChartSettings,Qt::UniqueConnection);refreshPanelChartSettings();
 }
 
@@ -2546,11 +2545,16 @@ ChartView::PanelTooltip ChartView::panelTooltip(int pid, double key, bool strict
     const SessionModel* model = d_->model;
     if (!model || panel.section == tnr::GraphSection::Count_) return out;
     const ChartWindow window = model->effectiveChartWindow(panel.section);
-    if (!chartWindowIsComparison(window)) return out;
+    // File B's lap behind A's (side-by-side off) is named by B's date.
+    const bool background = model->secondaryBackground() &&
+        (window == ChartWindow::CurrentLap || chartWindowIsTime(window));
+    if (!chartWindowIsComparison(window) && !background) return out;
     if (anyComparison) {
-        out.comparisonLabel = window == ChartWindow::PreviousLap ? QStringLiteral("Previous lap")
+        out.comparisonLabel = background ? model->secondaryReferenceDate()
+            : window == ChartWindow::PreviousLap ? QStringLiteral("Previous lap")
             : window == ChartWindow::FastestLap ? QStringLiteral("Fastest lap")
             : QStringLiteral("Reference lap");
+        if (out.comparisonLabel.isEmpty()) out.comparisonLabel = QStringLiteral("Second file");
         out.syncLabel = out.comparisonLabel;
         const int referenceLapNum = model->referenceLap(panel.section);
         if (window == ChartWindow::SelectedLap && referenceLapNum > 0)

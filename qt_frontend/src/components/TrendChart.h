@@ -88,6 +88,11 @@ public:
 
     void setTitle(const QString& title);
     void setSeriesColors(const QVector<QColor>& colors);
+    // File B behind A (side-by-side off): every series but the per-lap ones is
+    // drawn again from `points`, dimmed, beneath A's (bars as outlines), and
+    // the tooltip adds B's values under `label`. Applied by the next setData;
+    // empty points: none.
+    void setComparison(const QVector<TrendPoint>& points, const QString& label);
     // `axes` must hold Config::axisCount scales when the chart has them.
     void setData(const QVector<TrendPoint>& points, const QVector<TrendPoint>& lapPoints = {},
                  const QVector<TrendAxis>& axes = {});
@@ -108,11 +113,15 @@ private:
     QString pointLabel(const TrendPoint& point) const;
     TrendFormat tooltipFormatFor(int seriesIndex) const;
     TooltipContent valueLines(const TrendPoint* main, const TrendPoint* lap) const;
+    TooltipContent comparisonLines(double x) const;
     void updateYAxes();
 
     Config config_;
     QVector<int> lineIds_;   // per config series: the named (legend) series
     QVector<int> dotIds_;    // per config series: the per-lap dots, or -1
+    QVector<int> comparisonIds_;   // per config series: file B's dimmed line, or -1 (per-lap)
+    QVector<TrendPoint> comparison_;
+    QString comparisonLabel_;
     QVector<int> yIds_;      // one per scale (one when the chart has none)
     int xId_ = -1;
     QVector<TrendPoint> points_;

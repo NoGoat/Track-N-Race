@@ -1,5 +1,6 @@
 #include "GraphTable.h"
 #include "ChartView.h"
+#include "../IconUtils.h"
 
 #include <QAbstractTableModel>
 #include <QApplication>
@@ -161,9 +162,9 @@ public:
         painter->setPen(opt.palette.color(QPalette::Text));
         painter->drawText(QRect(area.left(), area.top(), area.width(), area.height() / 2),
                           int(horizontal | Qt::AlignBottom), a);
-        QFont small = opt.font;
-        small.setPointSizeF(std::max(1.0, opt.font.pointSizeF() - 1.5));
-        painter->setFont(small);
+        QFont smallFont = opt.font;
+        smallFont.setPointSizeF(std::max(1.0, opt.font.pointSizeF() - 1.5));
+        painter->setFont(smallFont);
         painter->setPen(opt.palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(area.left(), area.top() + area.height() / 2, area.width(), area.height() - area.height() / 2),
                           int(horizontal | Qt::AlignTop), secondary.toString());
@@ -220,8 +221,9 @@ GraphTable::GraphTable(const QVector<Column>& columns, QWidget* parent)
 
 void GraphTable::styleScrollButton() {
     if (!scrollButton_) return;
-    scrollButton_->setIcon(QIcon::fromTheme(QStringLiteral("go-down"),
-                                            style()->standardIcon(QStyle::SP_ArrowDown)));
+    scrollButton_->setIcon(adaptThemeIcon(QIcon::fromTheme(QStringLiteral("go-down")),
+                                          palette().color(QPalette::WindowText),
+                                          style()->standardIcon(QStyle::SP_ArrowDown)));
     scrollButton_->setStyleSheet(QStringLiteral(
         "QToolButton { background: palette(window); border: 1px solid palette(mid);"
         " border-radius: 4px; padding: 3px 8px; }"

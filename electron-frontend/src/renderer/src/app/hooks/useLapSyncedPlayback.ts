@@ -20,16 +20,19 @@ export interface LapSyncedPlayback {
  * its clock is the merged one, file A holds just short of its line while the
  * slower file finishes the lap, and file B's stream is placed from the same
  * clock. This builds the timeline, hands it to the engine, and reads the
- * engine's merged time back for the bar.
+ * engine's merged time back for the bar. With `aDrives` (file B drawn behind
+ * A), each lap lasts as long as file A's instead.
  */
 export function useLapSyncedPlayback(
   file: SecondaryFileData | null,
   aBlocks: PlaybackLapBlock[] | null,
   playbackState: PlaybackState | null,
   sessionFileStart: number,
+  aDrives: boolean,
 ): LapSyncedPlayback | null {
   const totalTime = playbackState?.totalTime ?? 0
-  const { input, timeline } = useMergedTimeline(file, playbackState?.filename ? aBlocks : null, sessionFileStart, totalTime)
+  const { input, timeline } = useMergedTimeline(file, playbackState?.filename ? aBlocks : null, sessionFileStart, totalTime,
+    aDrives)
   const stateRef = useRef(playbackState)
   stateRef.current = playbackState
 
@@ -85,6 +88,7 @@ function useMergedTimeline(
   aBlocks: PlaybackLapBlock[] | null,
   sessionFileStart: number,
   totalTime: number,
+  aDrives: boolean,
 ): { input: string | null; timeline: MergedTimeline | null } {
   // Each header's session type decides which file leads (Race vs Race, a race
   // against another session, or neither a race).
@@ -102,8 +106,9 @@ function useMergedTimeline(
         ...aSessionType !== null ? { session_type: aSessionType } : {},
       },
       b: { laps: laps(file.blocks), ...bSessionType !== null ? { session_type: bSessionType } : {} },
+      a_drives: aDrives,
     })
-  }, [aBlocks, file, sessionFileStart, totalTime, aSessionType, bSessionType])
+  }, [aBlocks, file, sessionFileStart, totalTime, aSessionType, bSessionType, aDrives])
   const [result, setResult] = useState<{ input: string; timeline: MergedTimeline | null } | null>(null)
   useEffect(() => {
     if (!input) return

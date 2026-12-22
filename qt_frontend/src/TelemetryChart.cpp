@@ -182,6 +182,7 @@ void TelemetryChart::refresh()
         if (rebuild) {
             clear(spId_); clear(rpId_); clear(erId_);
             clear(rSpId_); clear(rRpId_); clear(rErId_);
+            referenceModeKey_.clear();
             lastAddedTime_ = domain.lower;
             lastAddedStsTime_ = domain.lower;
             dataModeKey_ = primaryKey;
@@ -204,7 +205,6 @@ void TelemetryChart::refresh()
             lastAddedStsTime_ = it->t;
         }
         trimBefore(spId_, domain.lower); trimBefore(rpId_, domain.lower); trimBefore(erId_, domain.lower);
-        showReference(false);
     } else {
         const bool rebuild = dataModeKey_ != primaryKey || now < prevEndTime_ ||
                              std::abs(now - prevEndTime_) > 1.0f;

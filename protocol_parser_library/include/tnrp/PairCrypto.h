@@ -26,7 +26,7 @@ namespace tnrp::pair {
 
 constexpr int kProtocolVersion = 3;
 // Layout version of the packed hot-row records (BinaryRows.h).
-constexpr int kBinaryRowsVersion = 2;
+constexpr int kBinaryRowsVersion = 3;
 constexpr size_t kKeyBytes = 32;
 constexpr uint8_t kFrameText = 1;
 constexpr uint8_t kFrameBinary = 2;

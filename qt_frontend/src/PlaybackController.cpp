@@ -663,10 +663,6 @@ void PlaybackController::setFocusDriver(int driverIndex) {
     if (player_) player_->setFocusDriver(driverIndex);
 }
 
-void PlaybackController::rebuildCurrentCursor() {
-    if (player_) player_->seekToTime(player_->currentTime());
-}
-
 void PlaybackController::setEngine(tnrp::Engine* engine) {
     if (player_) player_->setEngine(engine);
 }

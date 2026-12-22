@@ -40,6 +40,45 @@ export function useChartSplit(): SecondaryLapState | null {
   return useContext(SplitRegionContext) ? secondary : null
 }
 
+const PageSplitContext = createContext(false)
+
+/**
+ * A group of charts split as a whole while a second file is open (Tyre graphs,
+ * as Qt's SplitChartHost does): file A's charts on the left, file B's copy of
+ * all of them on the right, each chart with its own header. Its charts do not
+ * split one by one. With one file open it renders its children unchanged, and
+ * file A's charts stay mounted when B opens or closes.
+ */
+export function FilePageSplit({ children }: { children: ReactNode }) {
+  const secondary = useChartSplit()
+  const split = secondary !== null
+  const lapNum = secondary?.lapNum ?? null
+  const lapData = secondary?.lapData ?? null
+  const sideB = useMemo<LapDataSide>(() => ({ side: 'B', lapNum, lapData }), [lapData, lapNum])
+  return (
+    <SplitRegionContext.Provider value={false}>
+    <PageSplitContext.Provider value={split}>
+      <div className={split ? 'h-full flex divide-x divide-[var(--border)]' : 'contents'}>
+        <div className={split ? 'flex-1 min-w-0 h-full' : 'contents'}>{children}</div>
+        {split && (
+          <div className="flex-1 min-w-0 h-full">
+            {/* B's half syncs with A's by lap distance, never by session time. */}
+            <ChartCursorSyncFileProvider>
+              <LapDataSideProvider value={sideB}>{children}</LapDataSideProvider>
+            </ChartCursorSyncFileProvider>
+          </div>
+        )}
+      </div>
+    </PageSplitContext.Provider>
+    </SplitRegionContext.Provider>
+  )
+}
+
+/** True inside a FilePageSplit while a second file is open. */
+export function useInPageSplit(): boolean {
+  return useContext(PageSplitContext)
+}
+
 interface SplitChartValue {
   /** Where side A portals the chart's one header. */
   slot: HTMLDivElement | null

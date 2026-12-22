@@ -1,6 +1,7 @@
 #include <napi.h>
 #include <tnrp/AnalysisMap.h>
 #include <tnrp/AnalysisMapPaint.h>
+#include <tnrp/BinaryRows.h>
 #include <tnrp/Capabilities.h>
 #include <tnrp/DriverLapHistory.h>
 #include <tnrp/Engine.h>
@@ -325,6 +326,7 @@ public:
     void configure(bool enabled, int driver, uint32_t longMask, float longSeconds) {
         stream_.configure(enabled, driver, longMask, longSeconds);
     }
+    void setRowMask(uint32_t rowMask) { stream_.setRowMask(rowMask); }
     void setFocusDriver(int driverIndex) { stream_.setFocusDriver(driverIndex); }
     void setLapHistoryCar(int carIdx) { stream_.setLapHistoryCar(carIdx); }
 
@@ -846,6 +848,7 @@ public:
             InstanceMethod("analysisLapHistory", &TNRPAddon::AnalysisLapHistory),
             InstanceMethod("analysisStream", &TNRPAddon::AnalysisStream),
             InstanceMethod("analysisSetStreaming", &TNRPAddon::AnalysisSetStreaming),
+            InstanceMethod("analysisSetRowMask", &TNRPAddon::AnalysisSetRowMask),
             InstanceMethod("analysisSetLapHistoryCar", &TNRPAddon::AnalysisSetLapHistoryCar),
             InstanceMethod("analysisSetFocusDriver", &TNRPAddon::AnalysisSetFocusDriver),
             InstanceMethod("mergedLapTimeline", &TNRPAddon::MergedLapTimeline),
@@ -2413,6 +2416,15 @@ private:
         return info.Env().Undefined();
     }
 
+    // (rowMask) — the row families the open page shows from file B
+    // (SecondaryStream::setRowMask); B reads and sends only those.
+    Napi::Value AnalysisSetRowMask(const Napi::CallbackInfo& info) {
+        const uint32_t rowMask = info.Length() >= 1 && info[0].IsNumber()
+            ? info[0].As<Napi::Number>().Uint32Value() : tnrp::SecondaryStream::kRowMask;
+        analysisReader_->stream->setRowMask(rowMask);
+        return info.Env().Undefined();
+    }
+
     // (driverIndex) — the car selected in file B's Standings tower (-1: none).
     Napi::Value AnalysisSetFocusDriver(const Napi::CallbackInfo& info) {
         const int driver = info.Length() >= 1 && info[0].IsNumber() ? info[0].As<Napi::Number>().Int32Value() : -1;
@@ -2725,6 +2737,12 @@ Napi::Value CardColorsJson(const Napi::CallbackInfo& info) {
     return Napi::String::New(info.Env(), tnrp::cardColorsJson());
 }
 
+// Module-level: the record field tables (tnrp/BinaryRows.h) the renderer
+// decodes the engine's binary records by.
+Napi::Value RecordSchemaJson(const Napi::CallbackInfo& info) {
+    return Napi::String::New(info.Env(), tnrp::bin::recordSchemaJson());
+}
+
 // Module-level: the Analysis map layer colours (tnrp/AnalysisMapPaint.h) as
 // {"dark": palette, "light": palette}.
 Napi::Value AnalysisMapPaletteJson(const Napi::CallbackInfo& info) {
@@ -2884,6 +2902,7 @@ Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
     TRACE("InitAll: module loaded");
     exports.Set("labelsJson", Napi::Function::New(env, LabelsJson));
     exports.Set("cardColorsJson", Napi::Function::New(env, CardColorsJson));
+    exports.Set("recordSchemaJson", Napi::Function::New(env, RecordSchemaJson));
     exports.Set("analysisMapPaletteJson", Napi::Function::New(env, AnalysisMapPaletteJson));
     exports.Set("nearestRowIndices", Napi::Function::New(env, NearestRowIndices));
     exports.Set("interleaveRows", Napi::Function::New(env, InterleaveRows));

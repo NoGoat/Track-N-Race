@@ -300,6 +300,7 @@ interface NativeEngine extends NativePairEngine {
   analysisSetLapHistoryCar?(carIdx: number): void
   /** The car selected in the second file's Standings tower (-1: none). Older addon builds lack it. */
   analysisSetFocusDriver?(driverIndex: number): void
+  analysisSetRowMask?(rowMask: number): void
   /** A span of the second file's history as V6 column blocks; null without column history. Older addon builds lack it. */
   analysisCompareLaps(currentLapNum: number, currentSecondary: boolean, currentDriverIndex: number,
     comparisonLapNum: number, comparisonSecondary: boolean, comparisonDriverIndex: number, sectorDelta: boolean): Promise<string | null>
@@ -350,6 +351,7 @@ interface NativeAddon {
     onPairDiagnostic: (message: string) => void,
   ) => NativeEngine
   sweepTempFiles(): void
+  recordSchemaJson(): string
   networkInterfacesJson?(): string
   firewallStatusJson?(port: number, programPath: string): Promise<string>
   firewallAllowProgram?(programPath: string): Promise<string>
@@ -569,6 +571,7 @@ function forwardBinary(batch: Uint8Array): void {
     increment(bridgeDiagnostics.binaryTypes, 'motion', inspection.motion)
     increment(bridgeDiagnostics.binaryTypes, 'positions', inspection.positions)
     increment(bridgeDiagnostics.binaryTypes, 'motion_ex', inspection.motionEx)
+    increment(bridgeDiagnostics.binaryTypes, 'record', inspection.sampleRecords)
     if (!inspection.valid) {
       bridgeDiagnostics.invalidBinaryBatches++
       console.error('[telemetry-diagnostics][main] invalid packed binary batch:', inspection)
@@ -1396,6 +1399,16 @@ export function analysisSetStreaming(enabled: boolean, driverIndex: number, long
 }
 
 /**
+ * The row families the open page shows from the second file (row type bits),
+ * as setDataRequirements' stream mask for the open one: B's stream reads and
+ * sends only those.
+ */
+export function analysisSetRowMask(rowMask: number): void {
+  if (!Number.isFinite(rowMask)) return
+  engine?.analysisSetRowMask?.(rowMask >>> 0)
+}
+
+/**
  * The car whose lap-times view is open on the second file (-1: none), as
  * setLapHistoryCar for the open one: B's stream pushes its driver_lap_history.
  */
@@ -1521,6 +1534,11 @@ export interface FirewallStatus {
 const UNSUPPORTED_FIREWALL: FirewallStatus = {
   supported: false, enabled: false, publicNetwork: false, privateNetwork: false, domainNetwork: false,
   allowed: 'unknown', blockRule: false, error: '',
+}
+
+// The record field tables the renderer decodes binary batches by.
+export function recordSchemaJson(): string {
+  return loadAddon().recordSchemaJson()
 }
 
 export function listNetworkInterfaces(): NetworkInterfaceInfo[] {

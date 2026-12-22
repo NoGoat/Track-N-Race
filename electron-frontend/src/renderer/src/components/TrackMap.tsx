@@ -6,7 +6,7 @@ import { selectComponents } from '../lib/selectComponents'
 import { Maximize2, Minimize2, Pencil } from 'lucide-react'
 import { useSize } from '../hooks/useSize'
 import { TRACK_MAPS, type TrackMapData } from '../lib/trackMaps'
-import { decodeBinaryBatch } from '../lib/decodeBinaryBatch'
+import { subscribePositions } from '../stores/telemetryStore'
 import { useLabels } from '../lib/labels'
 import DriverSelect from './DriverSelect'
 import { buildDriverOptions, type DriverOption } from '../lib/driverOptions'
@@ -1494,7 +1494,9 @@ export default function TrackMap({ trackId, participants, isDark, sectorColors =
         const timeoutMs = mapTimeoutRef.current * 1000
         const playerIdx = msg.player_idx ?? 0
 
-        const patchedCars = new Map((_cachedCars ?? []).map(car => [car.idx, car]))
+        // The message holds every car the engine knows; a car missing from it
+        // has withdrawn its position.
+        const patchedCars = new Map<number, CarPosition>()
         for (const car of msg.cars) {
           if (car.idx === playerIdx) {
             patchedCars.set(car.idx, car)
@@ -1529,43 +1531,9 @@ export default function TrackMap({ trackId, participants, isDark, sectorColors =
       }
     }
 
-    const unsubBatch = window.telemetryBridge.onBatch((batchStr: string) => {
-      let start = 0
-      while (start < batchStr.length) {
-        let end = batchStr.indexOf('\n', start)
-        if (end === -1) end = batchStr.length
-        if (end > start) {
-          const raw = JSON.parse(batchStr.slice(start, end))
-          if (raw.type === 'positions') handleMsg(raw)
-        }
-        start = end + 1
-      }
-    })
-
-    const unsubOn = window.telemetryBridge.on((raw) => {
-      handleMsg(raw)
-    })
-
-    // Live positions arrive packed in the binary hot-row batch (playback still
-    // delivers them as JSON via onBatch above).
-    const unsubBinary = window.telemetryBridge.onBinary((batch) => {
-      try {
-        const rows = decodeBinaryBatch(batch)
-        let lastPositions: PositionsMsg | null = null
-        for (const row of rows) {
-          if (row.type === 'positions') lastPositions = row
-        }
-        if (lastPositions) handleMsg(lastPositions)
-      } catch (e) {
-        console.error('TrackMap: failed to decode binary batch:', e)
-      }
-    })
-
-    return () => {
-      unsubBatch()
-      unsubOn()
-      unsubBinary()
-    }
+    // Positions travel as per-car records; the telemetry store keeps the
+    // table and hands over each change.
+    return subscribePositions(handleMsg)
   }, [controlledMarkers, ownCars])
 
 

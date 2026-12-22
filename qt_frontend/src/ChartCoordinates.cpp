@@ -20,6 +20,9 @@ ChartDomain resolveChartDomain(const SessionData& data, ChartWindow window,
         // the configured window, keep the data at the left and reserve the
         // remainder to the right. Once filled, the playhead rides the right edge.
         out.upper = out.lower + seconds;
+        // File B's background lap (side-by-side off), its rows already on this clock.
+        out.reference = referenceLap;
+        out.comparison = referenceLap != nullptr;
         return out;
     }
     if (window == ChartWindow::AllLaps || window == ChartWindow::StintLaps) {
@@ -50,11 +53,12 @@ ChartDomain resolveChartDomain(const SessionData& data, ChartWindow window,
         out.upper = out.lower + 30.0;
         return out;
     }
-    if (chartWindowIsComparison(window)) out.reference = referenceLap;
+    // Current Lap has a reference only as file B's background lap (side-by-side off).
+    if (chartWindowIsComparison(window) || window == ChartWindow::CurrentLap) out.reference = referenceLap;
     // Electron keeps the requested lap-relative coordinate mode even while a
     // previous/fastest/reference lap is not available yet. It simply omits the
     // comparison trace; it does not silently fall back to a 30-second chart.
-    out.comparison = chartWindowIsComparison(window) && out.reference && !out.reference->progressCurve().isEmpty();
+    out.comparison = out.reference && !out.reference->progressCurve().isEmpty();
     const double length = qMax<double>(data.trackLengthM,
         qMax(out.primary->progressCurve().isEmpty() ? 0.0 : double(out.primary->progressCurve().last().distanceM),
              out.reference && !out.reference->progressCurve().isEmpty() ? double(out.reference->progressCurve().last().distanceM) : 0.0));
@@ -92,6 +96,7 @@ ChartDomain resolveChartDomain(const SessionData& data, ChartWindow window,
 double projectReferenceTime(const SessionData& data, const ChartDomain& domain,
                             float referenceSessionTime) {
     if (!domain.comparison) return qQNaN();
+    if (!domain.distance) return referenceSessionTime;
     return data.distanceAtTime(domain.reference, referenceSessionTime);
 }
 

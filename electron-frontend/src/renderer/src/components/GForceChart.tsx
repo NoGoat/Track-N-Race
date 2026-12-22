@@ -61,7 +61,7 @@ function GForceChartContent({ isDark, view = 'chart', windowSeconds = 30, mode =
   const [hiddenSeries, setHiddenSeries] = useSplitLegendState<Record<string, boolean>>({})
   const toggleSeries = useCallback((label: string) => {
     setHiddenSeries(prev => ({ ...prev, [label]: !prev[label] }))
-  }, [])
+  }, [setHiddenSeries])
   const tableColumns = useMemo<GraphTableColumn[]>(() => themedSeries.map(series => ({
     header: series.label,
     color: series.color,

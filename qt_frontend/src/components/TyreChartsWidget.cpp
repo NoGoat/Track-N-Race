@@ -252,6 +252,29 @@ void TyreChartsWidget::refresh() {
         values = section == SURF ? surface : section == INNER ? inner : brake;
         return double(values[wheel]);
     };
+    const auto wearValue = [&](int wheel, const DamageSample& sample) {
+        const float values[] = { sample.wearFl, sample.wearFr, sample.wearRl, sample.wearRr };
+        return double(wv(values[wheel]));
+    };
+    auto setReferences = [&](int section) {
+        const ChartDomain& domain = domains[section];
+        for (int wheel = 0; wheel < 4; ++wheel) {
+            QVector<double> rx, ry;
+            const auto add = [&](float t, double value) {
+                const double key = projectReferenceTime(d, domain, t);
+                if (qIsFinite(key)) { rx.push_back(key); ry.push_back(value); }
+            };
+            if (domain.comparison && domain.reference) {
+                if (section == WEAR) for (const DamageSample& sample : domain.reference->damage)
+                    add(sample.t, wearValue(wheel, sample));
+                else for (const TyreSample& sample : domain.reference->tyre)
+                    add(sample.t, tyreValue(section, wheel, sample));
+            }
+            chart_->setSeriesData(referenceIds_[section][wheel], rx, ry);
+            chart_->setSeriesVisible(referenceIds_[section][wheel],
+                domain.comparison && chart_->seriesVisible(seriesIds_[section][wheel]));
+        }
+    };
     bool allTime = true;
     for (const ChartDomain& domain : domains) allTime = allTime && chartWindowIsTime(domain.window);
     if (allTime) {
@@ -289,11 +312,12 @@ void TyreChartsWidget::refresh() {
                 chart_->appendPoint(seriesIds_[WEAR][wheel], it->t, wv(values[wheel]));
             lastAddedDamageTime_ = it->t;
         }
-        for (int section = 0; section < SECTIONS; ++section)
-            for (int wheel = 0; wheel < 4; ++wheel) {
+        for (int section = 0; section < SECTIONS; ++section) {
+            for (int wheel = 0; wheel < 4; ++wheel)
                 chart_->trimBefore(seriesIds_[section][wheel], domains[section].lower);
-                chart_->setSeriesVisible(referenceIds_[section][wheel], false);
-            }
+            // File B's background lap (side-by-side off) is whole; it changes only with a rebuild.
+            if (rebuild) setReferences(section);
+        }
     }
     bool uniformNonTime = !allTime;
     for (int section = 1; section < SECTIONS && uniformNonTime; ++section)
@@ -307,45 +331,29 @@ void TyreChartsWidget::refresh() {
         const ChartDomain& domain = domains[section];
         const QVector<TyreSample> source = chartTyreSamples(d, domain);
         for (int wheel = 0; wheel < 4; ++wheel) {
-            QVector<double> x, y, rx, ry;
+            QVector<double> x, y;
             for (const TyreSample& sample : source) {
                 const double key = domain.distance ? d.distanceAtTime(domain.primary, sample.t) : sample.t;
                 if (!qIsFinite(key)) continue;
                 x.push_back(key); y.push_back(tyreValue(section, wheel, sample));
             }
-            if (domain.comparison && domain.reference) for (const TyreSample& sample : domain.reference->tyre) {
-                const double key = projectReferenceTime(d, domain, sample.t);
-                if (qIsFinite(key)) { rx.push_back(key); ry.push_back(tyreValue(section, wheel, sample)); }
-            }
             chart_->setSeriesData(seriesIds_[section][wheel], x, y);
-            chart_->setSeriesData(referenceIds_[section][wheel], rx, ry);
-            chart_->setSeriesVisible(referenceIds_[section][wheel],
-                domain.comparison && chart_->seriesVisible(seriesIds_[section][wheel]));
         }
+        setReferences(section);
     }
     if (nonTimeRebuild) {
         const ChartDomain& domain = domains[WEAR];
         const QVector<DamageSample> source = chartDamageSamples(d, domain);
         for (int wheel = 0; wheel < 4; ++wheel) {
-            QVector<double> x, y, rx, ry;
-            auto value = [&](const DamageSample& sample) {
-                const float values[] = { sample.wearFl, sample.wearFr, sample.wearRl, sample.wearRr };
-                return double(wv(values[wheel]));
-            };
+            QVector<double> x, y;
             for (const DamageSample& sample : source) {
                 const double key = domain.distance ? d.distanceAtTime(domain.primary, sample.t) : sample.t;
                 if (!qIsFinite(key)) continue;
-                x.push_back(key); y.push_back(value(sample));
-            }
-            if (domain.comparison && domain.reference) for (const DamageSample& sample : domain.reference->damage) {
-                const double key = projectReferenceTime(d, domain, sample.t);
-                if (qIsFinite(key)) { rx.push_back(key); ry.push_back(value(sample)); }
+                x.push_back(key); y.push_back(wearValue(wheel, sample));
             }
             chart_->setSeriesData(seriesIds_[WEAR][wheel], x, y);
-            chart_->setSeriesData(referenceIds_[WEAR][wheel], rx, ry);
-            chart_->setSeriesVisible(referenceIds_[WEAR][wheel],
-                domain.comparison && chart_->seriesVisible(seriesIds_[WEAR][wheel]));
         }
+        setReferences(WEAR);
     }
     if (nonTimeRebuild) {
         const QVector<TyreSample> initialTyre = chartTyreSamples(d, domains[SURF]);

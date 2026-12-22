@@ -3138,6 +3138,23 @@ public:
         renderRow(json, data_->table, row, driver_);
         return json;
     }
+    uint8_t driver() const override { return driver_; }
+    bool numericFields(uint32_t row,
+                       const std::function<bool(std::string_view, double)>& field) const override {
+        for (const auto& column : data_->table.columns) {
+            if (!column.has(row)) continue;
+            double value = 0.0;
+            switch (column.kind) {
+                case ColumnKind::Int: case ColumnKind::Bool:
+                    value = static_cast<double>(column.ints[row]); break;
+                case ColumnKind::Float32: case ColumnKind::Float64: case ColumnKind::Decimal:
+                    value = column.reals[row]; break;
+                case ColumnKind::Json: return false;
+            }
+            if (!field(column.name, value)) return false;
+        }
+        return true;
+    }
 
 private:
     std::shared_ptr<const ChunkData> data_;
@@ -3575,6 +3592,35 @@ bool TnrdV6Archive::open(const std::string& path, HeaderRow& headerOut, std::str
     impl_->playback = impl_->player.value_or(impl_->drivers.empty() ? 0 : impl_->drivers.front().vehicleIndex);
     if (!impl_->repairLegacyOutLaps(errorOut)) { close(); return false; }
     if (!impl_->repairMissingLapTimes(errorOut)) { close(); return false; }
+    impl_->rebuildCompatibility(); headerOut = impl_->session; return true;
+}
+
+bool TnrdV6Archive::openLike(const TnrdV6Archive& checked, const std::string& path, HeaderRow& headerOut,
+                             std::string* errorOut) {
+    const Impl* from = checked.impl_.get();
+    if (!from || !from->file || from->memory) { fail(errorOut, "no V6 file archive to share"); return false; }
+    close(); impl_ = std::make_unique<Impl>();
+    impl_->file = openTnrdFile(path, "rb");
+    if (!impl_->file) { fail(errorOut, "could not open V6 file"); close(); return false; }
+    if (!seekEnd(impl_->file) || tellFile(impl_->file) != from->fileSize) {
+        fail(errorOut, "the V6 file changed since it was opened"); close(); return false;
+    }
+    // What open() reads from the file; the rest rebuildCompatibility() derives
+    // for this handle's own playback driver, as open() leaves it.
+    impl_->fileSize = from->fileSize;
+    impl_->recovered = from->recovered;
+    impl_->revision = from->revision;
+    impl_->exposed = from->exposed;
+    impl_->session = from->session;
+    impl_->drivers = from->drivers;
+    impl_->lapSummaries = from->lapSummaries;
+    impl_->v6Chunks = from->v6Chunks;
+    impl_->clocks = from->clocks;
+    impl_->clockByLap = from->clockByLap;
+    impl_->shared = from->shared;
+    impl_->driverByIndex = from->driverByIndex;
+    impl_->player = from->player;
+    impl_->playback = impl_->player.value_or(impl_->drivers.empty() ? 0 : impl_->drivers.front().vehicleIndex);
     impl_->rebuildCompatibility(); headerOut = impl_->session; return true;
 }
 

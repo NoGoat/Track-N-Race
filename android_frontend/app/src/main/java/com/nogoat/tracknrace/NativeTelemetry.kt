@@ -30,6 +30,10 @@ internal class NativeTelemetry(
             System.loadLibrary("tracknrace_android")
         }
 
+        /** The record field tables (tnrp/BinaryRows.h recordSchemaJson), for [RecordSchema]. */
+        @JvmStatic
+        external fun nativeRecordSchemaJson(): String
+
         /** Analysis map layer colours (tnrp/AnalysisMapPaint.h): {"dark":…,"light":…}, for the map legends. */
         @JvmStatic
         external fun nativeAnalysisMapPaletteJson(): String
@@ -219,6 +223,9 @@ internal class NativeTelemetry(
     fun configureSecondary(enabled: Boolean, driver: Int, longMask: Int, longSeconds: Float) =
         nativeConfigureSecondary(enabled, driver, longMask, longSeconds)
 
+    /** The open page's row families ([DataRow]s) shown from file B; B's stream sends only those. */
+    fun secondaryRowMask(rowMask: Int) = nativeSecondaryRowMask(rowMask)
+
     /** Moves to [mergedTime] seconds on the lap-synced timeline; slow, so off the UI thread. */
     fun seekMerged(mergedTime: Double, requestId: Long) = nativeSeekMerged(mergedTime, requestId)
 
@@ -246,6 +253,7 @@ internal class NativeTelemetry(
     private external fun nativeOpenSecondary(path: String): String
     private external fun nativeCloseSecondary()
     private external fun nativeConfigureSecondary(enabled: Boolean, driver: Int, longMask: Int, longSeconds: Float)
+    private external fun nativeSecondaryRowMask(rowMask: Int)
     private external fun nativeSeekMerged(mergedTime: Double, requestId: Long)
     private external fun nativeSecondaryLapData(lapNumber: Int, channels: Array<String>, forCharts: Boolean, driver: Int): String?
     private external fun nativeSecondaryDriverLaps(driver: Int): String?

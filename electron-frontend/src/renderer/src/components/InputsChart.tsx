@@ -92,7 +92,7 @@ function InputsChartContent({
   const [hiddenSeries, setHiddenSeries] = useSplitLegendState<Record<string, boolean>>({})
   const toggleSeries = useCallback((label: string) => {
     setHiddenSeries(prev => ({ ...prev, [label]: !prev[label] }))
-  }, [])
+  }, [setHiddenSeries])
 
   const baseSeries = SERIES_BY_MODE[mode]
   const chartSeries = useMemo(() => baseSeries.map(series => ({

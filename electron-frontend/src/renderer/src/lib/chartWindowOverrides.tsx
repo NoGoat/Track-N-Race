@@ -4,7 +4,7 @@ import { type GroupBase, type SingleValue } from 'react-select'
 import Select from './AnimatedSelect'
 import { ChartCoordinatesProvider, SecondaryChartCoordinatesProvider, lapStartSessionTime } from './chartCoordinates'
 import { LapDataSideProvider, useLapDataSide, type LapDataSide } from './lapDataSide'
-import { ChartSplit, useChartHeaderSlotB, useChartSplit, useInSplitRegion, useSecondaryLapState } from './chartSplit'
+import { ChartSplit, useChartHeaderSlotB, useChartSplit, useInPageSplit, useInSplitRegion, useSecondaryLapState } from './chartSplit'
 import { groupReferenceLapOptions, useSecondaryLapData, type ReferenceLapGroup, type ReferenceLapOption } from './secondaryComparison'
 import { useSecondaryHistoryNeed, useSecondaryState } from './secondaryStream'
 import { buildSelectStyles } from './selectStyles'
@@ -364,9 +364,10 @@ function PrimaryWindowSelect({ context, scope }: { context: OverrideContextValue
   return <ChartWindowOverrideSelectInner clAvailable={context.clAvailable} recordingOpen={context.recordingOpen} binding={binding} />
 }
 
-/** B's half: its own selector, drawn in the shared header over B's half. */
+/** B's half: its own selector, drawn in the shared header over B's half, or in B's own header when the page splits whole. */
 function SecondaryWindowSelect({ context, scope }: { context: OverrideContextValue; scope: ScopeContextValue }) {
   const slot = useChartHeaderSlotB()
+  const ownHeader = useInPageSplit()
   const { setSecondaryOverride, globalWindow, setSecondaryReferenceLapOverride, secondaryReferenceLapNum } = context
   const section = scope.section
   const setWindow = useCallback((value: ChartWindow) => setSecondaryOverride?.(section, value === globalWindow ? null : value),
@@ -377,9 +378,8 @@ function SecondaryWindowSelect({ context, scope }: { context: OverrideContextVal
   const binding = useMemo<WindowBinding>(() => ({
     window: scope.window, referenceLapNum: scope.referenceLapNum, lapOptions: context.secondaryReferenceLapOptions ?? [], setWindow, setReferenceLap,
   }), [context.secondaryReferenceLapOptions, scope.referenceLapNum, scope.window, setReferenceLap, setWindow])
+  const select = <ChartWindowOverrideSelectInner clAvailable={context.clAvailable} recordingOpen={context.recordingOpen} binding={binding} />
+  if (ownHeader) return select
   if (!slot) return null
-  return createPortal(
-    <ChartWindowOverrideSelectInner clAvailable={context.clAvailable} recordingOpen={context.recordingOpen} binding={binding} />,
-    slot,
-  )
+  return createPortal(select, slot)
 }

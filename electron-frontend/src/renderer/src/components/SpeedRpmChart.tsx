@@ -60,7 +60,7 @@ function SpeedRpmChartContent(props: Props) {
   })
   const toggleSeries = useCallback((id: SpeedRpmSeriesId) => {
     setVisibleSeries(prev => ({ ...prev, [id]: !prev[id] }))
-  }, [])
+  }, [setVisibleSeries])
   const tableColumns = useMemo<GraphTableColumn[]>(() => [
     { header: 'Speed', color: colorSpeed, format: v => `${Math.round(v)}` },
     { header: 'RPM', color: colorRpm, format: v => Math.round(v).toLocaleString() },

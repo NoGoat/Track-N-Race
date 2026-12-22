@@ -350,7 +350,11 @@ internal class TelemetryController(
         activePage = page
         for ((family, history) in store.graphHistories) history.setEnabled(family in page.graphFamilies)
         pairedTelemetry.setPage(page)
-        playbackCommand { directTelemetry.setRequirements(page.streamMask, page.v6Types.toIntArray()) }
+        playbackCommand {
+            directTelemetry.setRequirements(page.streamMask, page.v6Types.toIntArray())
+            // File B's half of the page reads the families A's does.
+            directTelemetry.secondaryRowMask(page.streamMask)
+        }
         if (!sourceExecutor.isShutdown) sourceExecutor.execute {
             applyLiveStrategy()
             // A graph page asks for its own history once it is up (requestLiveHistory).
@@ -514,6 +518,7 @@ internal class TelemetryController(
             }
             secondaryHandle?.close()
             secondaryHandle = handle
+            directTelemetry.secondaryRowMask(activePage.streamMask)
             val catalog = result.optJSONObject("catalog")?.toString()
             val rpmAxisMax = result.optInt("rpmAxisMax", 0)
             secondaryCatalog = catalog

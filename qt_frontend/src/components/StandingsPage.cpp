@@ -818,11 +818,18 @@ void StandingsPage::updateRacePanel(const TimingRow* timing,
             ? QString("QProgressBar::chunk { background-color: %1; }").arg(ersColor.name())
             : QString();
         if (rp_ersBar->styleSheet() != ersStyle) rp_ersBar->setStyleSheet(ersStyle);
-        const auto mj = [](double joules) { return QString::number(joules / 1'000'000.0, 'f', 2); };
+        // INT_MIN marks a value the record lacks (a withheld or withdrawn one).
+        const auto known = [](int joules) { return joules != std::numeric_limits<int>::min(); };
+        const auto mj = [&](int joules) {
+            return known(joules) ? QString::number(joules / 1'000'000.0, 'f', 2) : QStringLiteral("—");
+        };
         setLabelText(rp_ersStore, mj(st.ers_j) + " MJ / 4.00 MJ");
         setLabelText(rp_ersDeployed, mj(st.ers_deployed_j) + " MJ");
-        setLabelText(rp_ersHarvested,
-                     mj(double(st.ers_harvested_mguk_j) + double(st.ers_harvested_mguh_j)) + " MJ");
+        const bool haveHarvest = known(st.ers_harvested_mguk_j) || known(st.ers_harvested_mguh_j);
+        const double harvested = (known(st.ers_harvested_mguk_j) ? double(st.ers_harvested_mguk_j) : 0.0) +
+                                 (known(st.ers_harvested_mguh_j) ? double(st.ers_harvested_mguh_j) : 0.0);
+        setLabelText(rp_ersHarvested, haveHarvest
+            ? QString::number(harvested / 1'000'000.0, 'f', 2) + " MJ" : QStringLiteral("— MJ"));
 
         // ERS deploy mode label (protocol-aware: "Overtake" → "Boost" in 2026).
         setLabelText(rp_ersMode, ersMode >= 0 && ersMode < 4 ? tnr::Ln("ers.mode", ersMode) : "—");

@@ -7,7 +7,7 @@ import { useLabels } from '../lib/labels'
 import { tyreCompoundColor, dryTyreCompoundOrder } from '../lib/tyreCompounds'
 import TyreTrendCharts from './TyreTrendCharts'
 import type { ColumnView } from '../lib/columnStore'
-import { WheelCard, type TyreCardViews } from './ThermalPanel'
+import { WheelCard, secondaryCornerProps, useSecondaryCornerValues, type TyreCardViews } from './ThermalPanel'
 import { useColorFn } from '../lib/cards'
 import { useSize } from '../hooks/useSize'
 import type { TyreYAxisGroupState } from '../lib/graphSections'
@@ -331,10 +331,9 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
   const fullLapMode = useChartCoordinates().allLapsMode
   const { tn } = useLabels()
   const colorFn = useColorFn(null, null, isDark)
-  // A second file open: the list or the rack shows both files. The graphs view's header
-  // table (Tyre graphs 6) follows the other cards: side-by-side only.
+  // A second file open: the list or the rack, the conditions and the graphs
+  // view's header table (Tyre graphs 6) all show both files.
   const secondary = useSecondaryLive()
-  const secondaryCards = secondary?.split ? secondary : null
   const primaryHeader = usePrimaryHeader()
   // B's allocation at its moment on the playhead, for the two-file list and rack.
   const streamedTyreSets = useSecondaryTyreSets()
@@ -350,6 +349,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
     !expanded && cardViews?.[corner] === 'table',
   ])) as Record<Corner, boolean>, [cardViews, expanded])
   const cornerHistory = useCornerHistories(telemetry, tableCorners, fullLapMode)
+  const secondaryValues = useSecondaryCornerValues(secondary !== null && CORNERS.some(corner => tableCorners[corner]), windowSeconds)
 
   const splitPrimary = useMemo(() => splitSets(tyreSets?.sets), [tyreSets])
   const drySets = splitPrimary?.dry ?? null
@@ -414,7 +414,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
         <div className="shrink-0 px-3 py-2 border-b border-[var(--border)] flex items-center">
           <span className="ty-h2 text-[10px] text-[var(--text-secondary)] uppercase tracking-widest w-32 shrink-0">Tyre conditions</span>
           <div className="flex-1 flex justify-center items-center gap-2">
-            {!secondaryCards && (() => {
+            {!secondary && (() => {
               const fitted = tyreSets?.sets.find(s => s.fitted)
               if (!fitted) return null
               const name  = tn('tyre.actual', fitted.actual_compound)
@@ -436,7 +436,7 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
             <span>Allocation</span>
           </button>
         </div>
-        {secondaryCards && <FileTableCards dateA={secondaryCards.dateA} dateB={secondaryCards.dateB} cards={tyreHeaderCards(tyreSets, latest, secondaryCards.latest, secondaryCards.status, secondaryCards.damage, tn, colorFn)} />}
+        {secondary && <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={tyreHeaderCards(tyreSets, latest, secondary.latest, secondary.status, secondary.damage, tn, colorFn)} />}
         <div className="flex-1 min-h-0">
           <FileSplit>
           <TyreTrendCharts
@@ -488,7 +488,18 @@ export default function TyresPanel({ tyreSets, latest, damage, damageHistory, te
               <span>Graphs</span>
             </button>
           </div>
-          {CORNERS.map(corner => (
+          {CORNERS.map(corner => cardViews?.[corner] === 'table' ? (
+            // The table view pairs B's values under A's in each cell (Tyre tables 1).
+            <div key={corner} className="shrink-0 border-t border-[var(--border)]">
+              <div className="ty-h2 text-[10.5px] uppercase tracking-[.08em] text-[var(--text-secondary)] px-4 pt-[9px] pb-1.5">{CORNER_NAMES[corner]}</div>
+              <div className="flex">
+                <WheelCard pos={CORNER_NAMES[corner]} corner={corner} surface={latest?.[`tyre_temp_surface_${corner}`] ?? 0} inner={latest?.[`tyre_temp_inner_${corner}`] ?? 0}
+                  brake={latest?.[`brake_temp_${corner}`] ?? 0} wear={damage?.[`tyre_wear_${corner}`] ?? null} blisters={damage?.[`blisters_${corner}`] ?? null}
+                  noData={noData} isDark={isDark} view="table" history={cornerHistory[corner]} telemetry={telemetry}
+                  secondaryValues={secondaryValues[corner]} {...secondaryCornerProps(secondary, corner)} />
+              </div>
+            </div>
+          ) : (
             <TwoFileConditions key={corner} corner={corner} latestA={latest} damageA={damage}
               latestB={secondary.latest} damageB={secondary.damage} isDark={isDark} />
           ))}

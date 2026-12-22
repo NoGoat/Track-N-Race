@@ -514,13 +514,15 @@ bool v6HarvestSamples(TnrdV6Archive& v6, uint8_t car, float from, float to,
 
 // A second read-only handle on a V6 file, for chart history while playback
 // keeps the reader's own handle and chunk cache.
-// A second handle on the recording for column history reads. Opening an
-// archive reads and checks the whole index, so it opens on the first read
-// rather than with the recording: a load never waits on a handle it may not
-// use. Like the archive, it takes one call at a time.
+// A second handle on the recording for column history reads. It comes open
+// with the reader's index (TnrdV6Archive::openLike); without one, opening
+// reads and checks the whole index, so it opens on the first read rather than
+// with the recording: a load never waits on a handle it may not use. Like the
+// archive, it takes one call at a time.
 class V6HistoryReader final : public TnrdReader::HistoryReader {
 public:
     explicit V6HistoryReader(std::string path) : path_(std::move(path)) {}
+    explicit V6HistoryReader(std::unique_ptr<TnrdV6Archive> archive) : archive_(std::move(archive)) {}
     bool read(const TnrdReader::HistoryRequest& request, std::vector<uint8_t>& out,
               std::string* errorOut, const std::function<bool()>& cancelled) override {
         if (!archive_) {
@@ -753,6 +755,13 @@ private:
     void preparePlaybackLap();
     bool loadPlaybackFrontier(float throughTime);
     void prefetchPlaybackChunk();
+    // Hands `visit(storedType, row)` every playback row through `t`, in time
+    // order; pullUntil() is this with each row rendered.
+    template <class Visit> void pullRows(float t, Visit&& visit);
+    static std::string takePlaybackJson(uint8_t storedType, PlaybackRow& row);
+    // Appends the row as a binary V6 patch (BinaryRows.h) when it is the
+    // selected driver's hot-family sample of numbers the patch can carry.
+    bool appendV6Patch(uint8_t storedType, PlaybackRow& row, std::vector<uint8_t>& out) const;
     bool encodeHotRow(uint8_t type, std::string_view json, std::vector<uint8_t>& out);
     bool v6FocusStatusRows(float t, std::vector<V4TimedRow>& out);
     // First recorded tyre sets per car, read on first use: the session wear
@@ -984,7 +993,8 @@ bool TnrdV6Reader::rebuildLapCatalog() {
         if (lap.lapNumber == 0) continue;
         scannedLaps_.push_back({static_cast<int>(lap.lapNumber), lap.startSessionTime,
                                 lap.endSessionTime, static_cast<int>(lap.lapTimeMs)});
-        if (lap.lapTimeMs && (!fastestLapMs_ || static_cast<int>(lap.lapTimeMs) < fastestLapMs_)) {
+        if (lap.lapTimeMs && (lap.flags & 2u) &&
+            (!fastestLapMs_ || static_cast<int>(lap.lapTimeMs) < fastestLapMs_)) {
             fastestLapMs_ = static_cast<int>(lap.lapTimeMs);
             fastestLapNum_ = static_cast<int>(lap.lapNumber);
         }
@@ -2025,7 +2035,8 @@ void TnrdV6Reader::addAnalysisDrivers(PlaybackLapBlocksRow& msg) const {
                     block.endSessionTime = lap.endSessionTime;
                     catalog.blocks.push_back(std::move(block));
                     catalog.laps.push_back({lapNumber, static_cast<int>(lap.lapTimeMs)});
-                    if (lap.lapTimeMs > 0 && (!fastestMs || static_cast<int>(lap.lapTimeMs) < fastestMs)) {
+                    if (lap.lapTimeMs > 0 && lap.isValid &&
+                        (!fastestMs || static_cast<int>(lap.lapTimeMs) < fastestMs)) {
                         fastestMs = static_cast<int>(lap.lapTimeMs);
                         catalog.fastestLapNum = lapNumber;
                     }
@@ -2352,23 +2363,60 @@ bool TnrdV6Reader::encodeHotRow(uint8_t type,std::string_view json,std::vector<u
     return false;
 }
 
-std::vector<std::string> TnrdV6Reader::pullUntil(float t) {
-    std::vector<std::string> out;
-    if(!indexedArchive_)return out;
+template <class Visit>
+void TnrdV6Reader::pullRows(float t, Visit&& visit) {
+    if(!indexedArchive_)return;
         if(!playbackPrepared_)preparePlaybackLap();
         const float inf=std::numeric_limits<float>::infinity();
         auto before=[](const PlaybackRow&a,const PlaybackRow&b){if(a.t!=b.t)return a.t<b.t;return a.sequence<b.sequence;};
         for(;;){
             size_t best=playbackLanes_.size();float safeThrough=inf;bool futureChunk=false;
             for(size_t i=0;i<playbackLanes_.size();++i){const auto& lane=playbackLanes_[i];safeThrough=std::min(safeThrough,lane.safeThrough);futureChunk|=lane.nextChunk<lane.chunks.size();if(lane.rowPos<lane.rows.size()&&(best==playbackLanes_.size()||before(lane.rows[lane.rowPos],playbackLanes_[best].rows[playbackLanes_[best].rowPos])))best=i;}
-            if(best!=playbackLanes_.size()&&playbackLanes_[best].rows[playbackLanes_[best].rowPos].t<=t&&(playbackLanes_[best].rows[playbackLanes_[best].rowPos].t<safeThrough||!futureChunk)){auto& lane=playbackLanes_[best];auto& row=lane.rows[lane.rowPos++];if(row.source){row.json=row.source->render(row.sourceRow);row.source.reset();setSessionTime(row.json,row.t);tagV6StoredType(row.json,static_cast<uint8_t>(best));}out.push_back(std::move(row.json));continue;}
+            if(best!=playbackLanes_.size()&&playbackLanes_[best].rows[playbackLanes_[best].rowPos].t<=t&&(playbackLanes_[best].rows[playbackLanes_[best].rowPos].t<safeThrough||!futureChunk)){auto& lane=playbackLanes_[best];visit(static_cast<uint8_t>(best),lane.rows[lane.rowPos++]);continue;}
             const float through=best!=playbackLanes_.size()&&playbackLanes_[best].rows[playbackLanes_[best].rowPos].t<=t?playbackLanes_[best].rows[playbackLanes_[best].rowPos].t:t;
             if(futureChunk&&safeThrough<=through){if(loadPlaybackFrontier(through))continue;break;}
         // The lap directory follows the recorded player, so lanes cover the
         // whole timeline and never advance lap by lap.
             break;
         }
-        prefetchPlaybackChunk();return out;
+        prefetchPlaybackChunk();
+}
+
+std::string TnrdV6Reader::takePlaybackJson(uint8_t storedType, PlaybackRow& row) {
+    if(row.source){row.json=row.source->render(row.sourceRow);row.source.reset();setSessionTime(row.json,row.t);tagV6StoredType(row.json,storedType);}
+    return std::move(row.json);
+}
+
+bool TnrdV6Reader::appendV6Patch(uint8_t storedType, PlaybackRow& row, std::vector<uint8_t>& out) const {
+    const uint8_t rowType = bin::v6PatchRowType(storedType);
+    if (rowType == 0 || !row.source || !(playbackOutputRowMask_ & detail::v4TypeBit(rowType))) return false;
+    // projectV6Row()'s selected driver: only its samples become these rows.
+    const int selectedDriver = playbackDriverIndex_ >= 0 ? playbackDriverIndex_ : recordedDriverIndex_;
+    if (selectedDriver < 0 || row.source->driver() != selectedDriver) return false;
+    bin::V6Patch patch;
+    patch.rowType = rowType;
+    patch.v6Type = storedType;
+    patch.playerIdx = static_cast<uint8_t>(selectedDriver);
+    patch.session_time = row.t;
+    const auto fields = bin::v6PatchFields(storedType);
+    const bool numeric = row.source->numericFields(row.sourceRow, [&](std::string_view name, double value) {
+        if (name == "available") { patch.unavailable = value == 0.0; return true; }
+        const int index = fields.indexOf(name);
+        if (index < 0) return false;
+        patch.values[static_cast<size_t>(index)] = value;
+        patch.mask |= 1u << index;
+        return true;
+    });
+    if (!numeric) return false;
+    bin::encodeV6Patch(out, patch);
+    row.source.reset();
+    return true;
+}
+
+std::vector<std::string> TnrdV6Reader::pullUntil(float t) {
+    std::vector<std::string> out;
+    pullRows(t, [&](uint8_t storedType, PlaybackRow& row) { out.push_back(takePlaybackJson(storedType, row)); });
+    return out;
 }
 
 void TnrdV6Reader::pullUntilSplit(float t, std::string& jsonOut, std::vector<uint8_t>& binOut,
@@ -2377,24 +2425,27 @@ void TnrdV6Reader::pullUntilSplit(float t, std::string& jsonOut, std::vector<uin
     const float cadenceEnd = std::isfinite(t) ? t : totalTime_;
     if(!indexedArchive_)return;
         if ( playbackDriverIndex_ >= 0) {
-            auto rows = pullUntil(t);
+            // The engine merges sparse samples (RecordStream) and feeds the
+            // strategy reducer complete rows, so Strategy needs no full rows.
+            const bool sparseOutput = sparseV6Playback_;
             std::vector<V6ProjectedRecord> projectedRows;
             uint64_t projectedOrder = 0;
-            for (auto& source : rows) {
+            pullRows(t, [&](uint8_t storedType, PlaybackRow& row) {
+                // The hot families' samples travel packed, never as JSON.
+                if (sparseOutput && binaryPlayback_ && appendV6Patch(storedType, row, binOut)) {
+                    seenTypes |= detail::v4TypeBit(bin::v6PatchRowType(storedType));
+                    return;
+                }
+                const std::string source = takePlaybackJson(storedType, row);
                 const uint8_t sourceType = scanV6StoredType(source);
                 const float sourceTime = scanSessionTime(source.data(), static_cast<int>(source.size()));
                 std::vector<std::pair<uint8_t, std::string>> projected;
                 projectV6Row(sourceType, sourceTime, source, projected);
-                for (auto& [type, row] : projected)
+                for (auto& [type, projectedRow] : projected)
                     projectedRows.push_back({
-                        type, sourceTime, projectedOrder++, std::move(row),
+                        type, sourceTime, projectedOrder++, std::move(projectedRow),
                     });
-            }
-            // The in-engine strategy reducer still consumes complete legacy
-            // dependency rows. Keep that one opt-in page on the compatibility
-            // projection until the reducer itself accepts V6 field patches.
-            const bool sparseOutput = sparseV6Playback_ &&
-                !(playbackOutputRowMask_ & detail::v4TypeBit(15));
+            });
             if (!sparseOutput) {
                 V6ProjectionAssembler assembler;
                 for (const uint8_t type : {uint8_t{7}, uint8_t{9}, uint8_t{13}})
@@ -2575,6 +2626,12 @@ std::unique_ptr<TnrdReader::HistoryReader> TnrdV6Reader::openHistoryReader(std::
     if (v6Path_.empty()) {
         if (errorOut) *errorOut = "this V6 recording was not opened from a file";
         return {};
+    }
+    if (indexedArchive_) {
+        auto archive = std::make_unique<TnrdV6Archive>();
+        HeaderRow ignored;
+        if (archive->openLike(*indexedArchive_, v6Path_, ignored, nullptr))
+            return std::make_unique<V6HistoryReader>(std::move(archive));
     }
     return std::make_unique<V6HistoryReader>(v6Path_);
 }

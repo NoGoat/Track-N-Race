@@ -3,6 +3,7 @@
 #include "tnrp/BinaryRows.h"
 #include "tnrp/PairCrypto.h"
 #include "tnrp/PairDiscovery.h"
+#include "tnrp/RecordStream.h"
 
 #include <algorithm>
 #include <array>
@@ -144,6 +145,9 @@ struct PairLapBlock {
     // visual compound of its last status sample that has one, 0 if none.
     int   tyreCompound{};
     int   visualCompound{};
+    // Where sectors 1 and 2 end on this lap, in metres; 0 when unknown.
+    float sector1EndDistanceM{};
+    float sector2EndDistanceM{};
 };
 
 struct PairLapTime {
@@ -176,6 +180,8 @@ struct PairLapBlockSource {
     float startSessionTime{};
     float endSessionTime{};
     std::vector<PairStatusCompound> statusHistory;
+    float sector1EndDistanceM{};
+    float sector2EndDistanceM{};
 };
 
 struct PairLapBlocksSource {
@@ -646,6 +652,9 @@ bool allowedControlRow(std::string_view json) {
         json.starts_with("{\"type\":\"playback_lap_blocks\"") ||
         json.starts_with("{\"type\":\"driver_restriction\"") ||
         json.starts_with("{\"type\":\"lap_measures\"") ||
+        json.starts_with("{\"type\":\"lap_state\"") ||
+        json.starts_with("{\"type\":\"live_delta\"") ||
+        json.starts_with("{\"type\":\"truncate_after\"") ||
         json.starts_with("{\"type\":\"playback_close\"");
 }
 
@@ -706,6 +715,8 @@ std::string writeJson(const T& value) {
 
 PairLapBlock phoneLapBlock(const PairLapBlockSource& block) {
     PairLapBlock out{block.lapNum, block.startSessionTime, block.endSessionTime};
+    out.sector1EndDistanceM = block.sector1EndDistanceM;
+    out.sector2EndDistanceM = block.sector2EndDistanceM;
     for (auto it = block.statusHistory.rbegin(); it != block.statusHistory.rend(); ++it) {
         if (it->tyre_compound <= 0) continue;
         out.tyreCompound = it->tyre_compound;
@@ -764,7 +775,8 @@ struct PairServer::Impl {
     // key's newest value in the order the values were last updated.
     struct Batch {
         std::vector<std::pair<uint64_t, std::string>> rows;
-        std::array<std::vector<uint8_t>, 16> binary;
+        // Keyed by row type << 8 | car: a record holds its car's whole state.
+        std::map<uint16_t, std::vector<uint8_t>> binary;
         bool hasBinary{};
         size_t bytes{};
     };
@@ -868,7 +880,9 @@ struct PairServer::Impl {
     // says nothing about the other groups. Each group (and car) is cached
     // under its state key so a new phone's snapshot carries all of them.
     std::map<uint64_t, std::string> latestPatches;
-    std::array<std::vector<uint8_t>, 16> latestBinary;
+    // The newest record of each row type and car, keyed type << 8 | car.
+    std::map<uint16_t, std::vector<uint8_t>> latestBinary;
+    std::string latestLapState;
     // The live session's race events, oldest first, flashbacks included so a
     // replay rewinds as the original did. The one exception to paired mode's
     // no-backfill rule: the desktop Session page lists every event since the
@@ -1071,7 +1085,7 @@ struct PairServer::Impl {
         return checkOverflow(client, pendingBytes, queuedUnits, row.size());
     }
 
-    // Queues binary records, keeping the newest record of each type.
+    // Queues binary records, keeping the newest record of each type and car.
     bool enqueueBinary(const std::shared_ptr<Client>& client,
                        const uint8_t* data, size_t length) {
         if (!client->running.load()) return false;
@@ -1082,8 +1096,8 @@ struct PairServer::Impl {
             Batch& batch = openBatchLocked(*client);
             (void)bin::forEachPackedRecord(data, length,
                 [&](uint8_t type, const uint8_t* record, size_t recordLength) {
-                    if (type >= batch.binary.size()) return;
-                    auto& slot = batch.binary[type];
+                    const uint8_t car = record[0] == bin::kRecord ? record[2] : uint8_t{0};
+                    auto& slot = batch.binary[static_cast<uint16_t>(type << 8 | car)];
                     batch.bytes -= slot.size();
                     client->pendingBytes -= slot.size();
                     slot.assign(record, record + recordLength);
@@ -1187,9 +1201,11 @@ struct PairServer::Impl {
                     continue;
                 rows.push_back(row);
             }
-            for (size_t type = 1; type < latestBinary.size(); ++type) {
-                if ((client->streamMask & (1u << type)) == 0) continue;
-                binary.insert(binary.end(), latestBinary[type].begin(), latestBinary[type].end());
+            if (!latestLapState.empty()) rows.push_back(latestLapState);
+            for (const auto& [key, record] : latestBinary) {
+                const unsigned type = key >> 8;
+                if (type >= 32 || (client->streamMask & (1u << type)) == 0) continue;
+                binary.insert(binary.end(), record.begin(), record.end());
             }
         }
         sendRows(client, rows);
@@ -1758,7 +1774,7 @@ struct PairServer::Impl {
         }
         if (batch.hasBinary) {
             std::vector<uint8_t> records;
-            for (const auto& record : batch.binary)
+            for (const auto& [key, record] : batch.binary)
                 records.insert(records.end(), record.begin(), record.end());
             binary = sealedFrame(cipher, pair::kFrameBinary, records.data(), records.size());
         }
@@ -2270,10 +2286,13 @@ void PairServer::publishRow(const std::string& source) {
         if (json.starts_with("{\"type\":\"timeline_reset\"")) {
             impl_->latestRows = {};
             impl_->latestPatches.clear();
-            impl_->latestBinary = {};
+            impl_->latestBinary.clear();
+            impl_->latestLapState.clear();
             impl_->liveRaceEvents.clear();
             ++impl_->participantsRevision;
         }
+        if (json.starts_with("{\"type\":\"lap_state\""))
+            impl_->latestLapState = json;
         if (json.starts_with("{\"type\":\"protocol_status\""))
             impl_->latestProtocolStatus = json;
         if (json.starts_with("{\"type\":\"playback_loaded\"") ||
@@ -2347,8 +2366,9 @@ void PairServer::publishBinary(const uint8_t* data, size_t length) {
         std::lock_guard lock(impl_->mutex);
         (void)bin::forEachPackedRecord(data, length,
             [&](uint8_t type, const uint8_t* record, size_t recordLength) {
-                if (type < impl_->latestBinary.size())
-                    impl_->latestBinary[type].assign(record, record + recordLength);
+                const uint8_t car = record[0] == bin::kRecord ? record[2] : uint8_t{0};
+                impl_->latestBinary[static_cast<uint16_t>(type << 8 | car)].assign(
+                    record, record + recordLength);
             });
         if (!impl_->running.load()) return;
         for (const auto& client : impl_->clients) {
@@ -2366,20 +2386,10 @@ void PairServer::publishBinary(const uint8_t* data, size_t length) {
 void PairServer::publishSeekSnapshot(const uint8_t* data, size_t length,
                                      const std::string& coldJson) {
     // A seek flush contains a history window. Paired displays only need the
-    // newest value for each hot row family, matching the normal latest-state
-    // snapshot rather than replaying the entire window over the socket.
-    if (data && length > 0) {
-        std::array<std::vector<uint8_t>, 16> latestBinary;
-        (void)bin::forEachPackedRecord(data, length,
-            [&](uint8_t type, const uint8_t* record, size_t recordLength) {
-                if (type < latestBinary.size())
-                    latestBinary[type].assign(record, record + recordLength);
-            });
-        std::vector<uint8_t> snapshot;
-        for (const auto& record : latestBinary)
-            snapshot.insert(snapshot.end(), record.begin(), record.end());
-        if (!snapshot.empty()) publishBinary(snapshot.data(), snapshot.size());
-    }
+    // newest state, and the engine restates the sampled families as seed
+    // records after every seek, so only the other rows are taken from here.
+    (void)data;
+    (void)length;
     size_t start = 0;
     std::array<std::string, 16> latest;
     std::vector<std::string> controls;
@@ -2389,8 +2399,8 @@ void PairServer::publishSeekSnapshot(const uint8_t* data, size_t length,
         if (end > start) {
             std::string row = coldJson.substr(start, end - start);
             const uint8_t type = rowTypeOf(row);
-            if (type > 0) latest[type] = std::move(row);
-            else if (allowedControlRow(row)) controls.push_back(std::move(row));
+            if (type > 0 && !RecordStream::isRecordRow(type)) latest[type] = std::move(row);
+            else if (type == 0 && allowedControlRow(row)) controls.push_back(std::move(row));
         }
         start = end + 1;
     }

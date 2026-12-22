@@ -12,9 +12,11 @@
 #include <string>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <optional>
 
 #include <tnrp/AnyRow.h>
+#include <tnrp/RecordRowState.h>
 #include <tnrp/RecordingDiscard.h>
 #include <tnrp/RecordingScope.h>
 
@@ -196,7 +198,7 @@ public:
     void    setToastDurationSecs(int s) { settings.setValue("ui/bannerDuration", s); }
     bool    updateChecksEnabled() const { return settings.value("updates/enabled", true).toBool(); }
     void    setUpdateChecksEnabled(bool on) { settings.setValue("updates/enabled", on); }
-    bool    additionalLoggingEnabled() const { return settings.value("debug/additionalLogging", false).toBool(); }
+    bool    additionalLoggingEnabled() const { return additionalLogging_; }
     void    setAdditionalLoggingEnabled(bool on);
     bool    memoryLogEnabled() const { return settings.value("debug/memoryLog", false).toBool(); }
     void    setMemoryLogEnabled(bool on);
@@ -290,6 +292,16 @@ private:
     TrendsPage* trendsPageB_ = nullptr;
     class SplitChartHost* trendsHost_ = nullptr;
     void applyMergedTimeline();
+    // Side-by-side Charts (ui/fileSplitEnabled): B's charts beside A's, or
+    // (off, the default) B drawn behind A on the same charts.
+    bool fileSplitEnabled_ = false;
+    void applySecondaryPages();
+    void updateFileSplitTool();
+    void feedTrendsPageB(uint32_t changed);
+    void feedSecondaryPage(uint32_t changed);
+    void catchUpSecondaryPage();
+    // Pages (1 << Page) that missed file B's rows while another was on screen.
+    uint32_t secondaryStalePages_ = ~0u;
     RecordingDropOverlay* dropOverlay_ = nullptr;
     QString pendingSecondaryPath_;   // Swap A and B: opened as B once the new A is in
     void fillFileMenu(QMenu* menu, int file);   // file: -1 Open File, 0 A, 1 B
@@ -309,6 +321,7 @@ private:
     // Exactly one of the open files is a race (the one that must lead).
     bool raceAgainstNonRace() const;
     void refreshFileButton();
+    void updateLoadingOverlay();
     static QString droppedRecording(const QMimeData* mime);
     SessionModel*   model_        = nullptr;
 
@@ -396,15 +409,17 @@ private:
     SeekLoadingOverlay* seekOverlay_ = nullptr;   // "LOADING" after 300 ms of a pending seek
     bool         playbackRequirementsPending_ = false;
     uint64_t     playbackSeekGeneration_ = 0;
-    PlaybackPatchMerger playbackPatchMerger_;
+    // The engine's records (tag 6) as the typed rows the pages read.
+    tnrp::bin::RecordRowState recordRows_{{kPlaybackMissingInt, std::numeric_limits<double>::quiet_NaN()}};
     bool         playerStatusDrsAvailable_ = true;
     QSet<int>    allStatusDrsAvailable_;
     bool         playbackDriverRestricted_ = false;
     int          selectedPlaybackDriverIndex_ = -1;
     bool         playbackParticipantsReady_ = false;
-    bool         playbackSparseRebuildPending_ = false;
     QWidget*     container_      = nullptr;
     QWidget*     loadingOverlay_ = nullptr;
+    QLabel*      loadingLabel_   = nullptr;   // "Loading recording…" or "Loading second file…"
+    bool         recordingLoading_ = false;   // file A is being opened
     void refreshPlaybackDriverSelector();
     void resetPlaybackDriverSelection();
 
@@ -495,6 +510,8 @@ private:
 
     // ── Persistence ───────────────────────────────────────────────
     QSettings settings{ "TrackNRace", "NativeRecorder" };
+    // Checked for every engine row; QSettings reads the registry on each value().
+    bool additionalLogging_ = settings.value("debug/additionalLogging", false).toBool();
 
     // ── Recording state ───────────────────────────────────────────
     // The actual write pipeline (gzip .tnrd, rolling flashback buffer, session
@@ -561,9 +578,9 @@ private:
     // ── Rendering gate (pause all UI work when the window isn't displayed) ──
     // Recording (UDP → parse → .tnrd) is independent of these and keeps running.
     bool renderingActive_   = true;
-    // While the window is minimized or hidden: gives unused heap pages and the
-    // working set back to the system (IdleMemory), shortly after hiding and
-    // then periodically, since ingest keeps running.
+    // While the window is minimized or hidden: gives unused heap pages back to
+    // the system (IdleMemory), shortly after hiding and then periodically,
+    // since ingest keeps running.
     QTimer* idleMemoryTimer_ = nullptr;
     bool windowFilterHooked_ = false;   // installed the QWindow expose filter yet?
 
@@ -577,12 +594,12 @@ private:
 
     // ── Live data routing ─────────────────────────────────────────
     void rewindLiveClock(float sessionTime);
-    void emitLiveData(const tnrp::AnyRow& row,
-                      const QJsonObject* sparseObject = nullptr);
-    // Shared tail of the live paths (JSON cold rows, binary hot rows):
-    // panels + SessionModel.
-    void routeLiveRow(const tnrp::AnyRow& row,
-                      const QJsonObject* sparseObject = nullptr);
+    void emitLiveData(const tnrp::AnyRow& row);
+    // Shared tail of the live paths (JSON rows, records): panels + SessionModel.
+    void routeLiveRow(const tnrp::AnyRow& row);
+    // The live lap facts the engine pushes (lap_state, live_delta,
+    // truncate_after).
+    bool handleLapRow(std::string_view type, const QByteArray& json);
 
     // Event toast notifications live in ToastHost.
     ToastHost* toasts_ = nullptr;

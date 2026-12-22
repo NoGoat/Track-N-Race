@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import TimeChartView, { type AxisLook, type SeriesDef, type YRangeSpec } from './TimeChartView'
-import { viewOfRows, sessionTimeAt } from '../../lib/columnStore'
+import { tableFromRows, viewOfRows, sessionTimeAt, type ColumnTable } from '../../lib/columnStore'
 import { LocalChartCoordinatesProvider } from '../../lib/chartCoordinates'
 import { TYRE_CHART_Y_AXIS_SIZE } from '../../lib/tyreChartLayout'
 import { TYRE_AXIS_LOOK, TYRE_TOOLTIP_STYLE, tyreColorsFor } from '../TyreTrendCharts'
@@ -153,13 +153,15 @@ function barRowsOf(points: readonly TrendChartPoint[], slots: readonly (readonly
   return viewOfRows<StintRow>('stint', rows, false)
 }
 
+function rowOf(point: TrendChartPoint): StintRow {
+  const row: StintRow = { session_time: point.x }
+  point.values.forEach((value, channel) => { if (value != null) row[`value_${channel}`] = value })
+  if (point.lapStart !== undefined) row.lap_start = point.lapStart
+  return row
+}
+
 function rowsOf(points: readonly TrendChartPoint[]) {
-  return viewOfRows<StintRow>('stint', points.map(point => {
-    const row: StintRow = { session_time: point.x }
-    point.values.forEach((value, channel) => { if (value != null) row[`value_${channel}`] = value })
-    if (point.lapStart !== undefined) row.lap_start = point.lapStart
-    return row
-  }), false)
+  return viewOfRows<StintRow>('stint', points.map(rowOf), false)
 }
 
 // Adapt the selected-driver snapshot to the same WebGL renderer used by Tyres.
@@ -173,8 +175,8 @@ export default function TrendChart({ title, points, series, isDark, discrete, fi
   let revision = previous.revision
   if (points !== previous.points) {
     const old = previous.points
-    if (points.length < old.length || old.slice(0, -1).some((point, i) =>
-      point.x !== points[i]?.x || point.values.some((value, channel) => !Object.is(value, points[i]?.values[channel])))) revision++
+    if (points.length < old.length || old.some((point, i) => i < old.length - 1 && point !== points[i] &&
+      (point.x !== points[i]?.x || point.values.some((value, channel) => !Object.is(value, points[i]?.values[channel]))))) revision++
     setPrevious({ points, revision })
   }
   const lapRows = useMemo(() => lapPoints && rowsOf(lapPoints), [lapPoints])
@@ -198,7 +200,24 @@ export default function TrendChart({ title, points, series, isDark, discrete, fi
     })
     return slots
   }, [channels, series])
-  const rows = useMemo(() => bars ? barRowsOf(points, barSlots) : rowsOf(points), [bars, points, barSlots])
+  // Points that extend the previous ones, earlier points unchanged, append
+  // their rows to the same table; anything else rebuilds it.
+  const lineTable = useRef<{ table: ColumnTable<StintRow>; points: readonly TrendChartPoint[] } | null>(null)
+  const rows = useMemo(() => {
+    if (bars) {
+      lineTable.current = null
+      return barRowsOf(points, barSlots)
+    }
+    const held = lineTable.current
+    if (held && points.length >= held.points.length && held.points.every((point, i) => point === points[i])) {
+      for (let i = held.points.length; i < points.length; i++) held.table.append(rowOf(points[i]))
+      held.points = points
+      return held.table.frozen()
+    }
+    const table = tableFromRows<StintRow>('stint', points.map(rowOf), false)
+    lineTable.current = { table, points }
+    return table.frozen()
+  }, [bars, points, barSlots])
   const comparisonRows = useMemo(() => comparisonPoints && comparisonPoints.length > 0
     ? bars ? barRowsOf(comparisonPoints, barSlots) : rowsOf(comparisonPoints)
     : undefined, [bars, comparisonPoints, barSlots])

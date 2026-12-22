@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tnrp/RecordStream.h"
 #include "tnrp/TnrdReader.h"
 
 #include <atomic>
@@ -17,8 +18,8 @@ namespace tnrp {
 
 // One tick's rows from the second file's stream (SecondaryStream).
 struct SecondaryStreamBatch {
-    std::string json;                 // newline-joined rows
-    std::vector<uint8_t> binary;      // packed hot rows (the playback binary batch format)
+    std::string json;                 // newline-joined rows that are not records
+    std::vector<uint8_t> binary;      // records (tag 6) of the sampled families
     // The followed car's lap at the batch's end, and where it started.
     int lapNum = 0;
     float lapStart = 0.0f;
@@ -53,7 +54,7 @@ struct SecondaryStreamBatch {
 // Rows: session, timing, participants and positions for every car; the
 // followed car's telemetry, status, damage, lap, motion and tyre sets; and its
 // completed laps with their ERS and fuel (lap_trends), at each new lap, as the
-// engine pushes A's lap history.
+// engine pushes A's lap history. setRowMask narrows them to the open page's.
 class SecondaryStream {
 public:
     using BatchCallback = std::function<void(std::unique_ptr<SecondaryStreamBatch>)>;
@@ -87,6 +88,12 @@ public:
     // it on, another car or another history starts with a flush.
     void configure(bool enabled, int driver, uint32_t longMask, float longSeconds);
 
+    // The families the open page shows from B (row type bits), as the engine's
+    // stream mask does for A: B reads and sends only those (see streamedRows).
+    // kRowMask, the default, sends every family. Families it adds start with a
+    // flush, so their newest rows arrive at once.
+    void setRowMask(uint32_t rowMask);
+
     // The car selected in B's Standings tower (-1 when none), as
     // Engine::playerSetFocusDriver for A.
     void setFocusDriver(int driverIndex);
@@ -105,6 +112,15 @@ public:
     // ...and session, timing, participants, every car's status, tyre sets,
     // positions and each car's lap history.
     static constexpr uint32_t kRowMask = kHistoryMask | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 13) | (1u << 14);
+    // Sent whatever the page: the followed car's lap (B's lap number and lap
+    // start), the session and the driver names.
+    static constexpr uint32_t kAlwaysMask = (1u << 4) | (1u << 5) | (1u << 8);
+
+    // What B streams for a page's [rowMask] and the families its longer
+    // windows hold ([longMask]).
+    static constexpr uint32_t streamedRows(uint32_t rowMask, uint32_t longMask) {
+        return (rowMask | longMask | kAlwaysMask) & kRowMask;
+    }
 
 private:
     static constexpr int kCarSlots = 24;
@@ -112,10 +128,13 @@ private:
     void readHistory(float from, float to, uint32_t mask, std::vector<uint8_t>& out);
     void readFlush(float target, float lapStart, uint32_t mask, bool all, float windowSeconds, SecondaryStreamBatch& out);
     void flushTo(float target, SecondaryStreamBatch& out);
+    // Points the reader at streamedRows(); a flush when that gained families.
+    void applyRowMask();
     void loop();
 
     std::mutex mutex_;
     TnrdReader reader_;
+    RecordStream records_;        // the sampled rows' merged state (batch.binary)
     std::unique_ptr<TnrdReader::HistoryReader> history_;
     bool loaded_ = false;
     bool enabled_ = false;
@@ -123,6 +142,8 @@ private:
     int driver_ = -1;
     uint32_t longMask_ = 0;
     float longSeconds_ = 0.0f;
+    uint32_t rowMask_ = kRowMask;       // the page's families (setRowMask)
+    uint32_t streamMask_ = kRowMask;    // what the reader streams (streamedRows)
     int trendsLap_ = -1;          // the lap the last lap_trends was sent at
     int fastestCar_ = -2;         // the fastest-lap holder last sent (-2: none)
     int lapHistoryCar_ = -1;      // the lap-times view's car (-1: none)

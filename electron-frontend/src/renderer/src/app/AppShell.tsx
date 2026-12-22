@@ -9,7 +9,7 @@ import { useWindowState } from './hooks/useWindowState'
 import { usePlayback } from './hooks/usePlayback'
 import { useSecondaryFile } from './hooks/useSecondaryFile'
 import type { SecondaryLapState } from './hooks/useSecondaryLap'
-import { useSecondaryState, useSecondaryStreamControl } from '../lib/secondaryStream'
+import { useSecondaryRowMask, useSecondaryState, useSecondaryStreamControl } from '../lib/secondaryStream'
 import { useLapSyncedPlayback } from './hooks/useLapSyncedPlayback'
 import type { MergedTimeline } from '../lib/mergedTimeline'
 import { SecondaryLapProvider } from './components/FileSplit'
@@ -644,8 +644,10 @@ export default function AppShell() {
   useLayoutEffect(() => { secondaryRef.current = secondary })
   const [promotePath, setPromotePath] = useState<string | null>(null)
   // Two files open: one lap-synced timeline drives playback (Laps 4); the
-  // engine plays it and places file B from the same clock.
-  const lapSync = useLapSyncedPlayback(followedSecondaryFile, playback.speedRpmBlocks, playback.state, playback.sessionFileStart)
+  // engine plays it and places file B from the same clock. With B drawn behind
+  // A (Side-by-side Charts off), A's laps set the pace.
+  const lapSync = useLapSyncedPlayback(followedSecondaryFile, playback.speedRpmBlocks, playback.state,
+    playback.sessionFileStart, !fileSplitEnabled)
   // A race file A against a non-race file B (tnrp/MergedLapTimeline.h): B
   // never plays. It sits at its final frame (the Standings, Damage, Session
   // and Tyres pages show it so), and its laps are comparison laps only: never
@@ -700,12 +702,14 @@ export default function AppShell() {
   // File B's rows stream while B is open (lib/secondaryStream.ts), for the
   // car followed in it, as file A's do in its playback.
   useSecondaryStreamControl(followedSecondaryFile !== null, followedSecondaryFile?.driverIndex ?? -1)
+  // B's pages read the families A's do on the same page.
+  useSecondaryRowMask(followedSecondaryFile !== null, dataRequirements.streamMask)
   const secondaryStream = useSecondaryState()
   // File B's copy of the lap both files are on, for the side-by-side chart
-  // pages and the Tyres rack (shown whether or not side-by-side is on): B's
-  // lap so far, from its stream. A lap B does not have shows B as missing ('—'),
-  // still in the two-file layout.
-  const secondaryShown = fileSplitActive || (analyzeSecondaryFile !== null && tab === 'tyres')
+  // pages, the Tyres rack and the Damage page's two cars (both shown whether
+  // or not side-by-side is on): B's lap so far, from its stream. A lap B does
+  // not have shows B as missing ('—'), still in the two-file layout.
+  const secondaryShown = fileSplitActive || (analyzeSecondaryFile !== null && (tab === 'tyres' || tab === 'damage'))
   const secondaryStreamLap = secondaryStream.lap
   const lapSyncTimeline = lapSync?.timeline ?? null
   const secondaryLap = useMemo<SecondaryLapState | null>(() => {
@@ -726,12 +730,17 @@ export default function AppShell() {
     }
   }, [followedSecondaryFile, secondaryShown, syncedLapNum, secondaryStreamLap, recordingFilename, lapSyncTimeline, bCompareOnly])
   const secondaryLapData = secondaryLap?.lapData ?? null
+  // The cards show B whenever it is open, side-by-side charts on or off: B's
+  // lap from its stream, which runs while B is open, or none on a lap B lacks.
+  const secondaryCardMissing = followedSecondaryFile !== null && !bCompareOnly && syncedLapNum !== null
+    && !followedSecondaryFile.blocks.some(block => block.lapNum === syncedLapNum)
+  const secondaryCardData = secondaryLap ? secondaryLapData : secondaryCardMissing ? null : secondaryStreamLap
   // B's live values: its newest rows, at its moment on the playhead.
-  const secondaryIndices = secondaryLapData ? secondaryRowIndices(secondaryLapData) : null
+  const secondaryIndices = secondaryCardData ? secondaryRowIndices(secondaryCardData) : null
   const secondaryIndexKey = secondaryIndices ? `${secondaryIndices.telemetry}:${secondaryIndices.status}:${secondaryIndices.lap}:${secondaryIndices.damage}` : ''
   const secondaryLive = useMemo<SecondaryLiveRows | null>(() => {
-    // Present whenever B is shown (secondaryLap), even with no rows to read yet.
-    if (!secondaryLap || !followedSecondaryFile) return null
+    // Present whenever B is open, even with no rows to read yet.
+    if (!followedSecondaryFile) return null
     const [dateA, dateB] = fileDateLabels(recordingFilename ?? null, followedSecondaryFile.filename)
     const lastLap = (blocks: readonly { lapNum: number }[] | null | undefined) => (blocks ?? []).reduce((max, block) => Math.max(max, Number(block.lapNum) || 0), 0)
     const detail = (filename: string | null | undefined, laps: number) =>
@@ -746,13 +755,13 @@ export default function AppShell() {
           ? driver.driverIndex === followedSecondaryFile.driverIndex : driver.isPlayer)?.driverName ?? null,
         detail: detail(followedSecondaryFile.filename, lastLap(followedSecondaryFile.blocks)),
       },
-      ...secondaryLapData && secondaryIndices
-        ? secondaryRowsAt(secondaryLapData, secondaryIndices)
+      ...secondaryCardData && secondaryIndices
+        ? secondaryRowsAt(secondaryCardData, secondaryIndices)
         : { latest: null, status: null, lap: null, damage: null },
     }
     // Rebuilt only when B moves to another row, not on every frame.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondaryLap !== null, secondaryLapData, secondaryIndexKey, followedSecondaryFile, recordingFilename, driverOptions, playbackDriverIdx, recordedPlayerIdx, playback.speedRpmBlocks, fileSplitActive])
+  }, [secondaryCardData, secondaryIndexKey, followedSecondaryFile, recordingFilename, driverOptions, playbackDriverIdx, recordedPlayerIdx, playback.speedRpmBlocks, fileSplitActive])
   // File A's header cell on its own (one file, or live), for the Tyres rack.
   const primaryFollowed = playbackDriverIdx ?? recordedPlayerIdx
   const primaryDriverName = driverOptions.find(option => option.value === primaryFollowed)?.label ?? null

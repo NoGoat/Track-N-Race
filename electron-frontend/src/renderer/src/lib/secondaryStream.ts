@@ -4,9 +4,9 @@ import type {
   SecondaryStreamMessage, SessionHistoryFastestMsg, SessionMsg, StatusRow, TimingMsg, TyreSetsMsg,
 } from '../types'
 import { ColumnTable, decodeV6History, isV6HistoryPayload, tableFromView, type HistoryFamily } from './columnStore'
-import { mergeCarPatches, mergeV6Patch } from '../stores/telemetryStore'
 import { FastestLapHolder } from './fastestLapHolder'
 import { forEachDecodedBinaryRow } from './decodeBinaryBatch'
+import { RecordRowState } from './recordRows'
 import { DATA_ROW } from './historyDependencies'
 
 /*
@@ -21,7 +21,7 @@ import { DATA_ROW } from './historyDependencies'
  * (telemetry, status, damage, lap, motion) from the start of its lap, or, for
  * the families B's longer windows show, as far back as the widest of them
  * needs (time windows, Stint and All Laps, Trends); every car's positions,
- * timing and status, merged from per-car patches; the followed car's newest
+ * timing and status, kept from per-car records; the followed car's newest
  * lap and status rows, as A's store holds them; B's session, participants,
  * tyre sets, fastest-lap holder and completed laps (Trends).
  */
@@ -116,6 +116,7 @@ let state: SecondaryState = EMPTY_STATE
 let pending: SecondaryState = EMPTY_STATE
 let tablesDirty = false
 let positions: PositionsMsg | null = null
+const records = new RecordRowState()
 const fastestLapHolder = new FastestLapHolder()
 let tables = freshTables()
 let lapNum = 0
@@ -174,14 +175,13 @@ function tableViews(): Pick<SecondaryState, 'lap' | 'history'> {
   }
 }
 
-/** A row onto its table: V6 patches carry the previous row's other fields (as A's store does). */
+/** A row onto its table. */
 function appendRow(family: LapFamily, row: Record<string, unknown> & { session_time: number }): void {
   const table = tables[family]
   const last = table.lastTime()
   // A late row from before what the table holds (a reordered packet) is dropped.
   if (last !== undefined && row.session_time < last) return
-  if (Number.isInteger(Number(row._v6_type))) table.appendPatch(row)
-  else table.append(row)
+  table.append(row)
 }
 
 /** Drops what no window shows any more: before the lap, or before the longer windows' reach. */
@@ -220,7 +220,39 @@ function applyTrends(row: LapTrendsRow): void {
   }
 }
 
-/** One batch's JSON rows. `flushRows`: a flush's newest-of-each rows, whose families its history already holds. */
+type StreamRow = Record<string, unknown> & { type?: string; session_time: number }
+
+/**
+ * One row of B's. `flushRows`: a flush's newest-of-each rows, whose families
+ * its history already holds. Returns whether a table took it.
+ */
+function applyRow(row: StreamRow, flushRows: boolean): boolean {
+  const type = row.type ?? ''
+  if (isLapFamily(type)) {
+    // The newest lap and status rows, as A's store holds its own.
+    if (type === 'status') pending = { ...pending, status: row as unknown as StatusRow }
+    else if (type === 'lap') pending = { ...pending, lapRow: row as unknown as LapRow }
+    if (flushRows && tables[type].length > 0) return false
+    appendRow(type, row)
+    return true
+  }
+  if (type === 'positions') positions = row as unknown as PositionsMsg
+  else if (type === 'timing') pending = { ...pending, timing: row as unknown as TimingMsg }
+  else if (type === 'all_status') pending = { ...pending, allStatus: row as unknown as AllStatusMsg }
+  else if (type === 'fastest_lap') pending = { ...pending, fastestLapCarIdx: fastestLapHolder.fastestLap(row as unknown as FastestLapMsg) }
+  else if (type === 'driver_lap_history') pending = { ...pending, driverLapHistory: row as unknown as DriverLapHistory }
+  else if (type === 'session_history_fastest') {
+    const holder = fastestLapHolder.sessionHistory(row as unknown as SessionHistoryFastestMsg)
+    if (holder !== undefined && holder !== pending.fastestLapCarIdx) pending = { ...pending, fastestLapCarIdx: holder }
+  }
+  else if (type === 'session') pending = { ...pending, session: row as unknown as SessionMsg }
+  else if (type === 'participants') applyParticipants(row as unknown as ParticipantsMsg)
+  else if (type === 'tyre_sets') pending = { ...pending, tyreSets: row as unknown as TyreSetsMsg }
+  else if (type === 'lap_trends') applyTrends(row as LapTrendsRow)
+  return false
+}
+
+/** One batch's JSON rows. */
 function applyRows(json: string, flushRows: boolean): boolean {
   let tablesTouched = false
   let start = 0
@@ -229,29 +261,7 @@ function applyRows(json: string, flushRows: boolean): boolean {
     if (end === -1) end = json.length
     if (end > start) {
       try {
-        const row = JSON.parse(json.slice(start, end)) as Record<string, unknown> & { type?: string; session_time: number }
-        const type = row.type ?? ''
-        if (isLapFamily(type)) {
-          // The newest lap and status rows, merged as A's store merges its own.
-          if (type === 'status') pending = { ...pending, status: mergeV6Patch(tables.status.last() as StatusRow | null ?? undefined, row as unknown as StatusRow) }
-          else if (type === 'lap') pending = { ...pending, lapRow: (pending.lapRow ? { ...pending.lapRow, ...row } : row) as unknown as LapRow }
-          if (!flushRows || tables[type].length === 0) {
-            appendRow(type, row)
-            tablesTouched = true
-          }
-        } else if (type === 'positions') positions = mergeCarPatches(positions, row as unknown as PositionsMsg)
-        else if (type === 'timing') pending = { ...pending, timing: mergeCarPatches(pending.timing, row as unknown as TimingMsg) }
-        else if (type === 'all_status') pending = { ...pending, allStatus: mergeCarPatches(pending.allStatus, row as unknown as AllStatusMsg) }
-        else if (type === 'fastest_lap') pending = { ...pending, fastestLapCarIdx: fastestLapHolder.fastestLap(row as unknown as FastestLapMsg) }
-        else if (type === 'driver_lap_history') pending = { ...pending, driverLapHistory: row as unknown as DriverLapHistory }
-        else if (type === 'session_history_fastest') {
-          const holder = fastestLapHolder.sessionHistory(row as unknown as SessionHistoryFastestMsg)
-          if (holder !== undefined && holder !== pending.fastestLapCarIdx) pending = { ...pending, fastestLapCarIdx: holder }
-        }
-        else if (type === 'session') pending = { ...pending, session: row as unknown as SessionMsg }
-        else if (type === 'participants') applyParticipants(row as unknown as ParticipantsMsg)
-        else if (type === 'tyre_sets') pending = { ...pending, tyreSets: row as unknown as TyreSetsMsg }
-        else if (type === 'lap_trends') applyTrends(row as LapTrendsRow)
+        tablesTouched = applyRow(JSON.parse(json.slice(start, end)) as StreamRow, flushRows) || tablesTouched
       } catch { /* a malformed row is skipped */ }
     }
     start = end + 1
@@ -260,19 +270,17 @@ function applyRows(json: string, flushRows: boolean): boolean {
 }
 
 /**
- * Packed hot rows (telemetry, motion, positions): what playback of a
- * recording before V6 sends this way, as A's binary batches.
+ * Binary rows: the stream's records, and the packed hot rows of a flush's
+ * history before V6 (as A's seek flush).
  */
-function applyBinary(bytes: Uint8Array | undefined): boolean {
+function applyBinary(bytes: Uint8Array | undefined, flushRows = false): boolean {
   if (!bytes || bytes.byteLength === 0) return false
   let tablesTouched = false
   forEachDecodedBinaryRow(bytes, row => {
-    if (row.type === 'positions') positions = mergeCarPatches(positions, row)
-    else if (isLapFamily(row.type)) {
-      appendRow(row.type, row as unknown as Record<string, unknown> & { session_time: number })
-      tablesTouched = true
-    }
+    const message = row.type === 'record' ? records.apply(row) : row
+    if (message) tablesTouched = applyRow(message as unknown as StreamRow, flushRows) || tablesTouched
   })
+  for (const message of records.takeChanged()) applyRow(message as unknown as StreamRow, flushRows)
   return tablesTouched
 }
 
@@ -315,6 +323,9 @@ function applyFlush(message: SecondaryStreamMessage): void {
     // Before V6 the history comes as A's seek flush does for those formats.
     applyBinary(message.historyBinary)
     if (message.historyJson) applyRows(message.historyJson, false)
+    // The engine forgot B's records on the jump; these restate them.
+    records.clear()
+    applyBinary(message.binary, true)
     applyRows(message.json, true)
     decoding = false
     const waiting = queued
@@ -337,6 +348,7 @@ function reset(): void {
   pending = EMPTY_STATE
   tablesDirty = false
   positions = null
+  records.clear()
   fastestLapHolder.clear()
   tables = freshTables()
   lapNum = 0
@@ -370,6 +382,17 @@ export function useSecondaryStreamControl(on: boolean, driver: number): void {
     longMask = -1   // forces the next configure() through
     configure()
   }, [on, driver])
+}
+
+/**
+ * Has B's stream send only the row families the open page shows (`rowMask`,
+ * DATA_ROW bits), as A's stream mask does for A; the session, the driver names
+ * and the followed car's lap always come.
+ */
+export function useSecondaryRowMask(on: boolean, rowMask: number): void {
+  useEffect(() => {
+    if (on) window.analysisBridge.setRowMask(rowMask)
+  }, [on, rowMask])
 }
 
 /**

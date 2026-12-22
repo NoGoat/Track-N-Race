@@ -13,6 +13,7 @@ import { niceTicks } from '../../lib/timechart/ticks'
 import type { CSSProperties } from 'react'
 import { useChartCoordinates } from '../../lib/chartCoordinates'
 import { useLapDataSide } from '../../lib/lapDataSide'
+import { useInPageSplit } from '../../lib/chartSplit'
 import { getChartComparisonLabel } from '../../lib/chartComparisonTooltip'
 import { formatChartDeltaTooltip } from '../../lib/chartDeltaTooltip'
 import { playbackDebug } from '../../lib/playbackDebug'
@@ -250,9 +251,11 @@ export default function TimeChartView<T extends { session_time: number }>(props:
     followSessionClock, minScrollStallS, allLapsDataMask = HISTORY_ROW.telemetry, cursorSync,
   } = props
   // Two files side by side share their scales: A's half labels the left scale
-  // and B's half drops it, as Trends does. A half's side never changes for its
-  // life, so the narrower left margin is set when B's chart is created.
-  const unlabelledLeft = useLapDataSide()?.side === 'B'
+  // and B's half drops it, as Trends does. A page split whole puts B's charts
+  // beside A's other charts, so they keep their own labels. A half's side never
+  // changes for its life, so the narrower left margin is set when B's chart is created.
+  const inPageSplit = useInPageSplit()
+  const unlabelledLeft = useLapDataSide()?.side === 'B' && !inPageSplit
   const yAxisSize = unlabelledLeft ? UNLABELLED_Y_AXIS_SIZE : props.yAxisSize
   const yTickFormat = unlabelledLeft ? NO_LABEL : props.yTickFormat
 

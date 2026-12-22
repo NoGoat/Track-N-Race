@@ -40,6 +40,7 @@ struct LapScanFields {
     int sector{};
     int s1_ms{};
     int s2_ms{};
+    bool lap_invalid{};
 };
 // Partial read of a "status" row for Electron-only load-time chart metadata.
 struct StatusScanFields {
@@ -555,6 +556,7 @@ bool TnrdV3Reader::buildIndex(const std::string& filePath) {
 
     int   curLapNum   = -1;
     float curLapStart = 0.0f;
+    bool  curLapValid = true;
     int   latestHistoryLapNum = 0;
     int   latestHistoryLapTimeMs = 0;
 
@@ -644,14 +646,16 @@ bool TnrdV3Reader::buildIndex(const std::string& filePath) {
                 }
                 int lapTimeMs = lf.last_lap_ms;
                 scannedLaps_.push_back({ curLapNum, curLapStart, t, lapTimeMs });
-                if (lapTimeMs > 0 && lapTimeMs < 300000 &&
+                if (lapTimeMs > 0 && curLapValid &&
                     (fastestLapMs_ == 0 || lapTimeMs < fastestLapMs_)) {
                     fastestLapMs_  = lapTimeMs;
                     fastestLapNum_ = curLapNum;
                 }
                 curLapNum   = lapNum;
                 curLapStart = t;
+                curLapValid = true;
             }
+            if (lapNum == curLapNum && lf.lap_invalid) curLapValid = false;
         }
 
         if (curLapNum >= 0) {
@@ -737,7 +741,7 @@ bool TnrdV3Reader::buildIndex(const std::string& filePath) {
         if (latestHistoryLapNum == curLapNum && latestHistoryLapTimeMs > 0) {
             scannedLaps_.push_back(
                 { curLapNum, curLapStart, totalTime_, latestHistoryLapTimeMs });
-            if (latestHistoryLapTimeMs < 300000 &&
+            if (curLapValid &&
                 (fastestLapMs_ == 0 || latestHistoryLapTimeMs < fastestLapMs_)) {
                 fastestLapMs_ = latestHistoryLapTimeMs;
                 fastestLapNum_ = curLapNum;

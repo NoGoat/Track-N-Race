@@ -72,6 +72,8 @@ const telemetryBridge = {
     ipcRenderer.on('telemetry-binary', listener)
     return () => ipcRenderer.removeListener('telemetry-binary', listener)
   },
+  // The library's record field tables (JSON) that binary batches decode by.
+  recordSchema: (): string => ipcRenderer.sendSync('telemetry:record-schema') as string,
   // A live lap answer: its JSON header and the lap's V6H1 payload.
   onLiveLapData: (callback: (header: string, history: Uint8Array) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, header: string, history: Uint8Array) => callback(header, history)
@@ -405,6 +407,8 @@ const analysisBridge = {
   setLapHistoryCar: (carIdx: number): void => ipcRenderer.send('analysis:lap-history-car', carIdx),
   // The car selected in file B's Standings tower (-1: none); B's stream carries its private status.
   setFocusDriver: (driverIndex: number): void => ipcRenderer.send('analysis:set-focus-driver', driverIndex),
+  // The row families the open page shows from file B; B's stream sends only those.
+  setRowMask: (rowMask: number): void => ipcRenderer.send('analysis:set-row-mask', rowMask >>> 0),
   // File B's row stream at its moment on the playhead (SecondaryStream in the addon).
   onBatch: (callback: (message: SecondaryStreamMessage) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, message: SecondaryStreamMessage) => callback(message)

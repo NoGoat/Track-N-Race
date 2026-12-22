@@ -24,34 +24,38 @@ internal data class HotTelemetry(
     val tyreInnerFr: Int = 0,
     val tyreInnerRl: Int = 0,
     val tyreInnerRr: Int = 0,
+    val brakeFl: Int = 0,
+    val brakeFr: Int = 0,
+    val brakeRl: Int = 0,
+    val brakeRr: Int = 0,
 )
 
-/**
- * Applies one `telemetry` JSON row to the hot sample. A V6 recording streams a
- * single field group per row (speed, or tyre surface temperatures, ...), so
- * every field that is absent keeps its current value.
- */
-internal fun HotTelemetry.withPatch(row: JSONObject): HotTelemetry = copy(
-    sessionTime = row.optionalDouble("session_time")?.toFloat() ?: sessionTime,
-    speedKph = row.optionalInt("speed_kph") ?: speedKph,
-    rpm = row.optionalInt("rpm") ?: rpm,
-    gear = row.optionalInt("gear") ?: gear,
-    throttle = row.optionalDouble("throttle")?.toFloat() ?: throttle,
-    brake = row.optionalDouble("brake")?.toFloat() ?: brake,
-    steering = row.optionalDouble("steering") ?: steering,
-    drs = row.optionalInt("drs") ?: drs,
-    revLightsPercent = row.optionalInt("rev_lights_pct") ?: revLightsPercent,
-    revLightsBitValue = row.optionalInt("rev_lights_bit_value") ?: revLightsBitValue,
-    slm = row.optionalInt("slm") ?: slm,
-    engineTemp = row.optionalInt("engine_temp") ?: engineTemp,
-    tyreSurfaceFl = row.optionalInt("tyre_temp_surface_fl") ?: tyreSurfaceFl,
-    tyreSurfaceFr = row.optionalInt("tyre_temp_surface_fr") ?: tyreSurfaceFr,
-    tyreSurfaceRl = row.optionalInt("tyre_temp_surface_rl") ?: tyreSurfaceRl,
-    tyreSurfaceRr = row.optionalInt("tyre_temp_surface_rr") ?: tyreSurfaceRr,
-    tyreInnerFl = row.optionalInt("tyre_temp_inner_fl") ?: tyreInnerFl,
-    tyreInnerFr = row.optionalInt("tyre_temp_inner_fr") ?: tyreInnerFr,
-    tyreInnerRl = row.optionalInt("tyre_temp_inner_rl") ?: tyreInnerRl,
-    tyreInnerRr = row.optionalInt("tyre_temp_inner_rr") ?: tyreInnerRr,
+/** One whole `telemetry` JSON row as the hot sample; a field it lacks reads as no data. */
+internal fun hotTelemetryOf(row: JSONObject): HotTelemetry = HotTelemetry(
+    sessionTime = row.optionalDouble("session_time")?.toFloat() ?: 0f,
+    speedKph = row.optionalInt("speed_kph") ?: 0,
+    rpm = row.optionalInt("rpm") ?: 0,
+    gear = row.optionalInt("gear") ?: 0,
+    throttle = row.optionalDouble("throttle")?.toFloat() ?: 0f,
+    brake = row.optionalDouble("brake")?.toFloat() ?: 0f,
+    steering = row.optionalDouble("steering") ?: 0.0,
+    drs = row.optionalInt("drs") ?: 0,
+    revLightsPercent = row.optionalInt("rev_lights_pct"),
+    revLightsBitValue = row.optionalInt("rev_lights_bit_value"),
+    slm = row.optionalInt("slm") ?: 0,
+    engineTemp = row.optionalInt("engine_temp") ?: 0,
+    tyreSurfaceFl = row.optionalInt("tyre_temp_surface_fl") ?: 0,
+    tyreSurfaceFr = row.optionalInt("tyre_temp_surface_fr") ?: 0,
+    tyreSurfaceRl = row.optionalInt("tyre_temp_surface_rl") ?: 0,
+    tyreSurfaceRr = row.optionalInt("tyre_temp_surface_rr") ?: 0,
+    tyreInnerFl = row.optionalInt("tyre_temp_inner_fl") ?: 0,
+    tyreInnerFr = row.optionalInt("tyre_temp_inner_fr") ?: 0,
+    tyreInnerRl = row.optionalInt("tyre_temp_inner_rl") ?: 0,
+    tyreInnerRr = row.optionalInt("tyre_temp_inner_rr") ?: 0,
+    brakeFl = row.optionalInt("brake_temp_fl") ?: 0,
+    brakeFr = row.optionalInt("brake_temp_fr") ?: 0,
+    brakeRl = row.optionalInt("brake_temp_rl") ?: 0,
+    brakeRr = row.optionalInt("brake_temp_rr") ?: 0,
 )
 
 /**
@@ -194,45 +198,45 @@ internal data class CarDamageState(
     val engineBlown: Int? = null,
     val engineSeized: Int? = null,
 ) {
-    /** A live row carries every field; a V6 patch only the ones it changed. */
-    fun withPatch(row: JSONObject): CarDamageState {
-        fun int(name: String, current: Int?) = row.optionalInt(name) ?: current
-        return copy(
-            available = true,
-            tyreFl = int("tyre_dmg_fl", tyreFl),
-            tyreFr = int("tyre_dmg_fr", tyreFr),
-            tyreRl = int("tyre_dmg_rl", tyreRl),
-            tyreRr = int("tyre_dmg_rr", tyreRr),
-            brakeFl = int("brake_dmg_fl", brakeFl),
-            brakeFr = int("brake_dmg_fr", brakeFr),
-            brakeRl = int("brake_dmg_rl", brakeRl),
-            brakeRr = int("brake_dmg_rr", brakeRr),
-            blistersFl = int("blisters_fl", blistersFl),
-            blistersFr = int("blisters_fr", blistersFr),
-            blistersRl = int("blisters_rl", blistersRl),
-            blistersRr = int("blisters_rr", blistersRr),
-            wingFl = int("wing_fl", wingFl),
-            wingFr = int("wing_fr", wingFr),
-            wingRear = int("wing_rear", wingRear),
-            floor = int("floor_damage", floor),
-            sidepods = int("sidepod_damage", sidepods),
-            diffuser = int("diffuser_damage", diffuser),
-            gearbox = int("gearbox_damage", gearbox),
-            engine = int("engine_damage", engine),
-            drsFault = int("drs_fault", drsFault),
-            ersFault = int("ers_fault", ersFault),
-            iceWear = int("engine_ice_wear", iceWear),
-            mguhWear = int("engine_mguh_wear", mguhWear),
-            mgukWear = int("engine_mguk_wear", mgukWear),
-            esWear = int("engine_es_wear", esWear),
-            ceWear = int("engine_ce_wear", ceWear),
-            tcWear = int("engine_tc_wear", tcWear),
-            engineBlown = int("engine_blown", engineBlown),
-            engineSeized = int("engine_seized", engineSeized),
-        )
-    }
-
     companion object {
+        /** One whole damage row; a field it lacks is not known. */
+        fun of(row: JSONObject): CarDamageState {
+            fun int(name: String) = row.optionalInt(name)
+            return CarDamageState(
+                available = true,
+                tyreFl = int("tyre_dmg_fl"),
+                tyreFr = int("tyre_dmg_fr"),
+                tyreRl = int("tyre_dmg_rl"),
+                tyreRr = int("tyre_dmg_rr"),
+                brakeFl = int("brake_dmg_fl"),
+                brakeFr = int("brake_dmg_fr"),
+                brakeRl = int("brake_dmg_rl"),
+                brakeRr = int("brake_dmg_rr"),
+                blistersFl = int("blisters_fl"),
+                blistersFr = int("blisters_fr"),
+                blistersRl = int("blisters_rl"),
+                blistersRr = int("blisters_rr"),
+                wingFl = int("wing_fl"),
+                wingFr = int("wing_fr"),
+                wingRear = int("wing_rear"),
+                floor = int("floor_damage"),
+                sidepods = int("sidepod_damage"),
+                diffuser = int("diffuser_damage"),
+                gearbox = int("gearbox_damage"),
+                engine = int("engine_damage"),
+                drsFault = int("drs_fault"),
+                ersFault = int("ers_fault"),
+                iceWear = int("engine_ice_wear"),
+                mguhWear = int("engine_mguh_wear"),
+                mgukWear = int("engine_mguk_wear"),
+                esWear = int("engine_es_wear"),
+                ceWear = int("engine_ce_wear"),
+                tcWear = int("engine_tc_wear"),
+                engineBlown = int("engine_blown"),
+                engineSeized = int("engine_seized"),
+            )
+        }
+
         /** Whether a damage row carries any field this state keeps. */
         fun carriesDamage(row: JSONObject): Boolean = DAMAGE_FIELDS.any(row::has)
 

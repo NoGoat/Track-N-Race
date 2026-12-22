@@ -14,8 +14,17 @@ function recordLen(batch: Buffer, o: number): number {
     case 3: return o + 2 < batch.length
       ? 3 + batch[o + 2] * 16               // positions: tag + player_idx + n + n*(x,z)
       : -1
+    case 6: return o + 16 <= batch.length   // record: 16-byte header + an f32 per presence bit
+      ? 16 + (popcount(batch.readUInt32LE(o + 8)) + popcount(batch.readUInt32LE(o + 12))) * 4
+      : -1
     default: return -1
   }
+}
+
+function popcount(mask: number): number {
+  let count = 0
+  for (let bits = mask >>> 0; bits !== 0; bits &= bits - 1) count++
+  return count
 }
 
 export interface BinaryBatchInspection {
@@ -25,6 +34,7 @@ export interface BinaryBatchInspection {
   motion: number
   positions: number
   motionEx: number
+  sampleRecords: number
   valid: boolean
   invalidOffset: number | null
   invalidTag: number | null
@@ -42,6 +52,7 @@ export function inspectBinaryBatch(batch: Buffer): BinaryBatchInspection {
     motion: 0,
     positions: 0,
     motionEx: 0,
+    sampleRecords: 0,
     valid: true,
     invalidOffset: null,
     invalidTag: null,
@@ -65,6 +76,7 @@ export function inspectBinaryBatch(batch: Buffer): BinaryBatchInspection {
     else if (tag === 2) result.motion++
     else if (tag === 3) result.positions++
     else if (tag === 4) result.motionEx++
+    else if (tag === 6) result.sampleRecords++
     o += len
   }
   return result

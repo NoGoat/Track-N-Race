@@ -1013,8 +1013,12 @@ TnrdPlayer::decodeHistory(const std::shared_ptr<EngineSeekFlush>& flush,
         return result;
     }
     if (binary) {
-        tnrp::bin::decodeBatch(binary, binaryLength, [&result](auto&& row) {
-            appendHistoryRow(*result, tnrp::AnyRow(std::move(row)));
+        // Seek history carries the packed hot rows (tags 1, 2, 4) only.
+        tnrp::bin::decodeBatch(binary, binaryLength, [&](auto&& row) {
+            using Row = std::decay_t<decltype(row)>;
+            if constexpr (!std::is_same_v<Row, tnrp::bin::V6Patch> &&
+                          !std::is_same_v<Row, tnrp::bin::Record>)
+                appendHistoryRow(*result, tnrp::AnyRow(std::move(row)));
         });
     }
 

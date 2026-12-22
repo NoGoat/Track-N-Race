@@ -5,7 +5,7 @@ import { OVERVIEW_RESOLVERS, useColorFn, type CardCtx, type CardDesc } from '../
 import { playbackDebug } from '../lib/playbackDebug'
 
 import type { DensityMode } from '../lib/graphSections'
-import FileTableCards, { type FileTableCard } from './FileTableCards'
+import { SecondaryFigure, type SecondaryFigureValue } from './SecondaryFigure'
 import { tableValue, useSecondaryCards } from '../lib/secondaryLive'
 
 interface VisibleCards {
@@ -35,6 +35,7 @@ export const StatCard = memo(function Card({
   subColor,
   subTextColor,
   compact,
+  secondary,
 }: {
   label: string
   value: string
@@ -45,6 +46,8 @@ export const StatCard = memo(function Card({
   subColor?: string
   subTextColor?: string
   compact?: DensityMode | boolean
+  /** File B's value, a size smaller under A's; absent with one file. */
+  secondary?: SecondaryFigureValue
 }) {
   const isCompact = compact === true || compact === 'compact'
   const isSpacious = compact === 'spacious'
@@ -54,22 +57,25 @@ export const StatCard = memo(function Card({
     return (
       <div className="stat-card stat-card--compact flex-1 min-w-0 px-3 py-1.5 flex items-center justify-between gap-2">
         <span className="stat-card__label text-[9px] text-[var(--text-secondary)] uppercase tracking-widest truncate">{label}</span>
-        <span className="stat-card__value-row flex items-baseline gap-0.5 shrink-0">
-          <span
-            className={`stat-card__value text-sm font-bold tabular-nums ${color ?? ''}`}
-            style={textColor ? { color: textColor } : undefined}
-          >
-            {value}
-          </span>
-          {unit && <span className="stat-card__unit text-[9px] text-[var(--text-secondary)]">{unit}</span>}
-          {sub && (
+        <span className="flex flex-col items-end shrink-0">
+          <span className="stat-card__value-row flex items-baseline gap-0.5">
             <span
-              className={`stat-card__sub text-[9px] ml-1 font-semibold ${subColor ?? ''}`}
-              style={subTextColor ? { color: subTextColor } : undefined}
+              className={`stat-card__value text-sm font-bold tabular-nums ${color ?? ''}`}
+              style={textColor ? { color: textColor } : undefined}
             >
-              {sub}
+              {value}
             </span>
-          )}
+            {unit && <span className="stat-card__unit text-[9px] text-[var(--text-secondary)]">{unit}</span>}
+            {sub && (
+              <span
+                className={`stat-card__sub text-[9px] ml-1 font-semibold ${subColor ?? ''}`}
+                style={subTextColor ? { color: subTextColor } : undefined}
+              >
+                {sub}
+              </span>
+            )}
+          </span>
+          {secondary && <SecondaryFigure figure={secondary} density="compact" />}
         </span>
       </div>
     )
@@ -88,6 +94,7 @@ export const StatCard = memo(function Card({
           </span>
           {unit && <span className="stat-card__unit text-xs font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
         </div>
+        {secondary && <SecondaryFigure figure={secondary} density="spacious" />}
         {sub && (
           <div
             className={`stat-card__sub text-xs mt-1 truncate font-semibold ${subColor ?? ''}`}
@@ -112,6 +119,7 @@ export const StatCard = memo(function Card({
         </span>
         {unit && <span className="stat-card__unit text-[10px] text-[var(--text-secondary)] shrink-0">{unit}</span>}
       </div>
+      {secondary && <SecondaryFigure figure={secondary} density="normal" />}
       {sub && (
         <div
           className={`stat-card__sub text-[9px] mt-0.5 truncate font-semibold ${subColor ?? ''}`}
@@ -131,7 +139,7 @@ let lastWingReport = ''
 const LiveStats = memo(function LiveStats({ latest, status, lap, damage, isConnected, visibleCards, isDark, compact }: Props) {
   const { t, tn } = useLabels()
   const color = useColorFn(latest, status, isDark)
-  // Side-by-side with a second file: one table, A's values over B's at B's moment on the playhead.
+  // A second file open: each card shows B's value under A's, at B's moment on the playhead.
   const secondary = useSecondaryCards()
   const secondaryColor = useColorFn(secondary?.latest ?? null, secondary?.status ?? null, isDark)
 
@@ -153,28 +161,23 @@ const LiveStats = memo(function LiveStats({ latest, status, lap, damage, isConne
   ]
   const shown = descs.filter(d => visibleCards[d.vis])
 
-  if (secondary) {
-    const resolve = (ctx: CardCtx | null, key: string) => {
-      if (!ctx?.latest) return { value: '—' }
-      try { return OVERVIEW_RESOLVERS[key]?.(ctx) ?? { value: '—' } } catch { return { value: '—' } }
-    }
-    const aCtx: CardCtx | null = isConnected && latest ? { latest, status, lap, damage, session: null, isDark, t, tn, color } : null
-    const bCtx: CardCtx = { latest: secondary.latest, status: secondary.status, lap: secondary.lap, damage: secondary.damage, session: null, isDark, t, tn, color: secondaryColor }
-    const cards: FileTableCard[] = shown.map(d => {
-      const a = resolve(aCtx, d.key), b = resolve(bCtx, d.key)
-      return {
-        key: d.vis, label: d.label,
-        a: { value: tableValue(a.value), unit: a.unit, color: a.color },
-        b: { value: tableValue(b.value), unit: b.unit, color: b.color },
-      }
-    })
-    return <FileTableCards dateA={secondary.dateA} dateB={secondary.dateB} cards={cards} />
+  // File B's value for each card, from the same resolvers on B's rows.
+  const bCtx: CardCtx | null = secondary
+    ? { latest: secondary.latest, status: secondary.status, lap: secondary.lap, damage: secondary.damage, session: null, isDark, t, tn, color: secondaryColor }
+    : null
+  const secondaryFigure = (key: string): SecondaryFigureValue | undefined => {
+    if (!bCtx) return undefined
+    if (!bCtx.latest) return { value: '—' }
+    try {
+      const b = OVERVIEW_RESOLVERS[key]?.(bCtx) ?? { value: '—' }
+      return { value: tableValue(b.value), unit: b.unit, color: b.color }
+    } catch { return { value: '—' } }
   }
 
   if (!isConnected || !latest) {
     return (
       <div className="flex divide-x divide-[var(--border)]">
-        {shown.map(d => <StatCard key={d.vis} label={d.label} value="-" compact={compact} />)}
+        {shown.map(d => <StatCard key={d.vis} label={d.label} value="-" compact={compact} secondary={secondaryFigure(d.key)} />)}
       </div>
     )
   }
@@ -195,7 +198,6 @@ const LiveStats = memo(function LiveStats({ latest, status, lap, damage, isConne
               latestSlm: latest.slm === undefined ? 'MISSING' : latest.slm,
               latestDrs: latest.drs === undefined ? 'MISSING' : latest.drs,
               latestSessionTime: latest.session_time ?? null,
-              latestV6Type: (latest as unknown as Record<string, unknown>)._v6_type ?? null,
             })
           }
         }
@@ -223,7 +225,7 @@ const LiveStats = memo(function LiveStats({ latest, status, lap, damage, isConne
         }
         return (
           <StatCard key={d.vis} label={d.label} value={v.value} unit={v.unit}
-                textColor={v.color} sub={sub} subTextColor={v.subColor} compact={compact} />
+                textColor={v.color} sub={sub} subTextColor={v.subColor} compact={compact} secondary={secondaryFigure(d.key)} />
         )
       })}
     </div>

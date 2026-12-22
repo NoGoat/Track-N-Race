@@ -216,6 +216,13 @@ public:
     virtual ~V6RowSource() = default;
     // The row exactly as rowsForChunks() renders it.
     virtual std::string render(uint32_t row) const = 0;
+    // The car the rows belong to.
+    virtual uint8_t driver() const = 0;
+    // Calls `field` with the name and value of each field the row holds (a
+    // bool as 0 or 1), in render order. Stops and returns false when `field`
+    // does, or at a value that is not a number.
+    virtual bool numericFields(uint32_t row,
+                               const std::function<bool(std::string_view, double)>& field) const = 0;
 };
 struct V6DeferredRow {
     float sessionTime{};
@@ -230,6 +237,11 @@ public:
     TnrdV6Archive& operator=(const TnrdV6Archive&) = delete;
 
     bool open(const std::string&, HeaderRow&, std::string*) override;
+    // open() of the file `checked` already opened from `path`: a handle of its
+    // own on the file, with checked's index rather than reading and checking
+    // the whole index again (seconds on a long race). False when checked is
+    // not an open file archive or the file's size no longer matches.
+    bool openLike(const TnrdV6Archive& checked, const std::string& path, HeaderRow&, std::string*);
     // Reads a live session's memory image as open() reads a file. The image
     // stays alive with the archive.
     bool openMemory(std::shared_ptr<const V6MemoryImage>, HeaderRow&, std::string*);

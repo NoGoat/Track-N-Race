@@ -34,7 +34,7 @@ bool SecondaryStream::open(const std::string& path, HeaderRow* outHeader, std::s
     // playback does: packed hot rows, sparse per-car patches.
     reader_.setBinaryPlayback(true);
     reader_.setSparseV6Playback(true);
-    reader_.setPlaybackRowMask(kRowMask, 0.0f);
+    reader_.setPlaybackRowMask(streamMask_, 0.0f);
     HeaderRow header;
     loaded_ = reader_.load(path, header);
     hasMguh_ = loaded_ && hasMguh(presentationFormat(
@@ -53,6 +53,7 @@ bool SecondaryStream::open(const std::string& path, HeaderRow* outHeader, std::s
     }
     cursor_ = NAN;
     trendsLap_ = -1;
+    records_.clear();
     lastLapHistoryJson_.clear();
     lapHistoryForce_ = true;
     // A load starts with no focus car; the one selected is applied again.
@@ -95,9 +96,27 @@ void SecondaryStream::configure(bool enabled, int driver, uint32_t longMask, flo
         longMask_ = longMask;
         longSeconds_ = longSeconds;
         cursor_ = NAN;
+        applyRowMask();
     }
     if (enabled && !enabled_) cursor_ = NAN;
     enabled_ = enabled;
+}
+
+void SecondaryStream::setRowMask(uint32_t rowMask) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    rowMask_ = rowMask & kRowMask;
+    applyRowMask();
+}
+
+void SecondaryStream::applyRowMask() {
+    const uint32_t mask = streamedRows(rowMask_, longMask_);
+    if (mask == streamMask_) return;
+    const bool gained = (mask & ~streamMask_) != 0;
+    streamMask_ = mask;
+    float at = std::isfinite(cursor_) ? cursor_ : target_.load();
+    if (!std::isfinite(at)) at = 0.0f;
+    reader_.setPlaybackRowMask(mask, at);
+    if (gained) cursor_ = NAN;
 }
 
 void SecondaryStream::setFocusDriver(int driverIndex) {
@@ -136,7 +155,7 @@ void SecondaryStream::readFlush(float target, float lapStart, uint32_t mask, boo
 
 void SecondaryStream::flushTo(float target, SecondaryStreamBatch& out) {
     out.flush = true;
-    const uint32_t lapMask = kHistoryMask & ~longMask_;
+    const uint32_t lapMask = kHistoryMask & streamMask_ & ~longMask_;
     if (longMask_)
         out.longFrom = longSeconds_ < 0.0f ? reader_.startTime()
             : std::max(reader_.startTime(), std::min(out.lapStart, target - longSeconds_));
@@ -150,7 +169,7 @@ void SecondaryStream::flushTo(float target, SecondaryStreamBatch& out) {
     }
     std::vector<uint8_t> types;
     for (uint8_t type = 1; type < 16; ++type)
-        if (kRowMask & (1u << type)) types.push_back(type);
+        if (streamMask_ & (1u << type)) types.push_back(type);
     for (auto& [type, line] : reader_.latestOfTypesTagged(target, types)) {
         out.json += line;
         out.json.push_back('\n');
@@ -231,6 +250,24 @@ void SecondaryStream::loop() {
                 batch->json += reader_.lapTrendsMessage(driver_, target, hasMguh_);
                 batch->json.push_back('\n');
             }
+            // Sampled rows leave as records, as file A's do (Engine::emitRecords).
+            if (jump) records_.clear();
+            records_.addBinary(batch->binary.data(), batch->binary.size());
+            std::string other;
+            size_t start = 0;
+            while (start < batch->json.size()) {
+                size_t end = batch->json.find('\n', start);
+                if (end == std::string::npos) end = batch->json.size();
+                const std::string_view row(batch->json.data() + start, end - start);
+                if (!row.empty() && !records_.addJson(row)) {
+                    other += row;
+                    other.push_back('\n');
+                }
+                start = end + 1;
+            }
+            batch->json = std::move(other);
+            batch->binary.clear();
+            records_.take(batch->binary);
         }
         if (!batch->flush && batch->json.empty() && batch->binary.empty()) continue;
         std::lock_guard<std::mutex> lock(callbackMutex_);

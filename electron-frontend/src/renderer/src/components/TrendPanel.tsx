@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
-import { useTelemetryStore } from '../stores/telemetryStore'
+import { memo, useEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { subscribeAllLapsData, useTelemetryStore } from '../stores/telemetryStore'
 import { useAppConfig } from '../hooks/useAppConfig'
 import { useLabels } from '../lib/labels'
 import { fmtMs } from '../lib/lapTimeFormat'
@@ -27,7 +27,7 @@ import { useSecondaryHistoryNeed, useSecondaryState } from '../lib/secondaryStre
 import { LapDataSideProvider, type LapDataSide } from '../lib/lapDataSide'
 import { emptyView } from '../lib/columnStore'
 import type { SecondaryFileData } from './AnalyzeScreen'
-import FileTableCards, { type FileTableCard } from './FileTableCards'
+import type { SecondaryFigureValue } from './SecondaryFigure'
 
 const missing = '—'
 const lapX = (value: number) => `L${Math.round(value)}`
@@ -104,12 +104,13 @@ function ChartSection({ title, controls, secondary, ...chart }: ComponentProps<t
   </section>
 }
 /** The Overview stat card, with a hover title and no unit beside a missing value. */
-function Summary({ label, value, unit, title, color, sub, compact }: {
+function Summary({ label, value, unit, title, color, sub, compact, secondary }: {
   label: string; value: string; unit?: string; title?: string; color?: string; sub?: string; compact: DensityMode
+  secondary?: SecondaryFigureValue
 }) {
   return <div className="flex-1 min-w-0 flex" title={title}>
     <StatCard label={label} value={value} unit={value === missing ? undefined : unit} textColor={color}
-      sub={compact === 'spacious' ? sub : undefined} compact={compact} />
+      sub={compact === 'spacious' ? sub : undefined} compact={compact} secondary={secondary} />
   </div>
 }
 
@@ -155,6 +156,10 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   // The combined and bar graphs read the tyre history here; the separate
   // layout's tyre graph reads it itself.
   const damageHistory = useTelemetryStore(s => lapCharts ? s.damageHistory : null)
+  // All Laps grows the damage history in place without a new store value, so
+  // its appends re-render the page here.
+  const [, damageAppended] = useReducer((count: number) => count + 1, 0)
+  useEffect(() => lapCharts ? subscribeAllLapsData(DATA_ROW.damage, damageAppended) : undefined, [lapCharts])
   const colors = trendColors(isDark)
   const lapSeries = useMemo(() => [{ label: 'Lap time', color: colors.lapTime }], [colors.lapTime])
   const deploymentSeries = useMemo(() => [{ label: 'Used', color: colors.used }], [colors.used])
@@ -197,10 +202,7 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   const combinedFirstLap = combinedRange === 'all' ? allLaps[0]?.lap_num ?? 1 : stintStart
   const combinedLapPoints = useMemo(() => combined ? buildLapEndPoints(combinedLaps, measures) : NO_POINTS,
     [combined, combinedLaps, measures])
-  const combinedTyrePoints = useMemo(() => combined
-    ? buildTyreSamples(combinedLaps, combinedFirstLap, currentLap, boundaries, heldDamage.rows, wearMode)
-    : NO_POINTS,
-  [combined, combinedLaps, combinedFirstLap, currentLap, boundaries, heldDamage, wearMode])
+  const combinedTyrePoints = useTyreSamples(combined, combinedLaps, combinedFirstLap, currentLap, boundaries, heldDamage.rows, wearMode, historyRevision)
   const combinedAxes = useCombinedAxes(combined ? combinedLapPoints : null, combinedTyrePoints, showRecharge, colors.lapTime, tyreYAxis)
   const barPoints = useMemo(() => bars ? buildBarPoints(combinedLaps, measures, boundaries, heldDamage.rows, wearMode) : NO_POINTS,
     [bars, combinedLaps, measures, boundaries, heldDamage, wearMode])
@@ -236,7 +238,7 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   const secondaryFile = secondaryLap?.file ?? backgroundFile?.file ?? null
   const bOpen = secondaryFile !== null
   const overlay = bOpen && !split
-  const [dateA, dateB] = bOpen ? fileDateLabels(secondaryLap?.primaryFilename ?? backgroundFile?.primaryFilename, secondaryFile.filename) : [null, null]
+  const [, dateB] = bOpen ? fileDateLabels(secondaryLap?.primaryFilename ?? backgroundFile?.primaryFilename, secondaryFile.filename) : [null, null]
   const streamedTrends = useSecondaryTrends()
   const secondaryTrends = bOpen ? streamedTrends : null
   const bAllLaps = secondaryTrends?.laps ?? NO_LAPS
@@ -351,52 +353,32 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   const ersCharts = Number(charts.ersUsage) + Number(charts.recharge)
   const chartRows = [charts.lapTimes && '1fr', ersCharts > 0 && '1fr', charts.tyreWear && '1.1fr']
     .filter((row): row is string => row !== false).map(row => `minmax(0,${row})`).join(' ')
-  // The cards as one table while two files are open (Cards 5).
+  // A second file open: each card shows B's figure a size smaller under A's.
   const bHasTrends = secondaryTrends !== null
-  const fileCards: FileTableCard[] = !bOpen ? [] : [
-    ...cards.stintLaps ? [{ key: 'stintLaps', label: 'Stint Laps',
-      a: { value: history ? String(stintLaps.length) : missing, title: history ? `Current stint starts on lap ${stintStart}` : undefined },
-      b: { value: bHasTrends ? String(bStintLaps.length) : missing, title: bHasTrends ? `Stint starts on lap ${bStintStart}` : undefined } }] : [],
-    ...cards.wearPerLap ? [{ key: 'wearPerLap', label: 'Wear/Lap',
-      a: { value: wearPerLap != null ? wearPerLap.toFixed(2) : missing, unit: '%/L' },
-      b: { value: bWearPerLap != null ? bWearPerLap.toFixed(2) : missing, unit: '%/L',
-        title: bWearPerLap != null ? 'Average of the four tyres\' wear per lap over consecutive laps of the stint' : undefined } }] : [],
-    ...cards.recPerLap ? [{ key: 'recPerLap', label: 'Rec/Lap',
-      a: { value: harvestedAverage.value, unit: 'MJ/L', color: colors.recharged, title: harvestedAverage.title },
-      b: { value: bSummary.harvestedAverage.value, unit: 'MJ/L', color: colors.recharged, title: bSummary.harvestedAverage.title } }] : [],
-    ...cards.ersPerLap ? [{ key: 'ersPerLap', label: 'ERS/Lap',
-      a: { value: deployedAverage.value, unit: 'MJ/L', color: colors.used, title: deployedAverage.title },
-      b: { value: bSummary.deployedAverage.value, unit: 'MJ/L', color: colors.used, title: bSummary.deployedAverage.title } }] : [],
-    ...cards.fuelPerLap ? [{ key: 'fuelPerLap', label: 'Fuel/Lap',
-      a: { value: fuelAverage.value, unit: 'kg/L', title: fuelAverage.title },
-      b: { value: bSummary.fuelAverage.value, unit: 'kg/L', title: bSummary.fuelAverage.title } }] : [],
-    ...cards.fastestLap ? [{ key: 'fastestLap', label: 'Fastest',
-      a: { value: fastestLap ? fmtMs(fastestLap.lap_time_ms) : missing, color: 'var(--color-fastest)', title: fastestLap ? `Lap ${fastestLap.lap_num}` : undefined },
-      b: { value: bSummary.fastestLap ? fmtMs(bSummary.fastestLap.lap_time_ms) : missing, color: 'var(--color-fastest)', title: bSummary.fastestLap ? `Lap ${bSummary.fastestLap.lap_num}` : undefined } }] : [],
-    ...cards.previousLap ? [{ key: 'previousLap', label: 'Previous',
-      a: { value: previous && previous.lap_time_ms > 0 ? fmtMs(previous.lap_time_ms) : missing, color: previous && !previous.lap_valid ? '#C4162A' : undefined },
-      b: { value: bSummary.previous && bSummary.previous.lap_time_ms > 0 ? fmtMs(bSummary.previous.lap_time_ms) : missing,
-        color: bSummary.previous && !bSummary.previous.lap_valid ? '#C4162A' : undefined,
-        title: bSummary.previous ? `Lap ${bSummary.previous.lap_num}${bSummary.previous.lap_valid ? '' : ' · Invalid'}` : undefined } }] : [],
-    ...cards.tyre ? [{ key: 'tyre', label: 'Tyre',
-      a: { value: tyreCompound > 0 ? tn('tyre.actual', tyreCompound) : missing, color: tyreCompound > 0 ? tyreCompoundColor(tyreCompound, status?.visual_compound ?? 0) : undefined },
-      b: { value: bCompound > 0 ? tn('tyre.actual', bCompound) : missing, color: bCompound > 0 ? tyreCompoundColor(bCompound, bVisualCompound) : undefined } }] : [],
-  ]
+  const bFigure = (value: string, unit?: string, color?: string): SecondaryFigureValue | undefined =>
+    bOpen ? { value, unit: value === missing ? undefined : unit, color } : undefined
   return <div className="h-full min-h-0 overflow-hidden bg-[var(--bg-panel)] border-t border-[var(--border)] flex flex-col">
-    {bOpen ? <FileTableCards dateA={dateA ?? 'File A'} dateB={dateB ?? 'File B'} cards={fileCards} /> : Object.values(cards).some(Boolean) && <div className="shrink-0 flex divide-x divide-[var(--border)] border-b border-[var(--border)]">
+    {Object.values(cards).some(Boolean) && <div className="shrink-0 flex divide-x divide-[var(--border)] border-b border-[var(--border)]">
       {cards.stintLaps && <Summary compact={compact} label="Stint Laps" value={history ? String(stintLaps.length) : missing} title={history ? `Current stint starts on lap ${stintStart}` : undefined}
-        sub={history ? `From lap ${stintStart}` : undefined} />}
+        sub={history ? `From lap ${stintStart}` : undefined} secondary={bFigure(bHasTrends ? String(bStintLaps.length) : missing)} />}
       {cards.wearPerLap && <Summary compact={compact} label="Wear/Lap" value={wearPerLap != null ? wearPerLap.toFixed(2) : missing} unit="%/L" title="Average wear per lap on the fitted set in this session; same calculation as the Tyres page."
-        sub="Fitted set, this session" />}
-      {cards.recPerLap && <Summary compact={compact} label="Rec/Lap" value={harvestedAverage.value} title={harvestedAverage.title} unit="MJ/L" color={colors.recharged} sub={harvestedAverage.coverage} />}
-      {cards.ersPerLap && <Summary compact={compact} label="ERS/Lap" value={deployedAverage.value} title={deployedAverage.title} unit="MJ/L" color={colors.used} sub={deployedAverage.coverage} />}
-      {cards.fuelPerLap && <Summary compact={compact} label="Fuel/Lap" value={fuelAverage.value} title={fuelAverage.title} unit="kg/L" sub={fuelAverage.coverage} />}
+        sub="Fitted set, this session" secondary={bFigure(bWearPerLap != null ? bWearPerLap.toFixed(2) : missing, '%/L')} />}
+      {cards.recPerLap && <Summary compact={compact} label="Rec/Lap" value={harvestedAverage.value} title={harvestedAverage.title} unit="MJ/L" color={colors.recharged} sub={harvestedAverage.coverage}
+        secondary={bFigure(bSummary.harvestedAverage.value, 'MJ/L', colors.recharged)} />}
+      {cards.ersPerLap && <Summary compact={compact} label="ERS/Lap" value={deployedAverage.value} title={deployedAverage.title} unit="MJ/L" color={colors.used} sub={deployedAverage.coverage}
+        secondary={bFigure(bSummary.deployedAverage.value, 'MJ/L', colors.used)} />}
+      {cards.fuelPerLap && <Summary compact={compact} label="Fuel/Lap" value={fuelAverage.value} title={fuelAverage.title} unit="kg/L" sub={fuelAverage.coverage}
+        secondary={bFigure(bSummary.fuelAverage.value, 'kg/L')} />}
       {cards.fastestLap && <Summary compact={compact} label="Fastest Lap" value={fastestLap ? fmtMs(fastestLap.lap_time_ms) : missing} title="Fastest valid lap in the current stint" color="var(--color-fastest)"
-        sub={fastestLap ? `Lap ${fastestLap.lap_num}` : undefined} />}
+        sub={fastestLap ? `Lap ${fastestLap.lap_num}` : undefined}
+        secondary={bFigure(bSummary.fastestLap ? fmtMs(bSummary.fastestLap.lap_time_ms) : missing, undefined, 'var(--color-fastest)')} />}
       {cards.previousLap && <Summary compact={compact} label="Previous Lap" value={previous && previous.lap_time_ms > 0 ? fmtMs(previous.lap_time_ms) : missing} title={previous && !previous.lap_valid ? 'Previous completed lap · Invalid' : 'Previous completed lap'} color={previous && !previous.lap_valid ? '#C4162A' : undefined}
-        sub={previous ? `Lap ${previous.lap_num}${previous.lap_valid ? '' : ' · Invalid'}` : undefined} />}
+        sub={previous ? `Lap ${previous.lap_num}${previous.lap_valid ? '' : ' · Invalid'}` : undefined}
+        secondary={bFigure(bSummary.previous && bSummary.previous.lap_time_ms > 0 ? fmtMs(bSummary.previous.lap_time_ms) : missing, undefined,
+          bSummary.previous && !bSummary.previous.lap_valid ? '#C4162A' : undefined)} />}
       {cards.tyre && <Summary compact={compact} label="Tyre" value={tyreCompound > 0 ? tn('tyre.actual', tyreCompound) : missing} color={tyreCompound > 0 ? tyreCompoundColor(tyreCompound, status?.visual_compound ?? 0) : undefined}
-        sub={status && Number.isFinite(status.tyre_age_laps) ? `${status.tyre_age_laps}L age` : undefined} />}
+        sub={status && Number.isFinite(status.tyre_age_laps) ? `${status.tyre_age_laps}L age` : undefined}
+        secondary={bFigure(bCompound > 0 ? tn('tyre.actual', bCompound) : missing, undefined, bCompound > 0 ? tyreCompoundColor(bCompound, bVisualCompound) : undefined)} />}
     </div>}
     {bars ? <div className="flex-1 min-w-0 min-h-0 grid grid-rows-[minmax(0,1fr)]">
       {charts.bars && <ChartSection title={wearMode === 'life' ? 'Tyre Life · ERS · Lap Times' : 'Tyre Wear · ERS · Lap Times'} points={barPoints} series={barSeries} axes={bOpen ? sharedBarAxes : barAxes}
@@ -450,9 +432,6 @@ export default memo(function TrendPanel({ isDark, compact, layout, visible, wear
   </div>
 })
 
-// Tyre samples kept per lap: the line stays live without carrying every
-// damage packet of the session into the chart.
-const TYRE_SAMPLES_PER_LAP = 40
 const FALLBACK_LAP_S = 90
 const NO_POINTS: TrendChartPoint[] = []
 
@@ -512,33 +491,28 @@ function lapSpans(boundaries: ReturnType<typeof useLapBoundaries>): Map<number, 
 }
 
 /**
- * The combined graph's live tyre wear (or life): a sample taken partway through
- * lap N sits at N - 1 plus the fraction of the lap elapsed, so lap N's closing
- * line is at x = N. The lap in progress is spaced by the previous lap's time.
+ * The combined graph's live tyre wear (or life), every sample: a sample taken
+ * partway through lap N sits at N - 1 plus the fraction of the lap elapsed, so
+ * lap N's closing line is at x = N. The lap in progress is spaced by the
+ * previous lap's time.
  */
 function buildTyreSamples(laps: readonly { lap_time_ms: number }[], firstLap: number, currentLap: number | null,
-  boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life'): TrendChartPoint[] {
+  boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life', from = 0): TrendChartPoint[] {
   if (!rows || rows.length === 0 || currentLap === null) return NO_POINTS
   const spans = lapSpans(boundaries)
   const lastLapTime = laps.at(-1)?.lap_time_ms
   const estimatedLapS = lastLapTime && lastLapTime > 0 ? lastLapTime / 1000 : FALLBACK_LAP_S
   const points: TrendChartPoint[] = []
-  let previousIndex = -1
+  let previousIndex = from - 1
   for (let lap = firstLap; lap <= currentLap; lap++) {
     const span = spans.get(lap)
     if (span === undefined) continue
     const { start, end } = span
     // Only the newest recorded lap is open-ended: it is the lap in progress.
     const duration = end !== undefined ? end - start : estimatedLapS
-    // The newest sample in each slice of the lap stands for it; a binary
-    // search finds it, so the cost does not grow with the packet rate.
-    for (let slice = 1; slice <= TYRE_SAMPLES_PER_LAP; slice++) {
-      // The lap in progress may run longer than estimated: its last slice is open.
-      const sliceEnd = slice === TYRE_SAMPLES_PER_LAP ? end ?? Infinity : start + duration * slice / TYRE_SAMPLES_PER_LAP
-      const index = rows.lowerBound(sliceEnd, true) - 1
-      if (index <= previousIndex || index < 0) continue
+    const stop = end !== undefined ? rows.lowerBound(end, true) : rows.length
+    for (let index = Math.max(rows.lowerBound(start, true), previousIndex + 1); index < stop; index++) {
       const time = rows.time(index)
-      if (time < start) continue
       previousIndex = index
       points.push({
         x: lap - 1 + Math.min((time - start) / duration, 0.999), label: `Lap ${lap}`, lap,
@@ -549,6 +523,36 @@ function buildTyreSamples(laps: readonly { lap_time_ms: number }[], firstLap: nu
       })
     }
   }
+  return points
+}
+
+/**
+ * buildTyreSamples, kept current as the tyre history grows: while only the
+ * row count changed, just the new rows become points and the earlier points
+ * keep their identity, so a sample costs its own work, not the whole race's.
+ */
+function useTyreSamples(enabled: boolean, laps: readonly { lap_time_ms: number }[], firstLap: number, currentLap: number | null,
+  boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life', revision: number): TrendChartPoint[] {
+  const cache = useRef<{ inputs: readonly unknown[]; scanned: number; lastTime: number; points: TrendChartPoint[] } | null>(null)
+  if (!enabled || !rows) {
+    cache.current = null
+    return NO_POINTS
+  }
+  const inputs = [laps, firstLap, currentLap, boundaries, rows, wearMode, revision]
+  const length = rows.length
+  const held = cache.current
+  if (held && held.inputs.every((input, i) => Object.is(input, inputs[i])) && length >= held.scanned
+    && (held.scanned === 0 || rows.time(held.scanned - 1) === held.lastTime)) {
+    if (length > held.scanned) {
+      const added = buildTyreSamples(laps, firstLap, currentLap, boundaries, rows, wearMode, held.scanned)
+      if (added.length > 0) held.points = held.points.concat(added)
+      held.scanned = length
+      held.lastTime = rows.time(length - 1)
+    }
+    return held.points
+  }
+  const points = buildTyreSamples(laps, firstLap, currentLap, boundaries, rows, wearMode)
+  cache.current = { inputs, scanned: length, lastTime: length > 0 ? rows.time(length - 1) : NaN, points }
   return points
 }
 

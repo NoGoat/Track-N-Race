@@ -229,6 +229,11 @@ internal class StintTracker {
         time = Double.NaN
         start = Double.NaN
     }
+
+    /** Live: where the engine's lap tracker says the stint began, NaN when it does not know. */
+    fun setStart(value: Double) {
+        start = value
+    }
 }
 
 // A stream row this far behind the newest sample is a seek back; a smaller
@@ -364,6 +369,25 @@ internal class SampleHistory(val family: GraphFamily) : SampleSeries {
         epoch++
         version++
         sampleVersion++
+    }
+
+    /** A flashback: the samples and lap positions after [sessionTime] never happened. */
+    fun truncateAfter(sessionTime: Double) {
+        if (!sessionTime.isFinite()) return
+        val dropped = lapTracks.values.removeAll { it.startTime > sessionTime }
+        lapTracks.values.forEach { it.truncateAfter(sessionTime) }
+        if (dropped) {
+            currentLap = lapTracks.keys.maxOrNull() ?: 0
+            lapTracks[currentLap]?.lapMs = 0
+        }
+        val keep = indexAtOrBefore(sessionTime) + 1
+        if (keep < size) {
+            size = keep
+            if (tracksStint) stintStart = stintStartTime(this)
+            if (tracksWear) stintStart = wearStintStartTime(this)
+            sampleVersion++
+        }
+        version++
     }
 
     /** A new driver or session: also forget the merged values and fuel peak. */
@@ -571,10 +595,6 @@ internal class SampleHistory(val family: GraphFamily) : SampleSeries {
 
     /** The live laps' numbers and start times, in order, for lap-span axes. */
     fun lapStarts(): List<Pair<Int, Double>> = lapTracks.values.map { it.lapNumber to it.startTime }
-
-    /** The fastest completed valid live lap whose samples are held, or 0. */
-    fun fastestLiveLap(): Int =
-        lapTracks.values.filter { it.lapMs > 0 && !it.invalid }.minByOrNull { it.lapMs }?.lapNumber ?: 0
 
     /** Live lap [lapNumber]'s samples placed by distance, or null without its position. */
     fun liveLapTrace(lapNumber: Int): LapTrace? {

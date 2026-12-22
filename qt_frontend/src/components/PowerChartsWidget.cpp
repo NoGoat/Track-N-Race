@@ -268,6 +268,22 @@ void PowerChartsWidget::refresh() {
             .arg(domain.reference ? domain.reference->lapNum : -1)
             .arg(domain.window == ChartWindow::StintLaps ? qRound64(domain.lower * 1000.0) : 0);
     runtimeKey += QString("rev:%1").arg(model_->playbackDataRevision());
+    const auto ice = [](const StsSample& s) { return double(s.ice_kw); };
+    const auto mguk = [](const StsSample& s) { return double(s.mguk_kw); };
+    const auto harvestK = [](const StsSample& s) { return double(s.mguk_harvest_j / 1000.0f); };
+    const auto harvestH = [](const StsSample& s) { return double(s.mguh_harvest_j / 1000.0f); };
+    const auto store = [](const StsSample& s) { return double(s.ers); };
+    const auto fuel = [](const StsSample& s) { return double(s.fuel_kg); };
+    auto setReference = [&](int section, int primaryId, int referenceId, auto value, bool enabled = true) {
+        const ChartDomain& domain = domains[section];
+        QVector<double> x, y;
+        if (domain.comparison && domain.reference) for (const StsSample& sample : domain.reference->sts) {
+            const double key = projectReferenceTime(d, domain, sample.t);
+            if (qIsFinite(key)) { x.push_back(key); y.push_back(value(sample)); }
+        }
+        chart_->setSeriesData(referenceId, x, y);
+        chart_->setSeriesVisible(referenceId, enabled && domain.comparison && chart_->seriesVisible(primaryId));
+    };
     bool allTime = true;
     for (const ChartDomain& domain : domains) allTime = allTime && chartWindowIsTime(domain.window);
     if (allTime) {
@@ -298,8 +314,15 @@ void PowerChartsWidget::refresh() {
         for (int id : { splitIceId_, splitMgukId_ }) chart_->trimBefore(id, domains[SPLIT].lower);
         for (int id : { harvKId_, harvHId_ }) chart_->trimBefore(id, domains[HARVEST].lower);
         chart_->trimBefore(storeId_, domains[STORE].lower); chart_->trimBefore(fuelId_, domains[FUEL].lower);
-        for (int id : { splitIceRefId_, splitMgukRefId_, harvKRefId_, harvHRefId_, storeRefId_, fuelRefId_ })
-            chart_->setSeriesVisible(id, false);
+        // File B's background lap (side-by-side off) is whole; it changes only with a rebuild.
+        if (rebuild) {
+            setReference(SPLIT, splitIceId_, splitIceRefId_, ice);
+            setReference(SPLIT, splitMgukId_, splitMgukRefId_, mguk);
+            setReference(HARVEST, harvKId_, harvKRefId_, harvestK);
+            setReference(HARVEST, harvHId_, harvHRefId_, harvestH, mguhVisible_);
+            setReference(STORE, storeId_, storeRefId_, store);
+            setReference(FUEL, fuelId_, fuelRefId_, fuel);
+        }
     }
     bool uniformNonTime = !allTime;
     for (int section = 1; section < SECTIONS && uniformNonTime; ++section)
@@ -315,25 +338,21 @@ void PowerChartsWidget::refresh() {
     auto fill = [&](int section, int primaryId, int referenceId, auto value, bool enabled = true) {
         if (!nonTimeRebuild) return;
         const ChartDomain& domain = domains[section];
-        QVector<double> x, y, rx, ry;
+        QVector<double> x, y;
         for (const StsSample& sample : samples[section]) {
             const double key = domain.distance ? d.distanceAtTime(domain.primary, sample.t) : sample.t;
             if (!qIsFinite(key)) continue;
             x.push_back(key); y.push_back(value(sample));
         }
-        if (domain.comparison && domain.reference) for (const StsSample& sample : domain.reference->sts) {
-            const double key = projectReferenceTime(d, domain, sample.t);
-            if (qIsFinite(key)) { rx.push_back(key); ry.push_back(value(sample)); }
-        }
-        chart_->setSeriesData(primaryId, x, y); chart_->setSeriesData(referenceId, rx, ry);
-        chart_->setSeriesVisible(referenceId, enabled && domain.comparison && chart_->seriesVisible(primaryId));
+        chart_->setSeriesData(primaryId, x, y);
+        setReference(section, primaryId, referenceId, value, enabled);
     };
-    fill(SPLIT, splitIceId_, splitIceRefId_, [](const StsSample& s) { return double(s.ice_kw); });
-    fill(SPLIT, splitMgukId_, splitMgukRefId_, [](const StsSample& s) { return double(s.mguk_kw); });
-    fill(HARVEST, harvKId_, harvKRefId_, [](const StsSample& s) { return double(s.mguk_harvest_j / 1000.0f); });
-    fill(HARVEST, harvHId_, harvHRefId_, [](const StsSample& s) { return double(s.mguh_harvest_j / 1000.0f); }, mguhVisible_);
-    fill(STORE, storeId_, storeRefId_, [](const StsSample& s) { return double(s.ers); });
-    fill(FUEL, fuelId_, fuelRefId_, [](const StsSample& s) { return double(s.fuel_kg); });
+    fill(SPLIT, splitIceId_, splitIceRefId_, ice);
+    fill(SPLIT, splitMgukId_, splitMgukRefId_, mguk);
+    fill(HARVEST, harvKId_, harvKRefId_, harvestK);
+    fill(HARVEST, harvHId_, harvHRefId_, harvestH, mguhVisible_);
+    fill(STORE, storeId_, storeRefId_, store);
+    fill(FUEL, fuelId_, fuelRefId_, fuel);
     if (nonTimeRebuild) {
         lastAddedTime_ = samples[SPLIT].isEmpty() ? float(domains[SPLIT].lower)
                                                   : samples[SPLIT].last().t;

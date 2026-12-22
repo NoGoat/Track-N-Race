@@ -11,6 +11,7 @@
 #include "TyreChartsWidget.h"
 #include "TyreHelpers.h"
 #include "GraphTable.h"
+#include "../PlaybackPatchMerger.h"
 
 #include <iterator>
 #include <QVBoxLayout>
@@ -709,7 +710,8 @@ void OverviewPage::setTyresLevel(int level) {
 // ── Per-row updates (were the MainWindow live/playback signals) ───────────
 
 void OverviewPage::onTelemetry(const TelemetryRow& row) {
-    cache_.speed      = (float)row.speed_kph;
+    cache_.speed      = row.speed_kph == kPlaybackMissingInt
+        ? std::numeric_limits<float>::quiet_NaN() : (float)row.speed_kph;
     cache_.rpm        = row.rpm;
     cache_.gear       = row.gear;
     cache_.throttle   = row.throttle;
@@ -741,7 +743,8 @@ void OverviewPage::onDamage(const DamageRow& row) {
     damageDirty_ = true;
 }
 
-// One damage card's value from a damage row (card index: OverviewLayout's order).
+// One damage card's value from a damage row (card index: OverviewLayout's
+// order); negative when the row lacks it (a withheld or withdrawn value).
 static int damageValue(const DamageRow& row, int card) {
     const int raw[OverviewLayout::DmgCardCount] = {
         row.tyre_dmg_fl, row.tyre_dmg_fr, row.tyre_dmg_rl, row.tyre_dmg_rr,
@@ -749,48 +752,37 @@ static int damageValue(const DamageRow& row, int card) {
         row.wing_fl, row.wing_fr, row.wing_rear, row.floor_damage,
         row.sidepod_damage, row.diffuser_damage, row.gearbox_damage, row.engine_damage,
     };
-    return qMax(0, raw[card]);
+    return raw[card] < 0 ? -1 : raw[card];
 }
 
 void OverviewPage::refreshDamage() {
-    // Electron reads a missing damage value as 0 once connected, and shows "—"
-    // (no unit) until the first telemetry row.
+    // "—" (no unit) until the first telemetry row, and for a value the
+    // damage row lacks; 0 only when the game reports none.
     const bool connected = haveTelemetry_;
-    int values[OverviewLayout::DmgCardCount] = {};
-    if (lastDamage_) {
-        const DamageRow& row = *lastDamage_;
-        const int raw[OverviewLayout::DmgCardCount] = {
-            row.tyre_dmg_fl, row.tyre_dmg_fr, row.tyre_dmg_rl, row.tyre_dmg_rr,
-            row.brake_dmg_fl, row.brake_dmg_fr, row.brake_dmg_rl, row.brake_dmg_rr,
-            row.wing_fl, row.wing_fr, row.wing_rear, row.floor_damage,
-            row.sidepod_damage, row.diffuser_damage, row.gearbox_damage, row.engine_damage,
-        };
-        for (int i = 0; i < OverviewLayout::DmgCardCount; ++i) values[i] = qMax(0, raw[i]);
-    }
     const QString green = tnr::themed("#37872D", "#137333").name();
     for (int i = 0; i < OverviewLayout::DmgCardCount; ++i) {
-        const int v = values[i];
+        const int v = connected && lastDamage_ ? damageValue(*lastDamage_, i) : connected ? 0 : -1;
+        const bool known = v >= 0;
         const QString color = v > 0 ? QStringLiteral("#C4162A") : green;
-        const QString text = connected ? QString::number(v) : QStringLiteral("—");
-        const QString style = connected ? QString("color: %1;").arg(color) : QString();
+        const QString text = known ? QString::number(v) : QStringLiteral("—");
+        const QString style = known ? QString("color: %1;").arg(color) : QString();
         if (QLabel* l = dmgValue_[i]) {
             if (l->text() != text) l->setText(text);
             if (l->styleSheet() != style) l->setStyleSheet(style);
         }
-        if (QLabel* u = dmgUnit_[i]) u->setVisible(connected);
+        if (QLabel* u = dmgUnit_[i]) u->setVisible(known);
         if (QLabel* b = dmgValueB_[i]) {
-            const bool haveB = haveTelemetryB_ && lastDamageB_;
-            const int vb = haveB ? damageValue(*lastDamageB_, i) : 0;
-            const QString textB = haveB ? QStringLiteral("%1%").arg(vb) : QStringLiteral("—");
-            const QString styleB = haveB ? QString("color: %1;").arg(vb > 0 ? QStringLiteral("#C4162A") : green) : QString();
+            const int vb = haveTelemetryB_ && lastDamageB_ ? damageValue(*lastDamageB_, i) : -1;
+            const QString textB = vb >= 0 ? QStringLiteral("%1%").arg(vb) : QStringLiteral("—");
+            const QString styleB = vb >= 0 ? QString("color: %1;").arg(vb > 0 ? QStringLiteral("#C4162A") : green) : QString();
             if (b->text() != textB) b->setText(textB);
             if (b->styleSheet() != styleB) b->setStyleSheet(styleB);
         }
         if (QLabel* st = dmgStatus_[i]) {
-            const QString status = !connected ? QStringLiteral("—")
+            const QString status = !known ? QStringLiteral("—")
                 : v == 0 ? QStringLiteral("Clean") : v > 20 ? QStringLiteral("Critical")
                 : QStringLiteral("Minor");
-            const QString statusStyle = connected && v > 0 ? QString("color: %1;").arg(color) : QString();
+            const QString statusStyle = known && v > 0 ? QString("color: %1;").arg(color) : QString();
             if (st->text() != status) st->setText(status);
             if (st->styleSheet() != statusStyle) st->setStyleSheet(statusStyle);
         }
@@ -1269,11 +1261,16 @@ void OverviewPage::setSecondaryCardsShown(bool on) {
     flushPending();
 }
 
+void OverviewPage::setSecondaryTableSource(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA) {
+    if (tyreCards_) tyreCards_->setSecondarySource(model, std::move(bTimeForA));
+}
+
 void OverviewPage::setSecondaryRows(const TelemetryRow* telemetry, const StatusRow* status,
                                     const LapRow* lap, const DamageRow* damage) {
     if (!secondaryCards_) return;
     if (telemetry) {
-        cacheB_.speed = (float)telemetry->speed_kph;
+        cacheB_.speed = telemetry->speed_kph == kPlaybackMissingInt
+            ? std::numeric_limits<float>::quiet_NaN() : (float)telemetry->speed_kph;
         cacheB_.rpm = telemetry->rpm;
         cacheB_.gear = telemetry->gear;
         cacheB_.throttle = telemetry->throttle;

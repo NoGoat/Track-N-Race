@@ -106,6 +106,8 @@ add_library(tnrp STATIC
     src/DriverLapHistory.cpp
     src/LapMeasures.cpp
     src/MergedLapTimeline.cpp
+    src/LapTracker.cpp
+    src/RecordStream.cpp
     src/RecordingNames.cpp
     src/RecordingDiscard.cpp
     src/SecondaryStream.cpp
@@ -261,6 +263,15 @@ if(TNRP_BUILD_TESTS)
     add_executable(recording_names tests/RecordingNames.cpp)
     target_link_libraries(recording_names PRIVATE tnrp)
     add_test(NAME recording_names COMMAND recording_names)
+    add_executable(v6_patches tests/V6Patches.cpp)
+    target_link_libraries(v6_patches PRIVATE tnrp)
+    add_test(NAME v6_patches COMMAND v6_patches)
+    add_executable(records tests/Records.cpp)
+    target_link_libraries(records PRIVATE tnrp)
+    add_test(NAME records COMMAND records)
+    add_executable(lap_tracker tests/LapTracker.cpp)
+    target_link_libraries(lap_tracker PRIVATE tnrp)
+    add_test(NAME lap_tracker COMMAND lap_tracker)
 endif()
 
 # Offline length-prefixed UDP capture converter. Kept out of the default build;

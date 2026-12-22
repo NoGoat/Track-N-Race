@@ -61,6 +61,11 @@ internal class LiveLapTrack(val lapNumber: Int, val startTime: Double) {
         size++
     }
 
+    /** Drops the samples after [sessionTime]: a flashback rewound past them. */
+    fun truncateAfter(sessionTime: Double) {
+        while (size > 0 && times[size - 1] > sessionTime) size--
+    }
+
     /** Lap distance at [sessionTime], interpolated; clamped to the samples held. */
     fun distanceAt(sessionTime: Double): Float {
         if (size == 0) return Float.NaN

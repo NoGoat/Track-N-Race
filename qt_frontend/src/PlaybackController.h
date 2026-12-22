@@ -65,7 +65,6 @@ public:
                                 int lapNum, uint32_t rowTypeMask);
     void selectPlaybackDriver(int driverIndex, bool useRecordedRows);
     void setFocusDriver(int driverIndex);
-    void rebuildCurrentCursor();
     void setEngine(tnrp::Engine* engine);
     void quiesce();
     void shutdown();

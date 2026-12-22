@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QPointer>
 #include <QSettings>
+#include <QVector>
 #include <QWidget>
 
 #include <optional>
@@ -67,10 +69,18 @@ public:
     // smaller under A's. Takes ownership; nullptr removes (and deletes) it.
     void setSecondaryPage(TrendsPage* page);
     TrendsPage* secondaryPage() const { return secondary_; }
+    // Side-by-side off (Charts 1): file B's page, kept hidden and fed as
+    // usual. This page draws B's values dimmed behind its own on the same
+    // charts, named by `label` (B's date), and its cards show B's value a size
+    // smaller under A's. Takes ownership; nullptr removes (and deletes) it.
+    void setBackgroundPage(TrendsPage* page, const QString& label);
+    TrendsPage* backgroundPage() const { return background_; }
 
 signals:
     // The card values changed (refreshCards ran).
     void cardsChanged();
+    // Rows this page draws changed; a page drawing it in the background redraws.
+    void sourceChanged();
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -88,6 +98,17 @@ private:
                       const QHash<int, TrendLapMeasure>& measures);
     // Copies file B's card values under A's.
     void copySecondaryCards();
+    // What the cards and charts read: the streamed driver's lap starts, lap
+    // history and per-lap measures.
+    struct Source {
+        QVector<TrendLapBoundary> boundaries;
+        QVector<tnrp::SessionHistoryLap> allLaps;
+        QVector<tnrp::SessionHistoryLap> stintLaps;
+        int stintStart = 1;
+        bool haveHistory = false;
+        QHash<int, TrendLapMeasure> measures;
+    };
+    Source source() const;
 
     QPointer<SessionModel> model_;
     QSettings settings_{ "TrackNRace", "NativeRecorder" };
@@ -115,6 +136,8 @@ private:
     QHBoxLayout* chartsRow_ = nullptr;      // A's charts, then B's page while a second file is open
     QFrame* secondaryDivider_ = nullptr;
     QPointer<TrendsPage> secondary_;        // file B's page (its cards hidden)
+    QPointer<TrendsPage> background_;       // file B's hidden page, drawn behind A's
+    QString backgroundLabel_;
     bool embedded_ = false;                 // this is file B's page, inside A's
     QWidget* chartsArea_ = nullptr;
     // Separate layout

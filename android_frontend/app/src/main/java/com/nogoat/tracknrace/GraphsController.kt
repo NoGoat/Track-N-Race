@@ -361,7 +361,7 @@ internal class GraphsController(
         return when (window) {
             GraphWindow.PREVIOUS -> (currentLap(family) - 1).coerceAtLeast(0)
             GraphWindow.FASTEST ->
-                if (playback) store.playbackCatalog.fastestLap else history(family).fastestLiveLap()
+                if (playback) store.playbackCatalog.fastestLap else store.liveFastestLap
             GraphWindow.SELECTED -> referenceLaps[chartId] ?: globalLap()
             else -> 0
         }

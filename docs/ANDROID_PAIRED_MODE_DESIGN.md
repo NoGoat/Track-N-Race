@@ -659,7 +659,7 @@ Normal stream rows may be buffered behind a short installation barrier so the
 history and current snapshot become visible atomically, but every buffer remains
 bounded.
 
-### 10.4.1 Pair Protocol v2: V6 field requirements and patch rows
+### 10.4.1 Pair Protocol v2: V6 field requirements and records
 
 `pairProtocol` is now `2`. Android was pre-release, so a v1 phone is refused at
 the handshake rather than kept working; there is no v1 fallback. Two things
@@ -691,14 +691,16 @@ UI's own request before configuring the reader. Rules:
   server's own latest-row cache cannot provide one during sparse V6 playback,
   where it only holds the most recent single-field patch.
 
-**Playback rows are patches.** While a V6 recording plays (and always for the
-selected driver's rows), a row carries only the fields that were sampled and is
-tagged `"_v6_type"`. An absent field means unchanged, never zero. Restricted
-data is the explicit `{"available":false}`. All-car rows (`timing`,
-`all_status`) name one car per patch. Hot telemetry in V6 playback is JSON, not
-the packed binary batch, so a client must merge it. Live rows are still complete.
-`player_idx` on a projected row is the selected driver, and a `tyre_sets` row
-carries that driver as `car_idx`.
+**Streamed families are records (binary rows version 3).** The engine merges
+V6 patches itself; live and in playback of every TNRD version, telemetry,
+status, damage, lap, timing, all_status, motion, motion_ex and positions reach
+the phone as binary records (tag 6, tnrp/BinaryRows.h): one car's whole state of
+one family, with an f32 per present field. An absent field is one the source
+does not have or has withdrawn (restricted data), never "unchanged". A per-car
+record without values removes that car; the seed records of one batch restate
+every car of their family. The phone reads the field names from
+`nativeRecordSchemaJson`. A `tyre_sets` row is still JSON and carries the
+selected driver as `car_idx`.
 
 ### 10.4.2 Telemetry restriction
 

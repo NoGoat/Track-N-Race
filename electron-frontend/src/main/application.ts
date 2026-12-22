@@ -54,6 +54,7 @@ import {
   analysisSetStreaming,
   analysisSetLapHistoryCar,
   analysisSetFocusDriver,
+  analysisSetRowMask,
   playerSetMergedTimeline,
   analysisGetLapDataJson,
   mergedLapTimelineJson,
@@ -63,6 +64,7 @@ import {
   setOnPlaybackState,
   getActiveFilePath,
   sweepTempFiles,
+  recordSchemaJson,
   getPendingRecordingChoices,
   resolveRecordingChoice,
   getTrackMapSettings,
@@ -374,6 +376,14 @@ ipcMain.handle('player:load', async (_event, filePath: string) => {
 // hidden/minimized/occluded (playback/recording keep running); resume on
 // refocus. Prevents a background-throttled renderer from buffering an IPC
 // backlog that janks badly when brought back to focus.
+ipcMain.on('telemetry:record-schema', (event) => {
+  try {
+    event.returnValue = recordSchemaJson()
+  } catch (error) {
+    console.error('[records] schema unavailable:', error)
+    event.returnValue = ''
+  }
+})
 ipcMain.on('page-visibility', (_e, visible: boolean) => setRendererVisible(visible))
 ipcMain.on('player:play', () => playerPlay())
 ipcMain.on('player:pause', () => playerPause())
@@ -417,6 +427,7 @@ ipcMain.on('analysis:set-streaming', (_event, enabled: boolean, driverIndex: num
   analysisSetStreaming(enabled === true, driverIndex, longMask, longSeconds))
 ipcMain.on('analysis:lap-history-car', (_event, carIdx: number) => analysisSetLapHistoryCar(carIdx))
 ipcMain.on('analysis:set-focus-driver', (_event, driverIndex: number) => analysisSetFocusDriver(driverIndex))
+ipcMain.on('analysis:set-row-mask', (_event, rowMask: number) => analysisSetRowMask(rowMask))
 ipcMain.on('player:set-merged-timeline', (_event, inputJson: string | null) => playerSetMergedTimeline(inputJson))
 ipcMain.handle('analysis:get-lap-data-json', (
   _event, lapNum: number, rowTypeMask: number | undefined,

@@ -58,6 +58,14 @@ static constexpr uint32_t kRaceEventRowBit = 1u << 6;
 // Sparse state families: a chart reads their value at a lap or window start
 // from the newest row before it, so a restore range must carry that row.
 static constexpr uint32_t kRestoreSeedRowMask = (1u << 2) | (1u << 3);
+// Every family that travels as records. A host dropped records while hidden,
+// and a car's record only goes out when the car changes, so a restore
+// restates them all.
+static constexpr uint32_t kRecordRowMask = [] {
+    uint32_t mask = 0;
+    for (const uint8_t rowType : bin::kRecordRowTypes) mask |= 1u << rowType;
+    return mask;
+}();
 static constexpr std::chrono::milliseconds kStrategyPublishInterval{100};
 
 static uint64_t steadyClockMilliseconds() {
@@ -281,8 +289,20 @@ Engine::~Engine() {
 }
 
 void Engine::emitRow(const std::string& json) {
+    const uint8_t type = rowTypeOf(json);
+    if (RecordStream::isRecordRow(type)) {
+        std::vector<uint8_t> records;
+        {
+            std::lock_guard<std::mutex> lk(recordsMutex_);
+            records_.addJson(json);
+            records_.take(records);
+        }
+        emitRecords(records);
+        return;
+    }
+    if (json.starts_with("{\"type\":\"timeline_reset\"")) clearRecords();
     const uint16_t format = emittedFormat_.load(std::memory_order_acquire);
-    if (format != 0 && rowTypeOf(json) == 8) {
+    if (format != 0 && type == 8) {
         const auto overrides = std::atomic_load_explicit(
             &teamColorOverrides_, std::memory_order_acquire);
         const std::string resolved = applyTeamColorsToParticipantsJson(
@@ -299,24 +319,93 @@ void Engine::emitRows(const std::vector<std::string>& rows) {
     if (rows.empty()) return;
     std::vector<std::string> resolvedRows;
     resolvedRows.reserve(rows.size());
+    std::vector<uint8_t> records;
     const uint16_t format = emittedFormat_.load(std::memory_order_acquire);
     const auto overrides = std::atomic_load_explicit(
         &teamColorOverrides_, std::memory_order_acquire);
-    for (const auto& row : rows) {
-        if (format != 0 && rowTypeOf(row) == 8) {
-            resolvedRows.push_back(applyTeamColorsToParticipantsJson(
-                row, format, overrides ? *overrides : TeamColorOverrides{}));
-        } else {
-            resolvedRows.push_back(row);
+    {
+        std::lock_guard<std::mutex> lk(recordsMutex_);
+        for (const auto& row : rows) {
+            const uint8_t type = rowTypeOf(row);
+            if (RecordStream::isRecordRow(type)) {
+                records_.addJson(row);
+                continue;
+            }
+            if (row.starts_with("{\"type\":\"timeline_reset\"")) records_.clear();
+            if (format != 0 && type == 8) {
+                resolvedRows.push_back(applyTeamColorsToParticipantsJson(
+                    row, format, overrides ? *overrides : TeamColorOverrides{}));
+            } else {
+                resolvedRows.push_back(row);
+            }
         }
-        pairServer_.publishRow(resolvedRows.back());
+        records_.take(records);
     }
-    if (sink_) sink_->onRows(resolvedRows);
+    for (const auto& row : resolvedRows) pairServer_.publishRow(row);
+    if (sink_ && !resolvedRows.empty()) sink_->onRows(resolvedRows);
+    emitRecords(records);
 }
 
 void Engine::emitBinary(const uint8_t* data, size_t length) {
-    pairServer_.publishBinary(data, length);
-    if (sink_) sink_->onBinary(data, length);
+    std::vector<uint8_t> records;
+    {
+        std::lock_guard<std::mutex> lk(recordsMutex_);
+        records_.addBinary(data, length);
+        records_.take(records);
+    }
+    emitRecords(records);
+}
+
+void Engine::emitRecords(const std::vector<uint8_t>& records) {
+    if (records.empty()) return;
+    pairServer_.publishBinary(records.data(), records.size());
+    if (sink_) sink_->onBinary(records.data(), records.size());
+}
+
+void Engine::clearRecords() {
+    std::lock_guard<std::mutex> lk(recordsMutex_);
+    records_.clear();
+}
+
+void Engine::restateRecords(uint32_t rowMask, float time) {
+    std::vector<uint8_t> records;
+    {
+        std::lock_guard<std::mutex> lk(recordsMutex_);
+        records_.restate(rowMask, time);
+        records_.take(records);
+    }
+    emitRecords(records);
+}
+
+void Engine::trackLiveLapsLocked(uint8_t type, const std::string& row, float rowTime,
+                                 std::vector<std::string>& out) {
+    constexpr double kMissing = std::numeric_limits<double>::quiet_NaN();
+    const auto optionalInt = [&](std::string_view key) -> std::optional<int> {
+        const double value = scanJsonNumber(row, key, kMissing);
+        if (!std::isfinite(value)) return std::nullopt;
+        return static_cast<int>(value);
+    };
+    if (type == 5) {
+        if (const auto sessionType = optionalInt("\"session_type\":"))
+            liveLaps_.setSessionType(*sessionType);
+        const double trackLength = scanJsonNumber(row, "\"track_length_m\":", kMissing);
+        if (std::isfinite(trackLength)) liveLaps_.setTrackLength(static_cast<float>(trackLength));
+        return;
+    }
+    if (type == 2) {
+        const double fuel = scanJsonNumber(row, "\"fuel_kg\":", kMissing);
+        if (liveLaps_.onStatus(rowTime, optionalInt("\"tyre_compound\":"),
+                               optionalInt("\"visual_compound\":"),
+                               optionalInt("\"tyre_age_laps\":"),
+                               std::isfinite(fuel) ? std::optional<double>(fuel) : std::nullopt))
+            liveLapStateDirty_ = true;
+        return;
+    }
+    if (type != 4) return;
+    LapRow lap;
+    if (glz::read<glz::opts{.error_on_unknown_keys = false}>(lap, row)) return;
+    if (liveLaps_.onLap(lap)) liveLapStateDirty_ = true;
+    out.push_back(liveLaps_.deltaJson(rowTime));
 }
 
 bool Engine::pairStart(std::string* errorOut) {
@@ -408,6 +497,13 @@ void Engine::rewindLiveTimeline(float sessionTime, uint16_t format) {
     liveLapNum_ = liveLapStarts_.empty() ? 0 : liveLapStarts_.rbegin()->first;
     liveLapStart_ = liveLapStarts_.empty() ? 0.0f : liveLapStarts_.rbegin()->second;
     liveLapMeasures_.rewind(sessionTime);
+    if (liveLaps_.rewind(sessionTime)) liveLapStateDirty_ = true;
+    {
+        char row[96];
+        std::snprintf(row, sizeof(row), "{\"type\":\"truncate_after\",\"session_time\":%.9g}",
+                      static_cast<double>(sessionTime));
+        emitRow(row);
+    }
     liveSessionTime_ = sessionTime;
     for (float& retirementTime : liveRetirementTimes_)
         if (retirementTime > sessionTime)
@@ -421,6 +517,9 @@ void Engine::resetLiveSessionHistoryLocked() {
     if (liveV6_) liveV6_->invalidateReads();
     liveLapStarts_.clear();
     liveLapMeasures_.clear();
+    liveLaps_.reset();
+    liveLapStateDirty_ = true;
+    clearRecords();
     liveRetirementTimes_.fill(std::numeric_limits<float>::infinity());
     liveSessionTime_ = 0.0f;
     liveLapStart_ = 0.0f;
@@ -756,12 +855,6 @@ void Engine::stopStrategyThread() {
     }
     strategyWorkCv_.notify_all();
     if (strategyThread_.joinable()) strategyThread_.join();
-}
-
-void Engine::ingestStrategyRow(const std::string& json) {
-    const uint8_t type = rowTypeOf(json);
-    if (!(kStrategyDependencyMask & (1u << type))) return;
-    strategy_.ingestJson(json);
 }
 
 void Engine::emitStrategy(bool force) {
@@ -1112,6 +1205,8 @@ void Engine::onDatagram(const uint8_t* data, int length) {
     // forward subscribed families. Recording above remains completely unmasked.
     bool strategyInput = false;
     std::vector<LiveJsonHistoryRow> strategyRows;
+    std::vector<std::string> outRows;
+    std::vector<std::string> lapRows;
     bool lapHistoryChanged = false;
     if (r.format != 0 && r.sessionUid != liveLapHistorySessionUid_) {
         liveLapHistoryRows_ = {};
@@ -1141,6 +1236,7 @@ void Engine::onDatagram(const uint8_t* data, int length) {
         } else if (type == 7) {
             trackMapTracker_->noteLiveTiming(row);
         }
+        if (type == 2 || type == 4 || type == 5) trackLiveLapsLocked(type, row, rowTime, lapRows);
         if (type == 2 || type == 4) {
             const int car = static_cast<int>(scanJsonNumber(row, "\"player_idx\":", -1.0));
             constexpr double kMissing = std::numeric_limits<double>::quiet_NaN();
@@ -1193,15 +1289,22 @@ void Engine::onDatagram(const uint8_t* data, int length) {
             out = &stamped;
         }
         if (type < liveLatestRows_.size()) liveLatestRows_[type] = *out;
-        if (r.rewindSessionTime || type == 0 || (consumerRowMask_ & (1u << type))) emitRow(*out);
+        if (r.rewindSessionTime || type == 0 || (consumerRowMask_ & (1u << type)))
+            outRows.push_back(*out);
     }
+    if (liveLapStateDirty_) {
+        liveLapStateDirty_ = false;
+        outRows.push_back(liveLaps_.stateJson(liveSessionTime_));
+    }
+    for (auto& row : lapRows) outRows.push_back(std::move(row));
     if (lapHistoryChanged && lapHistoryCar_ >= 0) {
-        if (std::string row = lapHistoryRowLocked(false); !row.empty()) emitRow(row);
+        if (std::string row = lapHistoryRowLocked(false); !row.empty()) outRows.push_back(std::move(row));
     }
     if (liveLapMeasures_.revision() != sentLiveLapMeasuresRevision_ ||
         hasMguh(parser_.displayFormat()) != sentLiveLapMeasuresMguh_) {
-        if (std::string row = lapMeasuresRowLocked(false); !row.empty()) emitRow(row);
+        if (std::string row = lapMeasuresRowLocked(false); !row.empty()) outRows.push_back(std::move(row));
     }
+    emitRows(outRows);
     if (strategyInput) {
         enqueueLiveStrategyWork({StrategyWorkKind::Update, liveStrategyGeneration_,
                                  liveStrategyFormat_, config_.strategyMinimumStops, false,
@@ -1837,6 +1940,7 @@ bool Engine::playerLoad(const std::string& path, std::string* errorOut) {
     PlaybackLoadedRow loaded;
     loaded.ok = ok;
     if (ok) loaded.header = header;
+    clearRecords();
     emitRow(writeJsonNullable(loaded));
     if (ok) {
         if (!statusMsg.empty()) emitRow(statusMsg);
@@ -2081,11 +2185,13 @@ void Engine::playerSeek(float pct, bool allHistory, uint64_t requestId,
         std::vector<std::string> panelRows;
         panelRows.reserve(panels.size());
         for (const auto& [tid, line] : panels) panelRows.push_back(line);
+        clearRecords();
         emitRows(panelRows);
     } else {
         PlaybackSeekFlushRow flush;
         flush.currentLapStart = lapStart;
         flush.lapNum          = lapNum;
+        clearRecords();
         emitRow(writeJson(flush));
         for (const auto& s : state) emitRow(s);
         for (const auto& [_, line] : panels) emitRow(line);
@@ -2136,6 +2242,7 @@ void Engine::playerSetDriver(int driverIndex, bool useRecordedRows) {
     std::vector<std::string> panelRows;
     panelRows.reserve(panels.size());
     for (const auto& panel : panels) panelRows.push_back(panel.second);
+    clearRecords();
     emitRows(panelRows);
 }
 
@@ -2430,6 +2537,7 @@ void Engine::playerClose() {
     std::fprintf(stderr, "[close-trace] playback thread stopped; waiting for engine mutex\n");
     std::fflush(stderr);
     std::string liveStatus;
+    std::string liveLapState;
     {
         std::lock_guard<std::mutex> lk(mutex_);
         std::fprintf(stderr, "[close-trace] engine mutex acquired; closing reader\n");
@@ -2460,10 +2568,13 @@ void Engine::playerClose() {
                                  liveStrategyGeneration_, liveStrategyFormat_,
                                  config_.strategyMinimumStops, false, {}});
         lastStrategyJson_.clear();
+        liveLapState = liveLaps_.stateJson(liveSessionTime_);
     }
     requirementsCv_.notify_all();
+    clearRecords();
     emitRow(writeJson(TypeOnlyRow{"playback_close"}));
     if (!liveStatus.empty()) emitRow(liveStatus);
+    if (!liveLapState.empty()) emitRow(liveLapState);
     trackMapTracker_->noteLive();
     std::fprintf(stderr, "[close-trace] Engine::playerClose complete\n");
     std::fflush(stderr);
@@ -2524,6 +2635,7 @@ std::vector<std::string> Engine::hostLatestRowsLocked() {
         for (size_t type = 1; type < liveLatestRows_.size(); ++type)
             if ((mask & (1u << type)) && !liveLatestRows_[type].empty())
                 rows.push_back(liveLatestRows_[type]);
+        rows.push_back(liveLaps_.stateJson(liveSessionTime_));
     }
     return rows;
 }
@@ -2616,11 +2728,13 @@ void Engine::issueLiveRestoreLocked() {
     liveV6_->requestHistory(request,
         [this, sink, generation, info](detail::LiveV6History history) mutable {
             std::vector<std::string> latestRows;
+            float restateTime = 0.0f;
             {
                 std::lock_guard<std::mutex> lk(mutex_);
                 if (generation != restoreGeneration_ || !restorePending_) return;
                 restorePending_ = false;
                 latestRows = hostLatestRowsLocked();
+                restateTime = liveSessionTime_;
             }
             if (!sink) return;
             const size_t binarySize = history.columnar ? history.columnar->size() : 0;
@@ -2629,6 +2743,7 @@ void Engine::issueLiveRestoreLocked() {
             // After the flush: a session-changed restore resets the host, and
             // these rows must land on the new session, not be wiped by it.
             emitRows(latestRows);
+            restateRecords(kRecordRowMask, restateTime);
         },
         // A rewind or new session replaced the timeline while the worker was
         // gathering; rewinds have already moved pendingRestoreFrom_ back.
@@ -2645,6 +2760,7 @@ void Engine::runPlaybackRestore(float restoreFrom) {
     bool columnarHistory = false;
     Sink::RestoreFlushInfo info;
     std::vector<std::string> latestRows;
+    float restateTime = 0.0f;
     {
         std::unique_lock<std::mutex> lk(mutex_);
         requirementsCv_.wait(lk, [this] {
@@ -2700,6 +2816,7 @@ void Engine::runPlaybackRestore(float restoreFrom) {
             }
         }
         latestRows = hostLatestRowsLocked();
+        restateTime = target;
     }
     if (columnarHistory) {
         // A driver change or close abandons the read via the epoch.
@@ -2712,6 +2829,7 @@ void Engine::runPlaybackRestore(float restoreFrom) {
     if (sink_) sink_->onRestoreFlush(std::move(flush.binaryStore), flush.binaryBegin,
                                      flush.binaryEnd, std::move(flush.coldJson), info);
     emitRows(latestRows);
+    restateRecords(kRecordRowMask, restateTime);
 }
 
 void Engine::stopPlaybackThread() {
@@ -2780,6 +2898,9 @@ void Engine::playbackLoop() {
     // Reused across ticks to avoid a per-tick allocation churn in binary mode.
     std::string          jsonBatch;
     std::vector<uint8_t> binBatch;
+    std::vector<uint8_t> records;
+    std::vector<std::string> otherRows;
+    std::vector<std::string> strategyRows;
 
     while (playRun_.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -2790,12 +2911,14 @@ void Engine::playbackLoop() {
         std::vector<std::string> batch;
         jsonBatch.clear();
         binBatch.clear();
+        records.clear();
+        otherRows.clear();
+        strategyRows.clear();
         std::string strategyMsg;
         std::string restrictionMsg;
         std::string fastestLapMsg;
         std::string lapHistoryMsg;
         std::string lapMeasuresMsg;
-        uint32_t emitMask = 0;
         uint64_t tickSeekRequestId = 0;
         bool finished = false;
         {
@@ -2844,11 +2967,13 @@ void Engine::playbackLoop() {
                 uint32_t seen = 0;
                 reader_.pullUntilSplit(atEnd ? INFINITY : currentTime_,
                                        jsonBatch, binBatch, seen, &dupCache_);
-                // Re-emit the sparse panel rows that delivered nothing this
-                // tick, session_time moved to the playhead (only on ticks that
-                // delivered something — a fully idle tick stays silent).
+                // Re-emit the session row when it delivered nothing this tick,
+                // session_time moved to the playhead (only on ticks that
+                // delivered something — a fully idle tick stays silent). The
+                // record families need no repeat: hosts hold their state.
                 if (seen != 0) {
                     for (uint8_t tid : kDupTypeIds) {
+                        if (RecordStream::isRecordRow(tid)) continue;
                         if (!(consumerRowMask_ & (1u << tid))) continue;
                         if ((seen & (1u << tid)) || dupCache_[tid].empty()) continue;
                         std::string dup = dupCache_[tid];
@@ -2863,40 +2988,46 @@ void Engine::playbackLoop() {
                 batch = reader_.pullUntil(currentTime_);
             }
 
+            // Sampled rows become records; the strategy calculation reads the
+            // complete rows of the merged state, never a sparse sample.
+            {
+                std::lock_guard<std::mutex> rl(recordsMutex_);
+                records_.addBinary(binBatch.data(), binBatch.size());
+                const auto sort = [&](std::string_view row) {
+                    const uint8_t type = rowTypeOf(row);
+                    if (RecordStream::isRecordRow(type)) {
+                        records_.addJson(row);
+                        return;
+                    }
+                    if (type != 0 && (kStrategyDependencyMask & (1u << type)))
+                        strategyRows.emplace_back(row);
+                    if (type == 0 || (consumerRowMask_ & (1u << type)))
+                        otherRows.emplace_back(row);
+                };
+                for (const auto& row : batch) sort(row);
+                size_t start = 0;
+                while (start < jsonBatch.size()) {
+                    size_t nl = jsonBatch.find('\n', start);
+                    if (nl == std::string::npos) nl = jsonBatch.size();
+                    if (nl > start) sort(std::string_view(jsonBatch.data() + start, nl - start));
+                    start = nl + 1;
+                }
+                records_.take(records, consumerRowMask_);
+                records_.takeCompleteRows(kStrategyDependencyMask, strategyRows);
+            }
+
             // While an asynchronous seek reconstruction is running, retain its
             // subsequent dependency rows instead of applying them to the stale
             // pre-seek reducer. The worker folds this catch-up tail into its
             // result atomically before committing it.
             bool strategyUpdated = false;
-            for (const auto& row : batch) {
-                const uint8_t type = rowTypeOf(row);
-                if (kStrategyDependencyMask & (1u << type)) {
-                    if (playbackStrategyPending_)
-                        playbackStrategyPendingRows_.push_back(row);
-                    else {
-                        ingestStrategyRow(row);
-                        strategyUpdated = true;
-                    }
+            for (auto& row : strategyRows) {
+                if (playbackStrategyPending_) {
+                    playbackStrategyPendingRows_.push_back(std::move(row));
+                } else {
+                    strategy_.ingestJson(row);
+                    strategyUpdated = true;
                 }
-            }
-            size_t strategyStart = 0;
-            while (strategyStart < jsonBatch.size()) {
-                size_t nl = jsonBatch.find('\n', strategyStart);
-                if (nl == std::string::npos) nl = jsonBatch.size();
-                if (nl > strategyStart) {
-                    std::string_view row(jsonBatch.data() + strategyStart,
-                                         nl - strategyStart);
-                    const uint8_t type = rowTypeOf(row);
-                    if (kStrategyDependencyMask & (1u << type)) {
-                        if (playbackStrategyPending_)
-                            playbackStrategyPendingRows_.emplace_back(row);
-                        else {
-                            strategy_.ingestJson(row);
-                            strategyUpdated = true;
-                        }
-                    }
-                }
-                strategyStart = nl + 1;
             }
             if (strategyUpdated) {
                 std::string row = strategy_.snapshotJson();
@@ -2905,7 +3036,6 @@ void Engine::playbackLoop() {
                     strategyMsg = row;
                 lastStrategyJson_ = std::move(row);
             }
-            emitMask = consumerRowMask_;
             fastestLapMsg = playbackFastestLapRowLocked(false);
             if (lapHistoryCar_ >= 0 && currentTime_ >= nextLapHistoryCheck_) {
                 lapHistoryMsg = lapHistoryRowLocked(false);
@@ -2926,33 +3056,13 @@ void Engine::playbackLoop() {
         // from here on. Drop the old batch and let its seek flush replace it.
         if (latestSeekRequestId_.load(std::memory_order_acquire) != tickSeekRequestId)
             continue;
-        std::vector<std::string> outputRows;
-        outputRows.reserve(batch.size());
-        for (const auto& row : batch) {
-            const uint8_t type = rowTypeOf(row);
-            if (type == 0 || (emitMask & (1u << type))) outputRows.push_back(row);
-        }
-        if (!jsonBatch.empty()) {
-            size_t start = 0;
-            while (start < jsonBatch.size()) {
-                size_t nl = jsonBatch.find('\n', start);
-                if (nl == std::string::npos) nl = jsonBatch.size();
-                if (nl > start) {
-                    std::string row = jsonBatch.substr(start, nl - start);
-                    const uint8_t type = rowTypeOf(row);
-                    if (type == 0 || (emitMask & (1u << type)))
-                        outputRows.push_back(std::move(row));
-                }
-                start = nl + 1;
-            }
-        }
-        emitRows(outputRows);
+        emitRows(otherRows);
+        emitRecords(records);
         if (!restrictionMsg.empty()) emitRow(restrictionMsg);
         if (!fastestLapMsg.empty()) emitRow(fastestLapMsg);
         if (!lapHistoryMsg.empty()) emitRow(lapHistoryMsg);
         if (!lapMeasuresMsg.empty()) emitRow(lapMeasuresMsg);
         if (!strategyMsg.empty()) emitRow(strategyMsg);
-        if (!binBatch.empty()) emitBinary(binBatch.data(), binBatch.size());
         emitPlaybackState();
         if (finished) emitRow(writeJson(TypeOnlyRow{"playback_finished"}));
     }

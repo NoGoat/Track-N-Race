@@ -291,9 +291,9 @@ export function ChartCoordinatesProvider({ mode, referenceLapNum, rowTypeMask, s
       sectorSplitsByNumber.set(split.afterSector, split)
     }
   }
-  // Live: once a completed lap has fixed a boundary, keep it for the whole
-  // session. The per-lap discovery above only fills sectors not yet learned,
-  // so a new lap no longer starts with the boundaries missing or shifted.
+  // Live: the engine's sector ends, fixed by the first completed lap that
+  // crossed them, hold for the whole session. The per-lap discovery above only
+  // fills sectors not yet learned, so a new lap starts with them in place.
   if (sectorBoundaryMode && !isPlayback) {
     for (const split of liveSectorSplits) sectorSplitsByNumber.set(split.afterSector, split)
   }

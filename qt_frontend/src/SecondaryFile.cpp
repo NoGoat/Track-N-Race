@@ -49,6 +49,7 @@ void SecondaryFile::open(const QString& path) {
 void SecondaryFile::onCatalog(const std::shared_ptr<AnalysisFileCatalog>& catalog) {
     loading_ = false;
     if (primaryTrackId_ >= 0 && catalog->trackId >= 0 && catalog->trackId != primaryTrackId_) {
+        emit stateChanged();   // the read is done; the question is the user's
         QMessageBox warning(QMessageBox::Warning, QStringLiteral("Different Circuit"),
                             QStringLiteral("The second recording was made on a different circuit."),
                             QMessageBox::NoButton, dialogParent_);

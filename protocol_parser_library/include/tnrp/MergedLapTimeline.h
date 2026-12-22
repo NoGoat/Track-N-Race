@@ -22,6 +22,11 @@
 //     timeline is the leader's laps; the other file plays its laps with the
 //     same numbers and holds through the rest.
 //
+// With `aDrives` (file B drawn behind A on the same charts, Side-by-side Charts
+// off), A sets the pace wherever A plays: a merged lap lasts as long as A's,
+// laps only B has are left out, and B's lap is cut at A's line when it is the
+// longer one. A file that never plays (compare_only) is unaffected.
+//
 // Every frontend builds the same table here and then only does arithmetic on
 // it: a merged time falls in one segment, and each file's position is its span
 // start plus the offset into the segment, held at the span's end.
@@ -83,7 +88,8 @@ struct MergedLapTimelineRow {
     std::vector<MergedSegment> segments;
 };
 
-MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const TimelineFile& b);
+MergedLapTimelineRow buildMergedLapTimeline(const TimelineFile& a, const TimelineFile& b,
+                                           bool aDrives = false);
 
 // One file's position at a merged time: inside its span it plays; after its
 // span (or in a segment it has no part in) it holds the last frame it showed.
@@ -115,7 +121,8 @@ std::optional<double> mergedTimeForB(const MergedLapTimelineRow& timeline, float
 // malformed input or when the two files share no timeline.
 std::optional<MergedLapTimelineRow> mergedLapTimelineFromInput(const std::string& inputJson);
 
-// JSON in ({"a":TimelineFile,"b":TimelineFile}), JSON out (MergedLapTimelineRow):
+// JSON in ({"a":TimelineFile,"b":TimelineFile,"a_drives":bool}, a_drives
+// optional), JSON out (MergedLapTimelineRow):
 // the form hosts without the C++ types call. Empty on malformed input.
 std::string mergedLapTimelineJson(const std::string& inputJson);
 

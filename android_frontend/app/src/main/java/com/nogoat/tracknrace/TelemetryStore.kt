@@ -14,7 +14,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
-private const val MAX_LIVE_LAP_PROGRESS_SAMPLES = 20_000
 private const val MAX_PLAYBACK_DELTA_CURVES = 8
 
 /** Analysis numbers its desktop requests from here, apart from the dashboard's. */
@@ -24,7 +23,7 @@ internal const val ANALYSIS_REQUEST_BASE = 1L shl 40
 // game's 255 "no such car" marker, e.g. a spectator's player index.
 private const val MAX_CARS = 24
 
-// The row families that arrive as binary records.
+// The row families whose samples the graph tabs take from binary batches.
 private val HOT_ROWS = listOf(RowFamily.TELEMETRY, RowFamily.MOTION, RowFamily.MOTION_EX)
 
 private data class LiveLapSample(
@@ -39,93 +38,6 @@ private data class LiveLapSample(
     val invalid: Boolean,
 )
 
-private val BLANK_LIVE_LAP = LiveLapSample(
-    sessionTime = Double.NaN,
-    lapNumber = 0,
-    lastLapMs = 0,
-    currentLapMs = 0,
-    lapDistanceM = Double.NaN,
-    sector1Ms = 0,
-    sector2Ms = 0,
-    sector = 0,
-    invalid = false,
-)
-
-/** One car's timing fields as a patch row carried them; null means unchanged. */
-private class TimingCarPatch(
-    val index: Int,
-    val position: Int?,
-    val lapNumber: Int?,
-    val currentLapMs: Int?,
-    val lastLapMs: Int?,
-    val gapMs: Int?,
-    val pitStatus: Int?,
-    val lapInvalid: Boolean?,
-    val penaltiesSeconds: Int?,
-    val driveThroughPenalties: Int?,
-    val stopGoPenalties: Int?,
-    val resultStatus: Int?,
-)
-
-private class TyreStatusPatch(
-    val index: Int,
-    val actualCompound: Int?,
-    val visualCompound: Int?,
-    val ageLaps: Int?,
-    /** False when that car's tyre state stopped being readable. */
-    val available: Boolean?,
-)
-
-private fun mergeTimingCars(
-    current: List<TimingCarEntry>,
-    patches: List<TimingCarPatch>,
-): List<TimingCarEntry> {
-    val merged = LinkedHashMap<Int, TimingCarEntry>()
-    for (car in current) merged[car.index] = car
-    for (patch in patches) {
-        val base = merged[patch.index] ?: TimingCarEntry(
-            index = patch.index,
-            position = 0,
-            lapNumber = 0,
-            currentLapMs = 0,
-            lastLapMs = 0,
-            gapMs = 0,
-            pitStatus = 0,
-            lapInvalid = false,
-            penaltiesSeconds = 0,
-            driveThroughPenalties = 0,
-            stopGoPenalties = 0,
-            resultStatus = 0,
-        )
-        merged[patch.index] = base.copy(
-            position = patch.position ?: base.position,
-            lapNumber = patch.lapNumber ?: base.lapNumber,
-            currentLapMs = patch.currentLapMs ?: base.currentLapMs,
-            lastLapMs = patch.lastLapMs ?: base.lastLapMs,
-            gapMs = patch.gapMs ?: base.gapMs,
-            pitStatus = patch.pitStatus ?: base.pitStatus,
-            lapInvalid = patch.lapInvalid ?: base.lapInvalid,
-            penaltiesSeconds = patch.penaltiesSeconds ?: base.penaltiesSeconds,
-            driveThroughPenalties = patch.driveThroughPenalties ?: base.driveThroughPenalties,
-            stopGoPenalties = patch.stopGoPenalties ?: base.stopGoPenalties,
-            resultStatus = patch.resultStatus ?: base.resultStatus,
-        )
-    }
-    return merged.values.toList()
-}
-
-private data class LapProgressSample(
-    val elapsedMs: Int,
-    val distanceM: Double,
-)
-
-private data class CompletedLap(
-    val lapMs: Int,
-    val sector1Ms: Int,
-    val sector2Ms: Int,
-    val progress: List<LapProgressSample>,
-)
-
 private data class PlaybackLapMeta(
     val lapNumber: Int,
     val lapTimeMs: Int,
@@ -133,6 +45,9 @@ private data class PlaybackLapMeta(
     val endSessionTime: Double,
     val tyreCompound: Int,
     val visualCompound: Int,
+    /** Where sectors 1 and 2 end on this lap, in metres; NaN when unknown. */
+    val sector1EndM: Double,
+    val sector2EndM: Double,
 )
 
 private data class DeltaSample(
@@ -179,16 +94,16 @@ internal class TelemetryStore {
 
     // Written by whichever source thread is delivering rows (libtnrp or OkHttp).
     @Volatile private var playerIndex = -1
-    // Merge base for lap rows; main thread only, like the comparison state.
-    private var liveLapState = BLANK_LIVE_LAP
-    private var previousLiveLap: LiveLapSample? = null
-    private var currentLiveLapNumber = 0
-    private val currentLiveProgress = mutableListOf<LapProgressSample>()
-    private var fastestLiveLap: CompletedLap? = null
+    // The per-car tables records build (timing, all_status, positions), kept
+    // across batches; only touched under its own lock.
+    private val records = RecordRowState()
     private var trackLengthM = 0.0
-    // Where sectors 2 and 3 start on this circuit, learnt from the lap rows
-    // as the car crosses each line; NaN until seen. Main thread only.
+    // Where sectors 2 and 3 start on this circuit: live as the engine's lap
+    // tracker states them, in playback from the lap's catalogue entry; NaN
+    // until known. Main thread only.
     private val sectorStartM = doubleArrayOf(0.0, Double.NaN, Double.NaN)
+    // The fastest valid lap's time, live, as the engine's lap tracker states it.
+    private var liveFastestLapMs = 0
     // The next Participants row starts a new roster instead of merging into
     // the current one (a new game session or recording); main thread only.
     private var newParticipantsRoster = true
@@ -216,6 +131,10 @@ internal class TelemetryStore {
 
     /** The streamed driver's ERS and fuel use on each completed lap, by lap, as the engine measured it. */
     var lapMeasures by mutableStateOf<Map<Int, LapMeasure>>(emptyMap())
+        private set
+
+    /** Live: the fastest valid lap, as the engine's lap tracker states it; 0 before one. */
+    var liveFastestLap by mutableIntStateOf(0)
         private set
 
     /** The lap under the desktop's playback cursor, 0 between laps. */
@@ -390,7 +309,9 @@ internal class TelemetryStore {
             motion = listening.any { it.family.row == RowFamily.MOTION },
             motionEx = listening.any { it.family.row == RowFamily.MOTION_EX },
         )
-        val result = BinaryTelemetryDecoder.decodeLatest(bytes, samples)
+        val result = synchronized(records) { BinaryTelemetryDecoder.decodeLatest(bytes, samples, records) }
+        // First, as a row naming a new driver starts the samples over.
+        for (row in result.rows) acceptRow(row)
         if (samples != null) post {
             for (history in listening) {
                 val rows = samples.of(history.family.row) ?: continue
@@ -403,6 +324,11 @@ internal class TelemetryStore {
         if (result.malformed && malformedReported.compareAndSet(false, true)) {
             showMessage("A malformed native telemetry batch was discarded")
         }
+    }
+
+    /** Forgets the per-car tables records built: what follows restates them. */
+    private fun clearRecords() {
+        synchronized(records) { records.clear() }
     }
 
     /**
@@ -430,55 +356,40 @@ internal class TelemetryStore {
         } catch (_: Exception) {
             return
         }
+        acceptRow(row)
+    }
 
+    private fun acceptRow(row: JSONObject) {
         // Most V6 rows name the player's car index; the player-scoped rows the
         // dashboard shows (tyre sets) are matched against it below.
         row.optionalInt("player_idx")?.takeIf { it in 0 until MAX_CARS }?.let { setSelectedDriver(it) }
 
         when (row.optString("type")) {
-            // A V6 recording arrives as one field group per row, so the hot sample
-            // merges them. Live and paired-live telemetry stay on the binary path.
+            // Each row is the whole sample. Records arrive on the binary path;
+            // a seek flush before V6 restates the history as JSON.
             "telemetry" -> {
-                if (row.optionalBoolean("available") == false) {
-                    hot.set(HotTelemetry())
-                    post { historiesByRow.getValue(RowFamily.TELEMETRY).forEach { it.markUnavailable() } }
-                } else {
-                    hot.updateAndGet { it.withPatch(row) }
-                    acceptGraphRow(row, RowFamily.TELEMETRY)
-                }
+                hot.set(hotTelemetryOf(row))
+                acceptGraphRow(row, RowFamily.TELEMETRY)
             }
 
             "lap" -> {
-                val sessionTime = row.optionalDouble("session_time")
-                val lapNumber = row.optionalInt("lap_num")
-                val lastLapMs = row.optionalInt("last_lap_ms")
-                val currentLapMs = row.optionalInt("current_lap_ms")
-                val lapDistanceM = row.optionalDouble("lap_distance_m")
-                val sector1Ms = row.optionalInt("s1_ms")
-                val sector2Ms = row.optionalInt("s2_ms")
-                val sector = row.optionalInt("sector")
-                val invalid = row.optionalBoolean("lap_invalid")
-                val position = row.optionalInt("position")
-                if (lapNumber != null && lapNumber != latestLapNumber) {
-                    latestLapNumber = lapNumber
-                    post { sessionLapNumber = lapNumber }
+                val sample = LiveLapSample(
+                    sessionTime = row.optionalDouble("session_time") ?: Double.NaN,
+                    lapNumber = row.optionalInt("lap_num") ?: 0,
+                    lastLapMs = row.optionalInt("last_lap_ms") ?: 0,
+                    currentLapMs = row.optionalInt("current_lap_ms") ?: 0,
+                    lapDistanceM = row.optionalDouble("lap_distance_m") ?: Double.NaN,
+                    sector1Ms = row.optionalInt("s1_ms") ?: 0,
+                    sector2Ms = row.optionalInt("s2_ms") ?: 0,
+                    sector = row.optionalInt("sector") ?: 0,
+                    invalid = row.optionalBoolean("lap_invalid") ?: false,
+                )
+                val position = row.optionalInt("position") ?: 0
+                if (sample.lapNumber > 0 && sample.lapNumber != latestLapNumber) {
+                    latestLapNumber = sample.lapNumber
+                    post { sessionLapNumber = sample.lapNumber }
                 }
                 post {
-                    // Merge into the last sample: a patch omits what did not change.
-                    val previous = liveLapState
-                    val sample = LiveLapSample(
-                        sessionTime = sessionTime ?: previous.sessionTime,
-                        lapNumber = lapNumber ?: previous.lapNumber,
-                        lastLapMs = lastLapMs ?: previous.lastLapMs,
-                        currentLapMs = currentLapMs ?: previous.currentLapMs,
-                        lapDistanceM = lapDistanceM ?: previous.lapDistanceM,
-                        sector1Ms = sector1Ms ?: previous.sector1Ms,
-                        sector2Ms = sector2Ms ?: previous.sector2Ms,
-                        sector = sector ?: previous.sector,
-                        invalid = invalid ?: previous.invalid,
-                    )
-                    learnSectorStart(previous, sample)
-                    liveLapState = sample
                     for (history in graphHistories.values) {
                         history.acceptLap(
                             sample.sessionTime,
@@ -489,8 +400,15 @@ internal class TelemetryStore {
                             sample.lastLapMs,
                         )
                     }
+                    if (playbackActive) {
+                        playbackLaps.firstOrNull { it.lapNumber == sample.lapNumber }?.let {
+                            sectorStartM[1] = it.sector1EndM
+                            sectorStartM[2] = it.sector2EndM
+                        }
+                        updatePlaybackReference(sample)
+                    }
                     cold = cold.copy(
-                        position = position ?: cold.position,
+                        position = position,
                         lapNumber = sample.lapNumber,
                         currentLapMs = sample.currentLapMs,
                         lastLapMs = sample.lastLapMs,
@@ -498,23 +416,73 @@ internal class TelemetryStore {
                         sector = sample.sector,
                         sectorFraction = sectorFraction(sample),
                     )
-                    if (playbackActive) {
-                        updatePlaybackReference(sample)
-                    } else {
-                        updateLiveLapComparison(sample)
-                    }
                 }
             }
 
-            "playback_loaded" -> post {
-                lapMeasures = emptyMap()
-                strategy = null
-                clearRaceEvents()
-                sessionConditions = SessionConditions()
-                resetAllLapComparison()
-                resetGraphHistories()
-                playbackActive = row.optBoolean("ok")
-                newParticipantsRoster = true   // the recording brings its own grid
+            // Live: the engine's lap tracker's laps, fastest valid lap, sector
+            // ends, stint and fuel limit, restated whenever one changes.
+            "lap_state" -> {
+                val fastestLap = row.optionalInt("fastest_lap") ?: 0
+                val fastestMs = row.optionalInt("fastest_ms") ?: 0
+                val ends = row.optJSONArray("sector_ends")
+                val sector2 = ends?.takeIf { !it.isNull(0) }?.optDouble(0, Double.NaN) ?: Double.NaN
+                val sector3 = ends?.takeIf { !it.isNull(1) }?.optDouble(1, Double.NaN) ?: Double.NaN
+                val stintStart = row.optionalDouble("stint_start") ?: Double.NaN
+                post {
+                    if (playbackActive) return@post
+                    if (liveFastestLap != fastestLap) liveFastestLap = fastestLap
+                    liveFastestLapMs = fastestMs
+                    sectorStartM[1] = sector2
+                    sectorStartM[2] = sector3
+                    stint.setStart(stintStart)
+                    val comparison = lapComparison.get()
+                    if (comparison.fastestLapMs != fastestMs) publishLapComparison(comparison.copy(fastestLapMs = fastestMs))
+                }
+            }
+
+            // Live: the current lap against the fastest valid one, as the engine measures it.
+            "live_delta" -> {
+                val available = row.optBoolean("available")
+                val lapSeconds = row.optionalDouble("delta_s")
+                val sectors = row.optJSONArray("sectors_s")
+                fun sector(index: Int): Double? =
+                    sectors?.takeIf { index < it.length() && !it.isNull(index) }?.optDouble(index)?.takeUnless { it.isNaN() }
+                val sector1 = sector(0)
+                val sector2 = sector(1)
+                val sector3 = sector(2)
+                post {
+                    if (playbackActive) return@post
+                    publishLapComparison(
+                        if (!available) DashboardLapComparisonState(fastestLapMs = liveFastestLapMs)
+                        else DashboardLapComparisonState(
+                            fastestLapMs = liveFastestLapMs,
+                            lapDeltaSeconds = lapSeconds,
+                            sector1DeltaSeconds = sector1,
+                            sector2DeltaSeconds = sector2,
+                            sector3DeltaSeconds = sector3,
+                        ),
+                    )
+                }
+            }
+
+            // A flashback: the samples after this session time never happened.
+            "truncate_after" -> {
+                val sessionTime = row.optionalDouble("session_time") ?: return
+                post { if (!playbackActive) graphHistories.values.forEach { it.truncateAfter(sessionTime) } }
+            }
+
+            "playback_loaded" -> {
+                clearRecords()
+                post {
+                    lapMeasures = emptyMap()
+                    strategy = null
+                    clearRaceEvents()
+                    sessionConditions = SessionConditions()
+                    resetAllLapComparison()
+                    resetGraphHistories()
+                    playbackActive = row.optBoolean("ok")
+                    newParticipantsRoster = true   // the recording brings its own grid
+                }
             }
 
             "playback_lap_blocks" -> {
@@ -556,6 +524,8 @@ internal class TelemetryStore {
                                 ),
                                 tyreCompound = block.optInt("tyreCompound"),
                                 visualCompound = block.optInt("visualCompound"),
+                                sector1EndM = block.optDouble("sector1EndDistanceM", 0.0).takeIf { it > 0.0 } ?: Double.NaN,
+                                sector2EndM = block.optDouble("sector2EndDistanceM", 0.0).takeIf { it > 0.0 } ?: Double.NaN,
                             ),
                         )
                     }
@@ -678,23 +648,26 @@ internal class TelemetryStore {
                 post { lapMeasures = measures }
             }
 
-            "playback_close" -> post {
-                lapMeasures = emptyMap()
-                strategy = null
-                clearRaceEvents()
-                sessionConditions = SessionConditions()
-                resetAllLapComparison()
-                resetGraphHistories()
-                newParticipantsRoster = true   // live rows bring their own grid
-                statedRestriction = null
-                statedRestrictionDriver = -1
-                v6PlaybackActive = false
+            "playback_close" -> {
+                clearRecords()
+                post {
+                    lapMeasures = emptyMap()
+                    strategy = null
+                    clearRaceEvents()
+                    sessionConditions = SessionConditions()
+                    resetAllLapComparison()
+                    resetGraphHistories()
+                    newParticipantsRoster = true   // live rows bring their own grid
+                    statedRestriction = null
+                    statedRestrictionDriver = -1
+                    v6PlaybackActive = false
+                }
             }
 
+            // Each status and damage row is the driver's whole state: a field it
+            // lacks is withdrawn (restricted telemetry), and one without any
+            // field means none is readable.
             "status" -> {
-                // Restricted telemetry is an explicit {"available":false}, not an
-                // omission: it must clear the values, not leave the last ones up.
-                val unavailable = row.optionalBoolean("available") == false
                 val ersPercent = row.optionalDouble("ers_pct")?.roundToInt()
                 val ersMode = row.optionalInt("ers_mode")
                 val fuelKg = row.optionalDouble("fuel_kg")
@@ -707,33 +680,29 @@ internal class TelemetryStore {
                     fuelLaps != null || brakeBias != null || tyreCompound != null ||
                     tyreActualCompound != null || tyreAgeLaps != null
                 val sessionTime = row.optionalDouble("session_time") ?: Double.NaN
-                if (unavailable) {
-                    post { historiesByRow.getValue(RowFamily.STATUS).forEach { it.markUnavailable() } }
-                } else {
+                if (carriesFields) {
                     acceptGraphRow(row, RowFamily.STATUS)
+                } else {
+                    post { historiesByRow.getValue(RowFamily.STATUS).forEach { it.markUnavailable() } }
                 }
                 post {
-                    if (!unavailable) stint.accept(sessionTime, tyreActualCompound, tyreCompound, tyreAgeLaps)
-                    cold = when {
-                        unavailable -> cold.copy(statusAvailable = false)
-                        !carriesFields -> cold
-                        else -> cold.copy(
-                            statusAvailable = true,
-                            ersPercent = ersPercent ?: cold.ersPercent,
-                            ersMode = ersMode ?: cold.ersMode,
-                            fuelKg = fuelKg ?: cold.fuelKg,
-                            fuelLaps = fuelLaps ?: cold.fuelLaps,
-                            brakeBias = brakeBias ?: cold.brakeBias,
-                            tyreCompound = tyreCompound ?: cold.tyreCompound,
-                            tyreActualCompound = tyreActualCompound ?: cold.tyreActualCompound,
-                            tyreAgeLaps = tyreAgeLaps ?: cold.tyreAgeLaps,
-                        )
-                    }
+                    // Live, the engine's lap tracker states the stint (lap_state).
+                    if (carriesFields && playbackActive) stint.accept(sessionTime, tyreActualCompound, tyreCompound, tyreAgeLaps)
+                    cold = cold.copy(
+                        statusAvailable = carriesFields,
+                        ersPercent = ersPercent ?: 0,
+                        ersMode = ersMode ?: 0,
+                        fuelKg = fuelKg ?: 0.0,
+                        fuelLaps = fuelLaps ?: 0.0,
+                        brakeBias = brakeBias ?: 0,
+                        tyreCompound = tyreCompound ?: 0,
+                        tyreActualCompound = tyreActualCompound ?: 0,
+                        tyreAgeLaps = tyreAgeLaps ?: 0,
+                    )
                 }
             }
 
             "damage" -> {
-                val unavailable = row.optionalBoolean("available") == false
                 val wearFl = row.optionalDouble("tyre_wear_fl")?.toFloat()
                 val wearFr = row.optionalDouble("tyre_wear_fr")?.toFloat()
                 val wearRl = row.optionalDouble("tyre_wear_rl")?.toFloat()
@@ -741,42 +710,33 @@ internal class TelemetryStore {
                 val carriesWear = wearFl != null || wearFr != null || wearRl != null ||
                     wearRr != null
                 val carriesDamage = CarDamageState.carriesDamage(row)
-                if (unavailable) {
-                    post { historiesByRow.getValue(RowFamily.DAMAGE).forEach { it.markUnavailable() } }
-                } else {
+                if (carriesWear || carriesDamage) {
                     acceptGraphRow(row, RowFamily.DAMAGE)
+                } else {
+                    post { historiesByRow.getValue(RowFamily.DAMAGE).forEach { it.markUnavailable() } }
                 }
                 post {
-                    if (unavailable) damage = CarDamageState()
-                    else if (carriesDamage) damage = damage.withPatch(row)
-                    cold = when {
-                        unavailable -> cold.copy(tyreWearAvailable = false)
-                        !carriesWear -> cold
-                        else -> cold.copy(
-                            tyreWearFl = wearFl ?: cold.tyreWearFl,
-                            tyreWearFr = wearFr ?: cold.tyreWearFr,
-                            tyreWearRl = wearRl ?: cold.tyreWearRl,
-                            tyreWearRr = wearRr ?: cold.tyreWearRr,
-                            tyreWearAvailable = true,
-                        )
-                    }
+                    damage = if (carriesDamage) CarDamageState.of(row) else CarDamageState()
+                    cold = cold.copy(
+                        tyreWearFl = wearFl ?: 0f,
+                        tyreWearFr = wearFr ?: 0f,
+                        tyreWearRl = wearRl ?: 0f,
+                        tyreWearRr = wearRr ?: 0f,
+                        tyreWearAvailable = carriesWear,
+                    )
                 }
             }
 
-            // Indexed/legacy TNRD playback keeps Positions as JSON rather than
-            // placing it in the packed telemetry lanes. Live direct/paired
-            // positions still arrive through acceptBinary().
-            // V6 playback sends the motion families as rows, live as binary.
+            // Records carry the motion families on the binary path; a seek
+            // flush before V6 restates them as JSON.
             "motion" -> acceptGraphRow(row, RowFamily.MOTION)
             "motion_ex" -> acceptGraphRow(row, RowFamily.MOTION_EX)
 
+            // Every car's position, whole; records build theirs in acceptBinary.
             "positions" -> {
-                // A V6 recording sends one car per row; a live session all of
-                // them. Either way, merge into the cars already known.
                 val cars = row.optJSONArray("cars") ?: return
-                val previous = mapPositions.get()
-                val xByCar = DoubleArray(MAX_CARS) { if (previous.hasPosition(it)) previous.xAt(it) else Double.NaN }
-                val zByCar = DoubleArray(MAX_CARS) { if (previous.hasPosition(it)) previous.zAt(it) else Double.NaN }
+                val xByCar = DoubleArray(MAX_CARS) { Double.NaN }
+                val zByCar = DoubleArray(MAX_CARS) { Double.NaN }
                 repeat(cars.length()) { arrayIndex ->
                     val car = cars.optJSONObject(arrayIndex) ?: return@repeat
                     val carIndex = car.optInt("idx", arrayIndex)
@@ -787,7 +747,7 @@ internal class TelemetryStore {
                 }
                 mapPositions.lazySet(
                     MapPositions(
-                        playerIndex = row.optInt("player_idx", previous.playerIndex),
+                        playerIndex = row.optInt("player_idx", mapPositions.get().playerIndex),
                         xByCar = xByCar,
                         zByCar = zByCar,
                     ),
@@ -883,34 +843,32 @@ internal class TelemetryStore {
                 post { cold = cold.copy(tyreSets = sets) }
             }
 
+            // The whole grid: a car missing from it has left the tower.
             "timing" -> {
-                val patches = row.optJSONArray("cars")?.let { array ->
+                val cars = row.optJSONArray("cars")?.let { array ->
                     List(array.length()) { arrayIndex ->
                         val car = array.optJSONObject(arrayIndex) ?: JSONObject()
-                        TimingCarPatch(
+                        TimingCarEntry(
                             index = car.optInt("idx", arrayIndex),
-                            position = car.optionalInt("position"),
-                            lapNumber = car.optionalInt("lap_num"),
-                            currentLapMs = car.optionalInt("current_lap_ms"),
-                            lastLapMs = car.optionalInt("last_lap_ms"),
-                            gapMs = car.optionalInt("gap_ms"),
-                            pitStatus = car.optionalInt("pit_status"),
-                            lapInvalid = car.optionalBoolean("lap_invalid"),
-                            penaltiesSeconds = car.optionalInt("penalties_s"),
-                            driveThroughPenalties = car.optionalInt("num_dt_pens"),
-                            stopGoPenalties = car.optionalInt("num_sg_pens"),
-                            resultStatus = car.optionalInt("result_status"),
+                            position = car.optionalInt("position") ?: 0,
+                            lapNumber = car.optionalInt("lap_num") ?: 0,
+                            currentLapMs = car.optionalInt("current_lap_ms") ?: 0,
+                            lastLapMs = car.optionalInt("last_lap_ms") ?: 0,
+                            gapMs = car.optionalInt("gap_ms") ?: 0,
+                            pitStatus = car.optionalInt("pit_status") ?: 0,
+                            lapInvalid = car.optionalBoolean("lap_invalid") ?: false,
+                            penaltiesSeconds = car.optionalInt("penalties_s") ?: 0,
+                            driveThroughPenalties = car.optionalInt("num_dt_pens") ?: 0,
+                            stopGoPenalties = car.optionalInt("num_sg_pens") ?: 0,
+                            resultStatus = car.optionalInt("result_status") ?: 0,
                         )
                     }
                 }.orEmpty()
                 val rowPlayer = row.optionalInt("player_idx")?.takeIf { it >= 0 }
-                // A V6 patch names one car and merges into the tower; a complete
-                // row is the whole grid and replaces it.
-                val partial = row.has("_v6_type")
                 post {
                     timing = timing.copy(
                         playerIndex = rowPlayer ?: timing.playerIndex,
-                        cars = mergeTimingCars(if (partial) timing.cars else emptyList(), patches),
+                        cars = cars,
                     )
                 }
             }
@@ -958,51 +916,25 @@ internal class TelemetryStore {
                 }
             }
 
+            // Every car's whole status. A car whose tyre fields are withdrawn
+            // (its access changed) shows no compound rather than the last one.
             "all_status" -> {
-                val patches = row.optJSONArray("cars")?.let { array ->
-                    List(array.length()) { arrayIndex ->
-                        val car = array.optJSONObject(arrayIndex) ?: JSONObject()
-                        TyreStatusPatch(
-                            index = car.optInt("idx", arrayIndex),
-                            actualCompound = car.optionalInt("tyre_compound"),
-                            visualCompound = car.optionalInt("visual_compound"),
-                            ageLaps = car.optionalInt("tyre_age_laps"),
-                            available = car.optionalBoolean("available"),
-                        )
+                val statuses = buildMap {
+                    val array = row.optJSONArray("cars")
+                    if (array != null) repeat(array.length()) { arrayIndex ->
+                        val car = array.optJSONObject(arrayIndex) ?: return@repeat
+                        val actual = car.optionalInt("tyre_compound")
+                        val visual = car.optionalInt("visual_compound")
+                        val age = car.optionalInt("tyre_age_laps")
+                        if (actual == null && visual == null && age == null) return@repeat
+                        put(car.optInt("idx", arrayIndex), TimingTyreStatus(actual ?: 0, visual ?: 0, age ?: 0))
                     }
-                }.orEmpty()
-                val partial = row.has("_v6_type")
-                post {
-                    val merged: MutableMap<Int, TimingTyreStatus> = if (partial) {
-                        timing.tyreStatuses.toMutableMap()
-                    } else {
-                        mutableMapOf()
-                    }
-                    for (patch in patches) {
-                        // The desktop rebroadcasts the type when a driver's
-                        // access changes, so the tower drops the compound and
-                        // age it last saw rather than showing them as current.
-                        if (patch.available == false) {
-                            merged.remove(patch.index)
-                            continue
-                        }
-                        // Other all-car status fields (DRS, fuel, ...) are not shown
-                        // here; a patch without tyre fields is not a tyre status.
-                        if (patch.actualCompound == null && patch.visualCompound == null &&
-                            patch.ageLaps == null
-                        ) continue
-                        val base = merged[patch.index] ?: TimingTyreStatus(0, 0, 0)
-                        merged[patch.index] = base.copy(
-                            actualCompound = patch.actualCompound ?: base.actualCompound,
-                            visualCompound = patch.visualCompound ?: base.visualCompound,
-                            ageLaps = patch.ageLaps ?: base.ageLaps,
-                        )
-                    }
-                    timing = timing.copy(tyreStatuses = merged)
                 }
+                post { timing = timing.copy(tyreStatuses = statuses) }
             }
 
             "protocol_context" -> {
+                clearRecords()
                 setSelectedDriver(-1)
                 post {
                     statedRestriction = null
@@ -1043,6 +975,7 @@ internal class TelemetryStore {
             // A seek in a recording played on the phone: what follows is the
             // state at the new cursor, as after a paired desktop's reset.
             "timeline_reset", "playback_seek_flush" -> {
+                clearRecords()
                 mapPositions.lazySet(MapPositions())
                 post {
                     if (strategy != null) strategyStale = true
@@ -1066,6 +999,7 @@ internal class TelemetryStore {
             }
 
             "participants_reset" -> {
+                clearRecords()
                 setSelectedDriver(-1)
                 post {
                     strategy = null
@@ -1122,13 +1056,11 @@ internal class TelemetryStore {
     private fun setSelectedDriver(index: Int) {
         if (playerIndex == index) return
         playerIndex = index
-        // What is on screen belongs to the previous driver, and a patch stream
-        // only carries changes, so start the new driver from blank. The desktop
-        // re-sends this driver's current state right after switching.
+        // What is on screen belongs to the previous driver: start the new one
+        // from blank. The engine seeds this driver's state right after switching.
         hot.set(HotTelemetry())
         post {
             selectedDriverIndex = index
-            liveLapState = BLANK_LIVE_LAP
             resetGraphHistories()
             damage = CarDamageState()
             cold = cold.copy(
@@ -1253,16 +1185,6 @@ internal class TelemetryStore {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
-    /** A sector line crossed between two rows of one lap marks where that sector starts. */
-    private fun learnSectorStart(previous: LiveLapSample, sample: LiveLapSample) {
-        if (sample.lapNumber != previous.lapNumber || sample.sector != previous.sector + 1 || sample.sector !in 1..2) return
-        val from = previous.lapDistanceM
-        val to = sample.lapDistanceM
-        // Rows a seek apart cross the line somewhere unknown between them.
-        if (!from.isFinite() || !to.isFinite() || to < from || to - from > 300.0) return
-        sectorStartM[sample.sector] = (from + to) / 2.0
-    }
-
     private fun forgetSectorStarts() {
         sectorStartM[1] = Double.NaN
         sectorStartM[2] = Double.NaN
@@ -1283,11 +1205,8 @@ internal class TelemetryStore {
     }
 
     private fun resetLiveLapComparison() {
-        liveLapState = BLANK_LIVE_LAP
-        previousLiveLap = null
-        currentLiveLapNumber = 0
-        currentLiveProgress.clear()
-        fastestLiveLap = null
+        liveFastestLap = 0
+        liveFastestLapMs = 0
         publishLapComparison(DashboardLapComparisonState())
     }
 
@@ -1363,7 +1282,6 @@ internal class TelemetryStore {
     }
 
     private fun resetPlaybackCursorComparison() {
-        previousLiveLap = null
         activePlaybackRequest = null
         playbackSelectedLap = 0
         setPlaybackCursor(Double.NaN)
@@ -1374,89 +1292,9 @@ internal class TelemetryStore {
             }?.lapTimeMs ?: 0
             publishLapComparison(DashboardLapComparisonState(fastestLapMs = fastestTime))
         } else {
-            resetLiveLapComparison()
+            // The engine restates the delta; the fastest lap stands until lap_state changes it.
+            publishLapComparison(DashboardLapComparisonState(fastestLapMs = liveFastestLapMs))
         }
-    }
-
-    private fun updateLiveLapComparison(sample: LiveLapSample) {
-        var previous = previousLiveLap
-        if (currentLiveLapNumber > 0 && sample.lapNumber < currentLiveLapNumber) {
-            resetLiveLapComparison()
-            previous = null
-        }
-
-        if (currentLiveLapNumber == 0 || sample.lapNumber != currentLiveLapNumber) {
-            if (previous != null && sample.lapNumber == currentLiveLapNumber + 1 &&
-                !previous.invalid && previous.sector1Ms > 0 && previous.sector2Ms > 0 &&
-                sample.lastLapMs > previous.sector1Ms + previous.sector2Ms &&
-                sample.lastLapMs < 300_000) {
-                val completed = CompletedLap(
-                    lapMs = sample.lastLapMs,
-                    sector1Ms = previous.sector1Ms,
-                    sector2Ms = previous.sector2Ms,
-                    progress = buildCompletedProgress(currentLiveProgress, sample.lastLapMs),
-                )
-                if (fastestLiveLap == null || completed.lapMs < fastestLiveLap!!.lapMs) {
-                    fastestLiveLap = completed
-                }
-            }
-            currentLiveLapNumber = sample.lapNumber
-            currentLiveProgress.clear()
-        }
-
-        appendLiveProgress(sample)
-        previousLiveLap = sample
-        publishLiveLapComparison(sample)
-    }
-
-    private fun appendLiveProgress(sample: LiveLapSample) {
-        if (sample.currentLapMs < 0 || !sample.lapDistanceM.isFinite() ||
-            currentLiveProgress.size >= MAX_LIVE_LAP_PROGRESS_SAMPLES) return
-        currentLiveProgress.add(
-            LapProgressSample(
-                elapsedMs = sample.currentLapMs,
-                distanceM = sample.lapDistanceM,
-            ),
-        )
-    }
-
-    private fun publishLiveLapComparison(sample: LiveLapSample) {
-        val fastest = fastestLiveLap
-        if (fastest == null) {
-            publishLapComparison(DashboardLapComparisonState())
-            return
-        }
-        val comparisonElapsed = interpolateElapsed(fastest.progress, sample.lapDistanceM)
-        if (comparisonElapsed == null || sample.currentLapMs < 0) {
-            publishLapComparison(DashboardLapComparisonState(fastestLapMs = fastest.lapMs))
-            return
-        }
-
-        val lapDelta = sample.currentLapMs / 1000.0 - comparisonElapsed
-        var sector1Delta: Double? = null
-        var sector2Delta: Double? = null
-        var sector3Delta: Double? = null
-        when (sample.sector) {
-            0 -> sector1Delta = lapDelta
-            1 -> {
-                sector1Delta = deltaSeconds(sample.sector1Ms, fastest.sector1Ms)
-                sector2Delta = sector1Delta?.let { lapDelta - it }
-            }
-            2 -> {
-                sector1Delta = deltaSeconds(sample.sector1Ms, fastest.sector1Ms)
-                sector2Delta = deltaSeconds(sample.sector2Ms, fastest.sector2Ms)
-                if (sector1Delta != null && sector2Delta != null) {
-                    sector3Delta = lapDelta - sector1Delta - sector2Delta
-                }
-            }
-        }
-        publishLapComparison(DashboardLapComparisonState(
-            fastestLapMs = fastest.lapMs,
-            lapDeltaSeconds = lapDelta,
-            sector1DeltaSeconds = sector1Delta,
-            sector2DeltaSeconds = sector2Delta,
-            sector3DeltaSeconds = sector3Delta,
-        ))
     }
 
     private fun installPlaybackMetadata(
@@ -1714,58 +1552,6 @@ internal class TelemetryStore {
         val ratio = (distanceM - before.distanceM) / span
         return before.deltaSeconds + (after.deltaSeconds - before.deltaSeconds) * ratio
     }
-
-    private fun buildCompletedProgress(
-        raw: List<LapProgressSample>,
-        lapTimeMs: Int,
-    ): List<LapProgressSample> {
-        if (raw.isEmpty()) return emptyList()
-        val originDistance = raw.asSequence()
-            .filter { it.elapsedMs == 0 && it.distanceM.isFinite() && it.distanceM >= 0.0 }
-            .minOfOrNull { it.distanceM } ?: 0.0
-        val points = mutableListOf(LapProgressSample(0, originDistance))
-        var lastElapsed = 0
-        var lastDistance = originDistance
-        for (point in raw) {
-            if (point.elapsedMs < lastElapsed || !point.distanceM.isFinite() ||
-                point.distanceM < lastDistance || point.elapsedMs < 0) continue
-            if (point.elapsedMs == 0 || point.distanceM == lastDistance) continue
-            points.add(point)
-            lastElapsed = point.elapsedMs
-            lastDistance = point.distanceM
-        }
-        if (trackLengthM > lastDistance && lapTimeMs > lastElapsed) {
-            points.add(LapProgressSample(lapTimeMs, trackLengthM))
-        }
-        return points.takeIf { it.size >= 2 } ?: emptyList()
-    }
-
-    private fun interpolateElapsed(
-        points: List<LapProgressSample>,
-        distanceM: Double,
-    ): Double? {
-        if (points.size < 2 || !distanceM.isFinite() ||
-            distanceM < points.first().distanceM || distanceM > points.last().distanceM) return null
-        var low = 1
-        var high = points.size
-        while (low < high) {
-            val middle = (low + high) ushr 1
-            if (points[middle].distanceM < distanceM) low = middle + 1 else high = middle
-        }
-        if (low >= points.size) return points.last().elapsedMs / 1000.0
-        val before = points[low - 1]
-        val after = points[low]
-        val span = after.distanceM - before.distanceM
-        val ratio = if (span > 0.0) (distanceM - before.distanceM) / span else 1.0
-        return (before.elapsedMs + (after.elapsedMs - before.elapsedMs) * ratio) / 1000.0
-    }
-
-    private fun deltaSeconds(currentMs: Int?, comparisonMs: Int?): Double? =
-        if (currentMs != null && comparisonMs != null && currentMs > 0 && comparisonMs > 0) {
-            (currentMs - comparisonMs) / 1000.0
-        } else {
-            null
-        }
 
     // Mirrors tnrp::presentationFormat: on the 2026 protocol the cars' regulations
     // decide (Car Telemetry 2 m_2026Regulations), then Formula (13 = F1 26), then

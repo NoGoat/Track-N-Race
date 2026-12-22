@@ -43,13 +43,14 @@ public:
     // Second file (Charts 1): file B's tyre graphs beside file A's; null removes them.
     // File B's model while a second file is open (nullptr: none). `bTimeForA`
     // maps A's session time to B's at the same lap-synced moment, for the
-    // corner tables' paired rows.
-    void setSecondaryModel(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA = {});
+    // corner tables' paired rows. `charts` false keeps the graphs file A's
+    // alone; the cards and tables still pair B.
+    void setSecondaryModel(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA = {}, bool charts = true);
     void setSecondaryTime(float t);
     // Two files (Tyres, Electron's): the allocation list puts file A's sets
     // beside file B's (List 6), or the tyre rack puts A's shelf over B's, and
-    // the Conditions cards show B a size smaller.
-    void setSecondaryShown(bool on, const QString& dateA = {}, const QString& dateB = {});
+    // the Conditions cards show B a size smaller (`cards` false: A only).
+    void setSecondaryShown(bool on, const QString& dateA = {}, const QString& dateB = {}, bool cards = true);
     void updateSecondary(const tnrp::TyreSetsRow* tyreSets, const TelemetryRow* telemetry, const DamageRow* damage);
 
     // Per-corner tyre-card Card/Table toggle (corner: FL=0, FR=1, RL=2, RR=3),
@@ -97,6 +98,7 @@ private:
     QString           dateA_, dateB_;
     bool              rackView_       = false;
     bool              secondaryShown_ = false;
+    bool              secondaryCards_ = false;   // the cards show B too
     void refreshRack();
     void refreshTwoFileList();
     void updateAllocationPage();   // the list, the rack or the two-file list

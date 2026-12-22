@@ -7,6 +7,9 @@
 #include "TrackMapWidget.h"
 #include "../IconUtils.h"
 
+#include <cstdint>
+#include <limits>
+
 #include <QApplication>
 #include <QIcon>
 #include <QPixmap>
@@ -1297,19 +1300,25 @@ void SessionPage::updateProximity(const TimingRow* timing, const tnrp::Participa
         return nullptr;
     };
     struct Row { CarEntry car; bool isPlayer; int deltaMs; bool ahead; };
+    // 0 (no gap shown) when either car's gap is missing (INT_MIN).
+    const auto between = [](int behindMs, int aheadMs) {
+        constexpr int kMissing = std::numeric_limits<int>::min();
+        if (behindMs == kMissing || aheadMs == kMissing) return 0;
+        return static_cast<int>(static_cast<int64_t>(behindMs) - aheadMs);
+    };
     std::vector<Row> rows;
     if (player.pos == 1) {
         rows.push_back({player, true, 0, false});
-        if (const CarEntry* c = atPos(2)) rows.push_back({*c, false, c->gapMs - player.gapMs, false});
-        if (const CarEntry* c = atPos(3)) rows.push_back({*c, false, c->gapMs - player.gapMs, false});
+        if (const CarEntry* c = atPos(2)) rows.push_back({*c, false, between(c->gapMs, player.gapMs), false});
+        if (const CarEntry* c = atPos(3)) rows.push_back({*c, false, between(c->gapMs, player.gapMs), false});
     } else if (player.pos == (int)cars.size()) {
-        if (const CarEntry* c = atPos(player.pos - 2)) rows.push_back({*c, false, player.gapMs - c->gapMs, true});
-        if (const CarEntry* c = atPos(player.pos - 1)) rows.push_back({*c, false, player.gapMs - c->gapMs, true});
+        if (const CarEntry* c = atPos(player.pos - 2)) rows.push_back({*c, false, between(player.gapMs, c->gapMs), true});
+        if (const CarEntry* c = atPos(player.pos - 1)) rows.push_back({*c, false, between(player.gapMs, c->gapMs), true});
         rows.push_back({player, true, 0, false});
     } else {
-        if (const CarEntry* c = atPos(player.pos - 1)) rows.push_back({*c, false, player.gapMs - c->gapMs, true});
+        if (const CarEntry* c = atPos(player.pos - 1)) rows.push_back({*c, false, between(player.gapMs, c->gapMs), true});
         rows.push_back({player, true, 0, false});
-        if (const CarEntry* c = atPos(player.pos + 1)) rows.push_back({*c, false, c->gapMs - player.gapMs, false});
+        if (const CarEntry* c = atPos(player.pos + 1)) rows.push_back({*c, false, between(c->gapMs, player.gapMs), false});
     }
 
     auto driverName = [&](int carIdx) -> QString {
@@ -1528,7 +1537,9 @@ void SessionPage::updateSecondary(const tnrp::SessionRow* session, const TimingR
     auto set = [this](const QString& key, const QString& text, const QColor& color = QColor()) {
         if (QLabel* label = spCardValueB_.value(key)) {
             setLabelText(label, text);
-            label->setStyleSheet(color.isValid() ? "color:" + color.name() + ";" : QString());
+            // Setting a style sheet re-polishes the label even when it is the same.
+            const QString style = color.isValid() ? "color:" + color.name() + ";" : QString();
+            if (label->styleSheet() != style) label->setStyleSheet(style);
         }
     };
     if (session) {

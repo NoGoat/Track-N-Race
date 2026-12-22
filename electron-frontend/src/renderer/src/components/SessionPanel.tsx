@@ -11,7 +11,7 @@ import { useResolvedTrackMap, useTrackMapStore } from '../stores/trackMapStore'
 import { DEFAULT_SESSION_LAYOUT, type SessionLayout } from '../app/appConfig'
 import { safetyCarActionLabel, safetyCarTypeLabel } from '../app/bannerHelpers'
 import type { DensityMode } from '../lib/graphSections'
-import FileTableCards, { type FileTableCard, type FileTableValue } from './FileTableCards'
+import { SecondaryFigure, type SecondaryFigureValue } from './SecondaryFigure'
 import { useSecondaryOpenFile } from '../lib/secondaryComparison'
 import { secondaryCars, useSecondaryState } from '../lib/secondaryStream'
 import { fileDateLabels } from '../lib/secondaryFile'
@@ -142,7 +142,11 @@ function weatherColor(id: number, isDark: boolean): string {
   return isDark ? e.dark : e.light
 }
 
-const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compact }: { label: string; value: string; unit?: string; accent?: string; sub?: string; compact?: DensityMode | boolean }) {
+const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compact, secondary }: {
+  label: string; value: string; unit?: string; accent?: string; sub?: string; compact?: DensityMode | boolean
+  /** A second file open: B's figure, a size smaller under A's. */
+  secondary?: SecondaryFigureValue
+}) {
   const isCompact = compact === true || compact === 'compact'
   const isSpacious = compact === 'spacious'
 
@@ -151,9 +155,12 @@ const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compa
     return (
       <div className="stat-card session-stat--compact flex-1 min-w-0 overflow-hidden flex items-center justify-between gap-2 px-4 py-2 border-r border-[var(--border)] last:border-r-0">
         <span className="stat-card__label min-w-0 text-[10px] font-medium tracking-widest uppercase text-[var(--text-secondary)] truncate">{label}</span>
-        <span className="flex items-baseline gap-1 shrink-0">
-          <span className="stat-card__value text-lg font-black tabular-nums leading-none" style={{ color: accent ?? 'var(--text-primary)' }}>{value}</span>
-          {unit && <span className="stat-card__unit text-[10px] text-[var(--text-secondary)]">{unit}</span>}
+        <span className="flex flex-col items-end shrink-0">
+          <span className="flex items-baseline gap-1">
+            <span className="stat-card__value text-lg font-black tabular-nums leading-none" style={{ color: accent ?? 'var(--text-primary)' }}>{value}</span>
+            {unit && <span className="stat-card__unit text-[10px] text-[var(--text-secondary)]">{unit}</span>}
+          </span>
+          {secondary && <SecondaryFigure figure={secondary} density="normal" />}
         </span>
       </div>
     )
@@ -170,6 +177,7 @@ const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compa
             </span>
             {unit && <span className="stat-card__unit text-sm font-semibold text-[var(--text-secondary)] shrink-0">{unit}</span>}
           </div>
+          {secondary && <SecondaryFigure figure={secondary} density="spacious" className="mt-1 [&>span:first-child]:text-2xl" />}
           {sub && <div className="stat-card__sub text-[11px] font-medium text-[var(--text-secondary)] mt-1.5 truncate">{sub}</div>}
         </div>
       </div>
@@ -184,6 +192,7 @@ const StatCard = memo(function StatCard({ label, value, unit, accent, sub, compa
           {value}
         </div>
         {unit && <div className="stat-card__unit text-xs text-[var(--text-secondary)] mt-1">{unit}</div>}
+        {secondary && <SecondaryFigure figure={secondary} density="spacious" className="mt-1" />}
       </div>
     </div>
   )
@@ -543,52 +552,50 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
       )
   )
 
-  // ── Two files open (Session 5 · Cards 5): one header, the cards as a table
-  // (file A's values, file B's a size smaller under them), a map per file
-  // and a weather row per file. Proximity and Events make room for the maps.
+  // A second file open: each card shows B's figure a size smaller under A's.
+  const sessionB = secondarySnapshot?.session ?? null
+  const timingB = secondarySnapshot?.timing ?? null
+  const followedB = secondary ? (secondary.file.driverIndex >= 0 ? secondary.file.driverIndex : timingB?.player_idx ?? -1) : -1
+  const carB = timingB?.cars.find(c => c.idx === followedB) ?? null
+  const remainingB = sessionB && sessionB.total_laps > 0 && carB ? Math.max(sessionB.total_laps - carB.lap_num + 1, 0) : null
+  const figureB = (value: string, unit?: string, color?: string | null): SecondaryFigureValue | undefined =>
+    secondary ? { value, unit: value === '—' ? undefined : unit, color: value === '—' ? undefined : color ?? undefined } : undefined
+  const statCards = (
+    Object.values(layout.statsCards).some(Boolean) && (
+        <div className="shrink-0 flex min-w-0 overflow-hidden border-b border-[var(--border)]">
+          {layout.statsCards.totalLaps && <StatCard label="Total laps" value={session && session.total_laps > 0 ? String(session.total_laps) : '—'} sub="Total distance" compact={compactCards}
+            secondary={figureB(sessionB && sessionB.total_laps > 0 ? String(sessionB.total_laps) : '—')} />}
+          {layout.statsCards.lapsRemaining && <StatCard label="Remaining" value={remainingLaps !== null ? String(remainingLaps) : '—'} sub="Laps to flag" compact={compactCards}
+            secondary={figureB(remainingB !== null ? String(remainingB) : '—')} />}
+          {layout.statsCards.pitSpeedLimit && <StatCard label="Pit speed"  value={session ? String(session.pit_speed_limit) : '—'} unit={session ? 'km/h' : undefined} accent={noData ? undefined : colorFn('session.pitSpeed')} sub="Pitlane limit" compact={compactCards}
+            secondary={figureB(sessionB ? String(sessionB.pit_speed_limit) : '—', 'km/h', colorFn('session.pitSpeed'))} />}
+          {layout.statsCards.pitWindow && <StatCard label="Pit window" value={pitWindow} accent={noData ? undefined : colorFn('session.pitWindow')} sub="Optimal window" compact={compactCards}
+            secondary={figureB(pitWindowOf(sessionB), undefined, colorFn('session.pitWindow'))} />}
+          {layout.statsCards.pitRejoin && <StatCard label="Rejoin"     value={rejoinPos} accent={noData ? undefined : colorFn('session.rejoin')} sub="Projected pos" compact={compactCards}
+            secondary={figureB(rejoinOf(sessionB), undefined, colorFn('session.rejoin'))} />}
+          {layout.statsCards.trackTemp && <StatCard label="Track temp"   value={session ? `${session.track_temp}°C` : '—'} accent={session ? colorFn('session.trackTemp', session.track_temp) : undefined} sub="Tarmac surface" compact={compactCards}
+            secondary={figureB(sessionB ? `${sessionB.track_temp}°C` : '—', undefined, sessionB ? colorFn('session.trackTemp', sessionB.track_temp) : undefined)} />}
+          {layout.statsCards.airTemp && <StatCard label="Air temp"     value={session ? `${session.air_temp}°C` : '—'} accent={session ? colorFn('session.airTemp', session.air_temp) : undefined} sub="Ambient air" compact={compactCards}
+            secondary={figureB(sessionB ? `${sessionB.air_temp}°C` : '—', undefined, sessionB ? colorFn('session.airTemp', sessionB.air_temp) : undefined)} />}
+          {layout.statsCards.trackLength && <StatCard label="Track length" value={session ? `${(session.track_length_m / 1000).toFixed(3)} km` : '—'} sub="Lap distance" compact={compactCards}
+            secondary={figureB(sessionB ? `${(sessionB.track_length_m / 1000).toFixed(3)} km` : '—')} />}
+          {layout.statsCards.timeOfDay && <StatCard label="Time of day"  value={session ? fmtTimeOfDay(session.time_of_day) : '—'} sub="Circuit local" compact={compactCards}
+            secondary={figureB(sessionB ? fmtTimeOfDay(sessionB.time_of_day) : '—')} />}
+        </div>
+      )
+  )
+
+  // ── Two files open (Session 5): one header, the cards with B's figures, a
+  // map per file and a weather row per file. Proximity and Events make room
+  // for the maps.
   if (secondary) {
     const dateA = dates[0] ?? 'File A'
     const dateB = dates[1] ?? 'File B'
-    const sessionB = secondarySnapshot?.session ?? null
-    const timingB = secondarySnapshot?.timing ?? null
     const participantsB = secondarySnapshot?.participants ?? null
-    const followedB = secondary.file.driverIndex >= 0 ? secondary.file.driverIndex : timingB?.player_idx ?? -1
-    const carB = timingB?.cars.find(c => c.idx === followedB) ?? null
-    const remainingB = sessionB && sessionB.total_laps > 0 && carB ? Math.max(sessionB.total_laps - carB.lap_num + 1, 0) : null
-    const card = (key: string, label: string, a: FileTableValue, b: FileTableValue): FileTableCard => ({ key, label, a, b })
-    const sessionCards = [
-      layout.statsCards.totalLaps && card('totalLaps', 'Total Laps',
-        { value: session && session.total_laps > 0 ? String(session.total_laps) : '—' },
-        { value: sessionB && sessionB.total_laps > 0 ? String(sessionB.total_laps) : '—' }),
-      layout.statsCards.lapsRemaining && card('remaining', 'Remaining',
-        { value: remainingLaps !== null ? String(remainingLaps) : '—' },
-        { value: remainingB !== null ? String(remainingB) : '—' }),
-      layout.statsCards.pitSpeedLimit && card('pitSpeed', 'Pit Speed',
-        session ? { value: String(session.pit_speed_limit), unit: 'km/h', color: colorFn('session.pitSpeed') ?? undefined } : { value: '—' },
-        sessionB ? { value: String(sessionB.pit_speed_limit), unit: 'km/h', color: colorFn('session.pitSpeed') ?? undefined } : { value: '—' }),
-      layout.statsCards.pitWindow && card('pitWindow', 'Pit Window',
-        { value: pitWindowOf(session), color: session ? colorFn('session.pitWindow') ?? undefined : undefined },
-        { value: pitWindowOf(sessionB), color: sessionB ? colorFn('session.pitWindow') ?? undefined : undefined }),
-      layout.statsCards.pitRejoin && card('rejoin', 'Rejoin',
-        { value: rejoinOf(session), color: session ? colorFn('session.rejoin') ?? undefined : undefined },
-        { value: rejoinOf(sessionB), color: sessionB ? colorFn('session.rejoin') ?? undefined : undefined }),
-      layout.statsCards.trackTemp && card('trackTemp', 'Track',
-        session ? { value: String(session.track_temp), unit: '°C', color: colorFn('session.trackTemp', session.track_temp) ?? undefined } : { value: '—' },
-        sessionB ? { value: String(sessionB.track_temp), unit: '°C', color: colorFn('session.trackTemp', sessionB.track_temp) ?? undefined } : { value: '—' }),
-      layout.statsCards.airTemp && card('airTemp', 'Air',
-        session ? { value: String(session.air_temp), unit: '°C', color: colorFn('session.airTemp', session.air_temp) ?? undefined } : { value: '—' },
-        sessionB ? { value: String(sessionB.air_temp), unit: '°C', color: colorFn('session.airTemp', sessionB.air_temp) ?? undefined } : { value: '—' }),
-      layout.statsCards.trackLength && card('trackLength', 'Track Length',
-        { value: session ? `${(session.track_length_m / 1000).toFixed(3)} km` : '—' },
-        { value: sessionB ? `${(sessionB.track_length_m / 1000).toFixed(3)} km` : '—' }),
-      layout.statsCards.timeOfDay && card('time', 'Time',
-        { value: session ? fmtTimeOfDay(session.time_of_day) : '—' },
-        { value: sessionB ? fmtTimeOfDay(sessionB.time_of_day) : '—' }),
-    ].filter((entry): entry is FileTableCard => !!entry)
     return (
       <div className="relative flex flex-col h-full overflow-hidden">
         {headerBlock}
-        <FileTableCards cards={sessionCards} />
+        {statCards}
         {layout.showMap && (
           <div className="flex flex-1 min-h-0 divide-x divide-[var(--border)]">
             <div className="relative flex-1 min-w-0">
@@ -614,25 +621,6 @@ const SessionPanel = memo(function SessionPanel({ session, raceEvents, timing, p
       </div>
     )
   }
-
-  const statCards = (
-    Object.values(layout.statsCards).some(Boolean) && (
-        <div className="shrink-0 flex min-w-0 overflow-hidden border-b border-[var(--border)]">
-          {layout.statsCards.totalLaps && <StatCard label="Total laps" value={session && session.total_laps > 0 ? String(session.total_laps) : '—'} sub="Total distance" compact={compactCards} />}
-          {layout.statsCards.lapsRemaining && (remainingLaps !== null
-            ? <StatCard label="Remaining" value={String(remainingLaps)} sub="Laps to flag" compact={compactCards} />
-            : <StatCard label="Remaining" value="—" sub="Laps to flag" compact={compactCards} />
-          )}
-          {layout.statsCards.pitSpeedLimit && <StatCard label="Pit speed"  value={session ? String(session.pit_speed_limit) : '—'} unit={session ? 'km/h' : undefined} accent={noData ? undefined : colorFn('session.pitSpeed')} sub="Pitlane limit" compact={compactCards} />}
-          {layout.statsCards.pitWindow && <StatCard label="Pit window" value={pitWindow} accent={noData ? undefined : colorFn('session.pitWindow')} sub="Optimal window" compact={compactCards} />}
-          {layout.statsCards.pitRejoin && <StatCard label="Rejoin"     value={rejoinPos} accent={noData ? undefined : colorFn('session.rejoin')} sub="Projected pos" compact={compactCards} />}
-          {layout.statsCards.trackTemp && <StatCard label="Track temp"   value={session ? `${session.track_temp}°C` : '—'} accent={session ? colorFn('session.trackTemp', session.track_temp) : undefined} sub="Tarmac surface" compact={compactCards} />}
-          {layout.statsCards.airTemp && <StatCard label="Air temp"     value={session ? `${session.air_temp}°C` : '—'} accent={session ? colorFn('session.airTemp', session.air_temp) : undefined} sub="Ambient air" compact={compactCards} />}
-          {layout.statsCards.trackLength && <StatCard label="Track length" value={session ? `${(session.track_length_m / 1000).toFixed(3)} km` : '—'} sub="Lap distance" compact={compactCards} />}
-          {layout.statsCards.timeOfDay && <StatCard label="Time of day"  value={session ? fmtTimeOfDay(session.time_of_day) : '—'} sub="Circuit local" compact={compactCards} />}
-        </div>
-      )
-  )
 
   return (
     <div className="relative flex flex-col h-full overflow-hidden">

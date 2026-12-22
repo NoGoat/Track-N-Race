@@ -42,6 +42,7 @@ internal enum class PairedTelemetryPage(
             DataConsumer.DRIVING_INPUTS,
             DataConsumer.PEDALS_AND_AERO,
             DataConsumer.TYRE_TEMPERATURES,
+            DataConsumer.BRAKE_TEMPERATURES,
             DataConsumer.TYRE_WEAR,
             DataConsumer.POWER_UNIT,
             DataConsumer.FITTED_TYRE,
@@ -287,7 +288,8 @@ internal class PairedTelemetryClient(
         private const val PREF_DEVICE_ID = "pairing.device_id"
         // 3: encrypted channel and desktop approval. 2: v6Types and patch rows.
         private const val PAIR_PROTOCOL_VERSION = 3
-        private const val BINARY_ROWS_VERSION = 2
+        // 3: records (tag 6) carry every streamed row family.
+        private const val BINARY_ROWS_VERSION = 3
         private const val LAP_DATA_PREFIX = "{\"type\":\"lap_data\""
         // Backoff while the saved desktop is unreachable, with ±20 % jitter.
         private val RETRY_DELAYS_MS = longArrayOf(500, 1_000, 2_000, 4_000, 8_000)

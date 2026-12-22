@@ -16,6 +16,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <set>
 #include <thread>
 #include <unordered_map>
 
@@ -36,6 +37,7 @@ struct LapScanFields {
     int sector{};
     int s1_ms{};
     int s2_ms{};
+    bool lap_invalid{};
 };
 // Partial read of a "status" row for Electron-only load-time chart metadata.
 struct StatusScanFields {
@@ -600,10 +602,6 @@ bool TnrdV5Reader::rebuildLapCatalog() {
         lapBlocks_.emplace(block.lapNum, std::move(block));
         scannedLaps_.push_back({static_cast<int>(lap.lapNumber), lap.startSessionTime,
                                 lap.endSessionTime, static_cast<int>(lap.lapTimeMs)});
-        if (lap.lapTimeMs && (!fastestLapMs_ || static_cast<int>(lap.lapTimeMs) < fastestLapMs_)) {
-            fastestLapMs_ = static_cast<int>(lap.lapTimeMs);
-            fastestLapNum_ = static_cast<int>(lap.lapNumber);
-        }
     }
     return true;
 }
@@ -615,15 +613,17 @@ bool TnrdV5Reader::buildSectorDistanceMetadata() {
     }
 
     std::map<int, std::vector<LapProgressPoint>> progressByLap;
+    std::set<int> invalidLaps;
     {
         const auto appendLapRow = [&](float time, std::string_view json) {
             LapScanFields lap{};
             (void)glz::read<kPartialRead>(lap, json);
-            if (!std::isfinite(time) || !std::isfinite(lap.lap_distance_m) ||
-                lap.lap_distance_m < 0.0f) return;
+            if (!std::isfinite(time)) return;
             auto block = lapBlocks_.find(lap.lap_num);
             if (block == lapBlocks_.end() || time < block->second.startSessionTime ||
                 time > block->second.endSessionTime) return;
+            if (lap.lap_invalid) invalidLaps.insert(lap.lap_num);
+            if (!std::isfinite(lap.lap_distance_m) || lap.lap_distance_m < 0.0f) return;
             progressByLap[lap.lap_num].push_back({
                 time, lap.current_lap_ms, lap.lap_distance_m,
                 lap.sector, lap.s1_ms, lap.s2_ms
@@ -658,6 +658,17 @@ bool TnrdV5Reader::buildSectorDistanceMetadata() {
                 ? (archiveError.empty() ? "The recording's lap rows could not be scanned." : archiveError)
                 : callbackError;
             return false;
+        }
+    }
+
+    // The lap table has no validity, so the fastest lap waits for the lap rows.
+    fastestLapNum_ = 0;
+    fastestLapMs_ = 0;
+    for (const auto& lap : scannedLaps_) {
+        if (lap.lapTimeMs <= 0 || invalidLaps.contains(lap.lapNum)) continue;
+        if (!fastestLapMs_ || lap.lapTimeMs < fastestLapMs_) {
+            fastestLapMs_ = lap.lapTimeMs;
+            fastestLapNum_ = lap.lapNum;
         }
     }
 

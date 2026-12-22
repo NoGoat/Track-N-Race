@@ -222,6 +222,11 @@ void SessionData::onStatus(float t, float ers, float fuel_kg, float ice_kw, floa
                            int tyre_compound, int visual_compound, int tyre_age_laps, float ers_deployed_j) {
     const StsSample sample{ t, ers, fuel_kg, ice_kw, mguk_kw, mguk_harvest_j, mguh_harvest_j,
                             tyre_compound, visual_compound, tyre_age_laps, ers_deployed_j };
+    // Live, the engine's lap_state gives the stint start (applyLapState).
+    if (lapOwned) {
+        record(stsBuf, &LapBlock::sts, sample);
+        return;
+    }
     const SampleRange<StsSample> history = sts();
     if (!history.isEmpty()) {
         const StsSample& previous = history.last();
@@ -319,7 +324,8 @@ void SessionData::finalizeCurrentLap(int lastLapMs) {
     curLap.lapTimeMs = lastLapMs;
     laps.push_back(curLap);
 
-    if (lastLapMs > 0 && lastLapMs < 300000 && lastLapMs < fastestLapMs) {
+    // Live, the engine's lap_state names the fastest lap (applyLapState).
+    if (!lapOwned && lastLapMs > 0 && !curLap.invalid && lastLapMs < fastestLapMs) {
         fastestLapMs  = lastLapMs;
         fastestLapNum = curLap.lapNum;
     }
@@ -431,33 +437,8 @@ void SessionData::truncateAfter(float newTime) {
         cutTail(block.damage);
     }
     looseOpen = false;
-
-    // Recompute the fastest lap over the laps that survived the rewind.
-    fastestLapNum = -1;
-    fastestLapMs  = INT_MAX;
-    for (const LapBlock& l : laps)
-        if (l.lapTimeMs > 0 && l.lapTimeMs < 300000 && l.lapTimeMs < fastestLapMs) {
-            fastestLapMs  = l.lapTimeMs;
-            fastestLapNum = l.lapNum;
-        }
-
-    // Recompute the stint origin from the retained status prefix just as the
-    // Electron store does after a rewind.
-    const SampleRange<StsSample> status = sts();
-    currentStintStartTime = status.isEmpty() ? 0.0f : status.first().t;
-    for (qsizetype i = 1; i < status.size(); ++i) {
-        const StsSample& previous = status[i - 1];
-        const StsSample& sample = status[i];
-        const bool compoundsValid = previous.tyre_compound > 0 && sample.tyre_compound > 0;
-        const bool compoundChanged = compoundsValid &&
-            (previous.tyre_compound != sample.tyre_compound ||
-             previous.visual_compound != sample.visual_compound);
-        const int ageDelta = sample.tyre_age_laps - previous.tyre_age_laps;
-        if (compoundChanged || ageDelta < 0 ||
-            (ageDelta > 1 && sample.t - previous.t < 30.0f))
-            currentStintStartTime = sample.t;
-    }
-
+    // The fastest lap and stint start after the rewind come with the
+    // engine's next lap_state (applyLapState).
     latestTime = newTime;
 }
 
@@ -645,18 +626,6 @@ QVector<LapProgressSample> SessionData::sectorSplits(const LapBlock* lap) const 
     return result;
 }
 
-void SessionData::learnSessionSectorSplits(const LapBlock& lap) {
-    if (sessionSectorSplits.size() >= 2) return;
-    // Only fill sectors not yet known; an established boundary never moves.
-    for (const LapProgressSample& split : sectorSplits(&lap)) {
-        const bool known = std::any_of(sessionSectorSplits.cbegin(), sessionSectorSplits.cend(),
-            [&](const LapProgressSample& existing) { return existing.sector == split.sector; });
-        if (!known) sessionSectorSplits.push_back(split);
-    }
-    std::sort(sessionSectorSplits.begin(), sessionSectorSplits.end(),
-        [](const LapProgressSample& a, const LapProgressSample& b) { return a.sector < b.sector; });
-}
-
 // ── SessionModel: QObject wrapper + per-frame coalescing ────────────────────
 
 SessionModel::SessionModel(QObject* parent) : QObject(parent) {
@@ -801,8 +770,6 @@ void SessionModel::onStatus(float t, float ers, float fuel_kg, float ice_kw, flo
     }
     d_.onStatus(t, ers, fuel_kg, ice_kw, mguk_kw, mguk_harvest_j, mguh_harvest_j, tyre_compound, visual_compound, tyre_age_laps,
                 ers_deployed_j);
-    if (!playbackMode_ && std::isfinite(fuel_kg) && fuel_kg >= 0.0f && fuel_kg + 1.0f > d_.fuelUpperLimit)
-        d_.fuelUpperLimit = fuel_kg + 1.0f;
     if (playbackMode_) {
         if (LapBlock* lap = playbackStreamLap(t, rowBit(2)))
             lap->sts.push_back({t, ers, fuel_kg, ice_kw, mguk_kw, mguk_harvest_j,
@@ -903,10 +870,31 @@ void SessionModel::onLap(int lapNum, int currentLapMs, int lastLapMs, bool inval
     const int before = d_.laps.size();
     d_.onLap(lapNum, currentLapMs, lastLapMs, invalid, driverStatus, timedSession,
              sessionTime, lapDistanceM, sector, pitStatus);
-    if (d_.laps.size() != before) {
-        if (!playbackMode_) d_.learnSessionSectorSplits(d_.laps.last());
-        emit lapsChanged();
+    if (d_.laps.size() != before) emit lapsChanged();
+}
+
+void SessionModel::applyLapState(const tnrp::LapStateRow& state) {
+    if (playbackMode_) return;
+    // SessionData files the samples into lap blocks; the engine's LapTracker
+    // owns what the laps are worth.
+    for (const tnrp::LapStateLap& tracked : state.laps) {
+        LapBlock* lap = d_.lapByNum(tracked.lap);
+        if (!lap && d_.curLapNum == tracked.lap) lap = &d_.curLap;
+        if (!lap) continue;
+        lap->invalid = !tracked.valid;
+        if (tracked.time_ms) lap->lapTimeMs = *tracked.time_ms;
     }
+    d_.fastestLapNum = state.fastest_lap.value_or(-1);
+    d_.fastestLapMs = state.fastest_ms.value_or(INT_MAX);
+    d_.sessionSectorSplits = {};
+    for (int i = 0; i < 2; ++i)
+        if (state.sector_ends[i])
+            d_.sessionSectorSplits.push_back({0.0f, 0, *state.sector_ends[i], i + 1});
+    d_.currentStintStartTime = state.stint_start.value_or(0.0f);
+    d_.fuelUpperLimit = state.fuel_upper_limit ? static_cast<float>(*state.fuel_upper_limit) : -1.0f;
+    telemetryDirty_ = true;
+    scheduleFlush();
+    emit lapsChanged();
 }
 
 void SessionModel::beginIngestBatch() { ++ingestBatchDepth_; }
@@ -1104,6 +1092,19 @@ LapBlock* SessionModel::playbackStreamLap(float t, uint32_t familyBit) {
         mask = playbackActiveLapMasks_.value(lap->lapNum - 1);
         if (mask) {
             playbackActiveLapMasks_.insert(lap->lapNum, mask);
+            // The catalog's summary points (a status point at the lap's end)
+            // would sit ahead of every sample the stream appends from here,
+            // and the charts read each family in time order.
+            const auto dropFrom = [t](auto& rows) {
+                rows.erase(std::remove_if(rows.begin(), rows.end(),
+                                          [t](const auto& sample) { return sample.t >= t; }),
+                           rows.end());
+            };
+            if (mask & rowBit(1)) { dropFrom(lap->tel); dropFrom(lap->tyre); }
+            if (mask & rowBit(2)) dropFrom(lap->sts);
+            if (mask & rowBit(3)) dropFrom(lap->damage);
+            if (mask & rowBit(11)) dropFrom(lap->motion);
+            if (mask & rowBit(12)) dropFrom(lap->motionEx);
             // The lap the stream leaves keeps its progress; its samples are in
             // the session buffers, and lap views read it from the lap cache.
             if (LapBlock* previous = d_.lapByNum(lap->lapNum - 1)) {
@@ -1460,6 +1461,8 @@ const LapBlock* SessionModel::chartPrimaryLap(float sessionTime) const {
 
 const LapBlock* SessionModel::chartReferenceLap(ChartWindow window, int selectedLap,
                                                  float sessionTime) const {
+    if (secondaryBackground_ && (window == ChartWindow::CurrentLap || chartWindowIsTime(window)))
+        return secondaryBackgroundLap(window, sessionTime);
     const LapBlock* current = d_.currentLapAt(sessionTime);
     int lapNum = 0;
     if (window == ChartWindow::PreviousLap && current) lapNum = current->lapNum - 1;
@@ -1474,13 +1477,78 @@ const LapBlock* SessionModel::chartReferenceLap(ChartWindow window, int selected
     return playbackMode_ ? playbackLapData(lapNum) : d_.lapByNum(lapNum);
 }
 
+// Electron's background lap (chartCoordinates.tsx joinBackgroundLaps): B's
+// rows land at A's lap start plus their time into B's lap; B's previous lap
+// fills in from A's previous lap start, cut at the length of A's previous lap.
+const LapBlock* SessionModel::secondaryBackgroundLap(ChartWindow window, float sessionTime) const {
+    const SessionModel* b = secondaryReferenceModel_;
+    const LapBlock* current = d_.currentLapAt(sessionTime);
+    if (!b || !secondaryReferenceCatalog_ || !current) return nullptr;
+    const LapBlock* lap = b->playbackLapData(current->lapNum);
+    if (!lap || window == ChartWindow::CurrentLap) return lap;
+    const LapBlock* aPrevious = d_.lapByNum(current->lapNum - 1);
+    const float aPreviousLength = aPrevious ? current->startSessionTime - aPrevious->startSessionTime : 0.0f;
+    const LapBlock* previous = aPreviousLength > 0.0f ? b->playbackLapData(current->lapNum - 1) : nullptr;
+    const QString key = QStringLiteral("%1:%2:%3:%4:%5:%6")
+        .arg(current->lapNum).arg(current->startSessionTime).arg(aPreviousLength)
+        .arg(quintptr(lap)).arg(b->missingPlaybackLapMask(current->lapNum, ~0u))
+        .arg(previous ? b->missingPlaybackLapMask(current->lapNum - 1, ~0u) : 0u);
+    if (key == backgroundTimeKey_) return &backgroundTimeLap_;
+
+    LapBlock joined;
+    joined.lapNum = current->lapNum;
+    joined.startSessionTime = current->startSessionTime;
+    joined.endSessionTime = current->startSessionTime + (lap->endSessionTime - lap->startSessionTime);
+    joined.lapTimeMs = lap->lapTimeMs;
+    joined.invalid = lap->invalid;
+    const auto place = [&](auto member) {
+        auto& out = joined.*member;
+        if (previous) {
+            const float cut = previous->startSessionTime + aPreviousLength;
+            for (auto sample : previous->*member) {
+                if (sample.t >= cut) break;
+                if (sample.t < previous->startSessionTime) continue;
+                sample.t = aPrevious->startSessionTime + (sample.t - previous->startSessionTime);
+                out.push_back(sample);
+            }
+        }
+        for (auto sample : lap->*member) {
+            if (sample.t < lap->startSessionTime) continue;
+            sample.t = current->startSessionTime + (sample.t - lap->startSessionTime);
+            out.push_back(sample);
+        }
+    };
+    place(&LapBlock::tel);
+    place(&LapBlock::sts);
+    place(&LapBlock::tyre);
+    place(&LapBlock::damage);
+    place(&LapBlock::motion);
+    place(&LapBlock::motionEx);
+    place(&LapBlock::progress);
+    place(&LapBlock::positions);
+    backgroundTimeLap_ = std::move(joined);
+    backgroundTimeKey_ = key;
+    return &backgroundTimeLap_;
+}
+
+void SessionModel::setSecondaryBackground(bool on) {
+    if (secondaryBackground_ == on) return;
+    secondaryBackground_ = on;
+    backgroundTimeKey_.clear();
+    ++playbackDataRevision_;
+    emit chartConfigurationChanged();
+}
+
 void SessionModel::setSecondaryReference(std::shared_ptr<const tnrp::PlaybackLapBlocksRow> catalog,
-                                         const QString& date, SessionModel* model) {
-    if (secondaryReferenceCatalog_ == catalog && secondaryReferenceModel_ == model && secondaryReferenceDate_ == date) return;
+                                         const QString& primaryDate, const QString& date, SessionModel* model) {
+    if (secondaryReferenceCatalog_ == catalog && secondaryReferenceModel_ == model && secondaryReferenceDate_ == date &&
+        primaryReferenceDate_ == primaryDate) return;
     disconnect(secondaryReferenceConnection_);
     secondaryReferenceCatalog_ = catalog ? std::move(catalog) : nullptr;
+    primaryReferenceDate_ = secondaryReferenceCatalog_ ? primaryDate : QString();
     secondaryReferenceDate_ = secondaryReferenceCatalog_ ? date : QString();
     secondaryReferenceModel_ = secondaryReferenceCatalog_ ? model : nullptr;
+    backgroundTimeKey_.clear();
     // A B lap arriving redraws the charts that show it as their reference.
     if (secondaryReferenceModel_)
         secondaryReferenceConnection_ = connect(secondaryReferenceModel_, &SessionModel::referenceLapsInstalled, this, [this] {

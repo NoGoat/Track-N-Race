@@ -9,9 +9,9 @@ import { niceTicks } from '../lib/timechart/ticks'
 import { useChartCoordinates } from '../lib/chartCoordinates'
 import { formatChartComparisonTooltip } from '../lib/chartComparisonTooltip'
 import { useTelemetryStore } from '../stores/telemetryStore'
-import { useSideRows } from '../lib/lapDataSide'
+import { useLapDataSide, useSideRows } from '../lib/lapDataSide'
 import { ChartWindowOverrideSelect, ChartWindowScope, useChartWindowSeconds } from '../lib/chartWindowOverrides'
-import { ChartHeader, useChartHeaderSlot, useChartSplit, useSplitLegendState } from '../lib/chartSplit'
+import { ChartHeader, FilePageSplit, useChartHeaderSlot, useChartSplit, useSplitLegendState } from '../lib/chartSplit'
 import { HISTORY_ROW } from '../lib/historyDependencies'
 import { TYRE_CHART_Y_AXIS_SIZE } from '../lib/tyreChartLayout'
 import type { TyresPageLayout } from '../app/appConfig'
@@ -177,6 +177,9 @@ function TyreLineChartImpl<T extends { session_time: number }>(props: ChartProps
   } = props
   const coordinates = useChartCoordinates()
   const scopedWindowSeconds = useChartWindowSeconds(windowSeconds)
+  // The session clock is file A's; file B's rows run on B's own clock.
+  const side = useLapDataSide()
+  const followsSessionClock = followSessionClock && side?.side !== 'B'
   const rows = useSideRows(source === 'telemetry' ? 'telemetry' : 'damageHistory', useTelemetryStore(s => (source === 'telemetry'
     ? coordinates.distanceMode ? s.analyzeLapTelemetry : s.telemetry
     : coordinates.distanceMode ? s.analyzeLapDamageHistory : s.damageHistory)) as unknown as ColumnView<T>)
@@ -188,7 +191,7 @@ function TyreLineChartImpl<T extends { session_time: number }>(props: ChartProps
   const [hiddenSeries, setHiddenSeries] = useSplitLegendState<Record<string, boolean>>({})
   const toggleSeries = useCallback((label: string) => {
     setHiddenSeries(prev => ({ ...prev, [label]: !prev[label] }))
-  }, [])
+  }, [setHiddenSeries])
 
   const chartSeries = useMemo(() => series.map(s => ({
     ...s,
@@ -289,7 +292,7 @@ function TyreLineChartImpl<T extends { session_time: number }>(props: ChartProps
             axisLook={TYRE_AXIS_LOOK}
             tooltipStyle={TYRE_TOOLTIP_STYLE}
             fastScroll={fastScroll}
-            followSessionClock={followSessionClock}
+            followSessionClock={followsSessionClock}
             minScrollStallS={minScrollStallS}
           />
         )}
@@ -358,11 +361,11 @@ export default function TyreTrendCharts({ telemetry, damageHistory, tyreWearMode
   const innerSeries = useMemo(() => tempSeries('tyre_temp_inner'), [tempSeries])
   const brakeSeries = useMemo(() => tempSeries('brake_temp'), [tempSeries])
 
-  // Two files open: one chart per row on the Tyres page, so each chart's header
-  // spans A | B. The Overview strip goes 2x2 (four plots per row, each chart
-  // split A | B): stacking four charts in the strip's height left each plot ~20px tall.
+  // Two files open: file A's charts on the left and file B's on the right
+  // (FilePageSplit). The Overview strip's row goes 2x2 in each half: four
+  // charts across half the width left each plot too narrow.
   const split = useChartSplit()
-  const chartLayout = !split ? layout : layout === 'row' ? 'grid' : 'vertical'
+  const chartLayout = split && layout === 'row' ? 'grid' : layout
   const life = tyreWearMode === 'life'
   const wearSeries = useMemo((): SeriesDef<DamageRow>[] => [
     { label: 'FL', color: c.fl, getY: (rows, i) => life ? 100 - rows.num('tyre_wear_fl', i) : rows.num('tyre_wear_fl', i), lineWidth: 2 },
@@ -395,30 +398,34 @@ export default function TyreTrendCharts({ telemetry, damageHistory, tyreWearMode
     const odd = items.length % 2 !== 0
     const vertical = chartLayout === 'vertical'
 
+    // `relative` holds B's "No lap N" notice over its own chart.
     return (
-      <div
-        className={vertical
-          ? 'h-full flex flex-col divide-y divide-[var(--border)] bg-[var(--border)] overflow-hidden'
-          : 'grid grid-cols-2 h-full gap-[1px] bg-[var(--border)] overflow-hidden'}
-        style={vertical ? undefined : { gridAutoRows: '1fr' }}
-      >
-        {items.map(({ key, el }, i) => (
-          <div key={key} className={`${vertical ? 'flex-1 min-h-0' : 'h-full'} flex flex-col overflow-hidden${!vertical && odd && i === items.length - 1 ? ' col-span-2' : ''}`}>
-            {el}
-          </div>
-        ))}
-      </div>
+      <FilePageSplit>
+        <div
+          className={vertical
+            ? 'h-full flex flex-col divide-y divide-[var(--border)] bg-[var(--border)] overflow-hidden'
+            : 'grid grid-cols-2 h-full gap-[1px] bg-[var(--border)] overflow-hidden'}
+          style={vertical ? undefined : { gridAutoRows: '1fr' }}
+        >
+          {items.map(({ key, el }, i) => (
+            <div key={key} className={`${vertical ? 'flex-1 min-h-0' : 'h-full'} relative flex flex-col overflow-hidden${!vertical && odd && i === items.length - 1 ? ' col-span-2' : ''}`}>
+              {el}
+            </div>
+          ))}
+        </div>
+      </FilePageSplit>
     )
   }
 
-  // Each chart gets a real box for divide-x to border: on a split page the chart's
-  // own root is ChartSplit's display:contents wrapper, which cannot draw one.
+  // Each chart gets a real box for divide-x to border.
   return (
-    <div className="flex h-full divide-x divide-[var(--border)]">
-      {visibleGraphs.surfaceTemp && <div className="flex-1 min-w-0 flex">{surfaceEl}</div>}
-      {visibleGraphs.innerTemp   && <div className="flex-1 min-w-0 flex">{innerEl}</div>}
-      {visibleGraphs.brakeTemp   && <div className="flex-1 min-w-0 flex">{brakeEl}</div>}
-      {visibleGraphs.tyreLife    && <div className="flex-1 min-w-0 flex">{wearEl}</div>}
-    </div>
+    <FilePageSplit>
+      <div className="flex h-full divide-x divide-[var(--border)]">
+        {visibleGraphs.surfaceTemp && <div className="relative flex-1 min-w-0 flex">{surfaceEl}</div>}
+        {visibleGraphs.innerTemp   && <div className="relative flex-1 min-w-0 flex">{innerEl}</div>}
+        {visibleGraphs.brakeTemp   && <div className="relative flex-1 min-w-0 flex">{brakeEl}</div>}
+        {visibleGraphs.tyreLife    && <div className="relative flex-1 min-w-0 flex">{wearEl}</div>}
+      </div>
+    </FilePageSplit>
   )
 }

@@ -54,22 +54,61 @@ interface PositionsMsg {
   cars: Array<{ idx: number; x: number; z: number }>
 }
 
+// One complete sample of a row family for one car, as the engine merged it:
+// `values` holds every field the car has, keyed by its JSON name. A record
+// with no values withdraws the car (`present` is 0).
+export interface DecodedRecord {
+  type: 'record'
+  rowType: number
+  car: number
+  // The state at a seek, load or driver switch rather than a streamed sample.
+  seed: boolean
+  session_time: number
+  present: number
+  values: Record<string, number | boolean>
+}
+
+// The record field tables, from the library's recordSchemaJson(): field names
+// per row type in wire order, and the fields whose rows hold a boolean.
+export interface RecordSchema {
+  fields: Record<string, readonly string[]>
+  bool: readonly string[]
+}
+
+let recordFieldNames: Array<readonly string[] | undefined> = []
+let recordBoolFields = new Set<string>()
+
+export function setRecordSchema(schema: RecordSchema | string): void {
+  const parsed: RecordSchema = typeof schema === 'string' ? JSON.parse(schema) : schema
+  const names: Array<readonly string[] | undefined> = []
+  for (const [rowType, fields] of Object.entries(parsed.fields)) names[Number(rowType)] = fields
+  recordFieldNames = names
+  recordBoolFields = new Set(parsed.bool)
+}
+
 // Decoder for the hot-row binary wire format produced by the native engine.
 // MUST stay in lockstep with protocol_parser_library/include/tnrp/BinaryRows.h.
 //
 // A batch is a concatenation of records, each `u8 tag` + fixed little-endian
 // fields. `ts` is not transmitted (the live charts key off session_time). The
-// decoded objects intentionally match the JSON row shapes so they can be fed
-// straight through the existing message handlers.
+// streamed rows are records (lib/recordRows.ts turns them into rows); the
+// fixed tags 1-4 remain only in the history of a seek flush, decoded into the
+// JSON row shapes.
 
 const TAG_TELEMETRY = 1
 const TAG_MOTION = 2
 const TAG_POSITIONS = 3
 const TAG_MOTION_EX = 4
+const TAG_RECORD = 6
 const REV_LIGHTS_PERCENT_UNAVAILABLE = 0xff
 const REV_LIGHTS_BIT_VALUE_UNAVAILABLE = 0xffff
 
-export type DecodedHotRow = TelemetryRow | MotionRow | MotionExRow | PositionsMsg
+// Record: u8 tag, u8 row type, u8 car index, u8 flags (bit 0: seed), f32
+// session_time, u64 presence (bit i: field i of the row type's schema), then
+// one f32 per set bit, in field order.
+const RECORD_SEED = 0x01
+
+export type DecodedHotRow = TelemetryRow | MotionRow | MotionExRow | PositionsMsg | DecodedRecord
 
 // Decode at most maxRows starting at a record boundary and return the next byte
 // offset. Seek backfills call this repeatedly with a bounded row count so the
@@ -149,6 +188,36 @@ export function decodeBinaryBatchRange(
         const front_aero_height_mm = dv.getFloat64(o, true); o += 8
         const rear_aero_height_mm = dv.getFloat64(o, true); o += 8
         visit({ type: 'motion_ex', ts: '', session_time, front_aero_height_mm, rear_aero_height_mm })
+        break
+      }
+      case TAG_RECORD: {
+        const start = o - 1
+        const rowType = dv.getUint8(o); o += 1
+        const car = dv.getUint8(o); o += 1
+        const flags = dv.getUint8(o); o += 1
+        const session_time = dv.getFloat32(o, true); o += 4
+        const low = dv.getUint32(o, true); o += 4
+        const high = dv.getUint32(o, true); o += 4
+        const fields = recordFieldNames[rowType]
+        if (!fields) {
+          throw new Error(recordFieldNames.length === 0
+            ? 'Record received before the record schema was set'
+            : `Record of unknown row type ${rowType} at byte offset ${start} of ${len}`)
+        }
+        const values: Record<string, number | boolean> = {}
+        let present = 0
+        for (let i = 0; i < 64; i++) {
+          const set = i < 32 ? (low >>> i) & 1 : (high >>> (i - 32)) & 1
+          if (!set) continue
+          if (i >= fields.length || o + 4 > len) {
+            throw new Error(`Malformed record (row ${rowType}) at byte offset ${start} of ${len}`)
+          }
+          const value = dv.getFloat32(o, true); o += 4
+          const name = fields[i]
+          values[name] = recordBoolFields.has(name) ? value !== 0 : value
+          present++
+        }
+        visit({ type: 'record', rowType, car, seed: (flags & RECORD_SEED) !== 0, session_time, present, values })
         break
       }
       default:

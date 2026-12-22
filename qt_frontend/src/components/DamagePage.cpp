@@ -464,6 +464,7 @@ void DamagePage::buildCards() {
                                         QStringLiteral("%"), density_);
         wearLayout->addWidget(wearCards_[i], 1);
     }
+    applySecondaryCards();
 }
 
 void DamagePage::refreshTitles() {
@@ -556,15 +557,26 @@ void DamagePage::changeEvent(QEvent* event) {
     }
 }
 
-// The page follows the streamed driver: the player live, the driver
-// selector's car in V6 playback. Everything comes from the latest damage row.
-void DamagePage::refresh() {
-    const std::optional<int> engine = num(damage_, &DamageRow::engine_damage);
-    const std::optional<int> gearbox = num(damage_, &DamageRow::gearbox_damage);
-    const std::optional<int> drs = num(damage_, &DamageRow::drs_fault);
-    const std::optional<int> ers = num(damage_, &DamageRow::ers_fault);
-    const std::optional<int> blown = num(damage_, &DamageRow::engine_blown);
-    const std::optional<int> seized = num(damage_, &DamageRow::engine_seized);
+namespace {
+struct CardValue { QString value; QColor color; };
+
+int DamageRow::* const kWearFields[DamageLayout::WearCount] = {
+    &DamageRow::engine_ice_wear, &DamageRow::engine_mguh_wear, &DamageRow::engine_mguk_wear,
+    &DamageRow::engine_es_wear, &DamageRow::engine_ce_wear, &DamageRow::engine_tc_wear,
+    // engine_damage / gearbox_damage are reported as "damage" but behave as wear.
+    &DamageRow::engine_damage, &DamageRow::gearbox_damage,
+};
+
+// The status and wear cards' values for one file's damage row; `withUnit`
+// puts the % in the text (file B's figure has no unit label of its own).
+void damageCardValues(const std::optional<DamageRow>& damage, bool withUnit,
+                      CardValue (&status)[DamageLayout::StatusCount], CardValue (&wear)[DamageLayout::WearCount]) {
+    const std::optional<int> engine = num(damage, &DamageRow::engine_damage);
+    const std::optional<int> gearbox = num(damage, &DamageRow::gearbox_damage);
+    const std::optional<int> drs = num(damage, &DamageRow::drs_fault);
+    const std::optional<int> ers = num(damage, &DamageRow::ers_fault);
+    const std::optional<int> blown = num(damage, &DamageRow::engine_blown);
+    const std::optional<int> seized = num(damage, &DamageRow::engine_seized);
     // The game sets blown/seized for some failures only (e.g. not an MGU-H
     // failure), so overall engine wear at 100% without either flag reads as FAIL.
     QString engineStatus;
@@ -573,7 +585,9 @@ void DamagePage::refresh() {
     else if (engine && *engine >= 100) engineStatus = QStringLiteral("FAIL");
     else if (seized || blown) engineStatus = QStringLiteral("OK");
 
-    const auto pctText = [](std::optional<int> v) { return v ? QString::number(*v) : SummaryCard::kMissing; };
+    const auto pctText = [withUnit](std::optional<int> v) {
+        return !v ? SummaryCard::kMissing : withUnit ? QStringLiteral("%1%").arg(*v) : QString::number(*v);
+    };
     const auto wearColor = [](std::optional<int> v) { return v ? severityColor(wearSeverity(v)) : QColor(); };
     const auto fault = [](std::optional<int> v) {
         return !v ? SummaryCard::kMissing : *v ? QStringLiteral("FAULT") : QStringLiteral("OK");
@@ -581,40 +595,56 @@ void DamagePage::refresh() {
     const auto faultColor = [](std::optional<int> v) {
         return !v ? QColor() : severityColor(*v ? Severity::Crit : Severity::Ok);
     };
+    status[DamageLayout::Engine] = {pctText(engine), wearColor(engine)};
+    status[DamageLayout::Gearbox] = {pctText(gearbox), wearColor(gearbox)};
+    status[DamageLayout::WingFault] = {fault(drs), faultColor(drs)};
+    status[DamageLayout::ErsFault] = {fault(ers), faultColor(ers)};
+    status[DamageLayout::EngineStatus] = {
+        engineStatus.isEmpty() ? SummaryCard::kMissing : engineStatus,
+        engineStatus.isEmpty() ? QColor()
+            : severityColor(engineStatus == QLatin1String("OK") ? Severity::Ok : Severity::Crit)};
+    for (int i = 0; i < DamageLayout::WearCount; ++i) {
+        const std::optional<int> value = num(damage, kWearFields[i]);
+        wear[i] = {pctText(value), wearColor(value)};
+    }
+}
+}  // namespace
 
-    struct Card { QString value; QColor color; const char* sub; };
-    const Card cards[DamageLayout::StatusCount] = {
-        {pctText(engine), wearColor(engine), "Overall wear"},
-        {pctText(gearbox), wearColor(gearbox), "Wear"},
-        {fault(drs), faultColor(drs), "Fault flag"},
-        {fault(ers), faultColor(ers), "Fault flag"},
-        {engineStatus.isEmpty() ? SummaryCard::kMissing : engineStatus,
-         engineStatus.isEmpty() ? QColor()
-             : severityColor(engineStatus == QLatin1String("OK") ? Severity::Ok : Severity::Crit),
-         "Blown / seized / fail"},
-    };
+// The page follows the streamed driver: the player live, the driver
+// selector's car in V6 playback. Everything comes from the latest damage row;
+// with a second file open each card shows B's a size smaller under A's.
+void DamagePage::refresh() {
+    static const char* const kSubs[DamageLayout::StatusCount] = {
+        "Overall wear", "Wear", "Fault flag", "Fault flag", "Blown / seized / fail"};
+    CardValue status[DamageLayout::StatusCount], wear[DamageLayout::WearCount];
+    damageCardValues(damage_, false, status, wear);
     for (int i = 0; i < DamageLayout::StatusCount; ++i) {
         if (!statusCards_[i]) continue;
-        statusCards_[i]->setValue(cards[i].value, cards[i].color);
-        statusCards_[i]->setSub(QString::fromLatin1(cards[i].sub));
+        statusCards_[i]->setValue(status[i].value, status[i].color);
+        statusCards_[i]->setSub(QString::fromLatin1(kSubs[i]));
     }
-
-    int DamageRow::* const wearFields[DamageLayout::WearCount] = {
-        &DamageRow::engine_ice_wear, &DamageRow::engine_mguh_wear, &DamageRow::engine_mguk_wear,
-        &DamageRow::engine_es_wear, &DamageRow::engine_ce_wear, &DamageRow::engine_tc_wear,
-        // engine_damage / gearbox_damage are reported as "damage" but behave as wear.
-        &DamageRow::engine_damage, &DamageRow::gearbox_damage,
-    };
-    for (int i = 0; i < DamageLayout::WearCount; ++i) {
-        if (!wearCards_[i]) continue;
-        const std::optional<int> value = num(damage_, wearFields[i]);
-        wearCards_[i]->setValue(pctText(value), wearColor(value));
-    }
-
+    for (int i = 0; i < DamageLayout::WearCount; ++i)
+        if (wearCards_[i]) wearCards_[i]->setValue(wear[i].value, wear[i].color);
     if (diagram_) diagram_->setDamage(damage_);
+    refreshSecondaryCards();
+}
+
+void DamagePage::refreshSecondaryCards() {
+    if (!secondaryShown_) return;
+    CardValue status[DamageLayout::StatusCount], wear[DamageLayout::WearCount];
+    damageCardValues(damageB_, true, status, wear);
+    for (int i = 0; i < DamageLayout::StatusCount; ++i)
+        if (statusCards_[i]) statusCards_[i]->setSecondaryValue(status[i].value, status[i].color);
+    for (int i = 0; i < DamageLayout::WearCount; ++i)
+        if (wearCards_[i]) wearCards_[i]->setSecondaryValue(wear[i].value, wear[i].color);
 }
 
 void DamagePage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB) {
+    if (secondaryShown_ != on) {
+        secondaryShown_ = on;
+        if (!on) damageB_.reset();
+        applySecondaryCards();
+    }
     // Damage 9: two half-width cars, each under its file's coloured date.
     if (diagram_)
         diagram_->setFileHeading(on ? (dateA.isEmpty() ? tnr::fileLabel(true) : dateA) : QString(),
@@ -635,6 +665,18 @@ void DamagePage::setSecondaryShown(bool on, const QString& dateA, const QString&
 }
 
 void DamagePage::updateSecondary(const DamageRow* damage) {
-    if (!diagramB_) return;
-    diagramB_->setDamage(damage ? std::optional<DamageRow>(*damage) : std::nullopt);
+    if (!secondaryShown_) return;
+    if (damage) damageB_ = *damage;
+    else damageB_.reset();
+    refreshSecondaryCards();
+    if (diagramB_) diagramB_->setDamage(damageB_);
+}
+
+// The cards' B figures shown or hidden; rebuilt cards (a density change) start hidden.
+void DamagePage::applySecondaryCards() {
+    for (SummaryCard* card : statusCards_)
+        if (card) card->setSecondaryShown(secondaryShown_);
+    for (SummaryCard* card : wearCards_)
+        if (card) card->setSecondaryShown(secondaryShown_);
+    refreshSecondaryCards();
 }

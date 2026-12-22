@@ -52,7 +52,7 @@ public:
         bool schedule = false;
         {
             QMutexLocker lock(&mutex_);
-            Event& event = dataEventLocked();
+            Event& event = dataEventLocked(false);
             if (!event.rows.isEmpty()) event.rows.append('\n');
             event.rows.append(json.data(), static_cast<qsizetype>(json.size()));
             schedule = scheduleLocked();
@@ -66,7 +66,7 @@ public:
         bool schedule = false;
         {
             QMutexLocker lock(&mutex_);
-            dataEventLocked().binary.append(reinterpret_cast<const char*>(data),
+            dataEventLocked(true).binary.append(reinterpret_cast<const char*>(data),
                                             static_cast<qsizetype>(len));
             schedule = scheduleLocked();
         }
@@ -139,10 +139,15 @@ private:
         std::shared_ptr<EngineSeekFlush> flush;
     };
 
-    // The data event rows are appended to: the queue tail, unless that is a
-    // seek flush (rows after a flush must be delivered after it).
-    Event& dataEventLocked() {
-        if (events_.empty() || events_.back().flush) events_.emplace_back();
+    // The data event rows or binary are appended to: the queue tail, unless
+    // that is a seek flush (rows after a flush must be delivered after it), or
+    // rows would follow its binary. An event delivers its rows before its
+    // binary, and TNRD V6 telemetry arrives both ways (packed patches, JSON
+    // seed rows), so each must stay in engine order.
+    Event& dataEventLocked(bool binary) {
+        if (events_.empty() || events_.back().flush ||
+            (!binary && !events_.back().binary.isEmpty()))
+            events_.emplace_back();
         return events_.back();
     }
 

@@ -298,8 +298,10 @@ endif()
 if(MSVC)
     # /O2 full speed, /Oi intrinsics, /Ot favour speed. /GL+/LTCG is the IPO path
     # CMake already wires up above, so it isn't repeated here. /OPT:REF,/OPT:ICF
-    # strip unused code and fold identical functions at link.
-    target_compile_options(native_recorder PRIVATE
+    # strip unused code and fold identical functions at link. /MP compiles this
+    # target's sources in parallel; the Visual Studio generator's --parallel
+    # only runs separate projects at once.
+    target_compile_options(native_recorder PRIVATE /MP
         $<$<NOT:$<CONFIG:Debug>>:/O2 /Oi /Ot>)
     target_link_options(native_recorder PRIVATE
         $<$<NOT:$<CONFIG:Debug>>:/OPT:REF /OPT:ICF>)

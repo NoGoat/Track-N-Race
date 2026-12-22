@@ -31,10 +31,22 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <tuple>
 #include <vector>
 
 namespace {
 constexpr const char* kChartKeys[] = {"surfaceTemp", "innerTemp", "brakeTemp", "tyreLife"};
+
+// The allocation the tables show; the row's timestamp is ignored.
+bool sameAllocation(const tnrp::TyreSetsRow& a, const tnrp::TyreSetsRow& b) {
+    auto fields = [](const tnrp::TyreSet& s) {
+        return std::tie(s.idx, s.actual_compound, s.visual_compound, s.wear, s.available, s.recommended_session,
+                        s.life_span, s.usable_life, s.lap_delta_ms, s.fitted, s.avg_wear_per_lap);
+    };
+    return a.car_idx == b.car_idx && a.fitted_idx == b.fitted_idx
+        && std::equal(a.sets.begin(), a.sets.end(), b.sets.begin(), b.sets.end(),
+                      [&](const tnrp::TyreSet& x, const tnrp::TyreSet& y) { return fields(x) == fields(y); });
+}
 
 // One section of the allocation list (dry or wet sets), Electron's SetSection.
 QTableWidget* makeSetsTable() {
@@ -529,9 +541,9 @@ void TyresPage::configureTyreCharts(TyreChartsWidget* charts) {
             s.value(QStringLiteral("tyresLayout/charts/") + kChartKeys[i], true).toBool());
 }
 
-void TyresPage::setSecondaryModel(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA) {
+void TyresPage::setSecondaryModel(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA, bool charts) {
     tyreCards_->setSecondarySource(model, std::move(bTimeForA));
-    if (!model) {
+    if (!model || !charts) {
         tyreChartsB_ = nullptr;
         tyreChartHost_->setSecondary(nullptr);
         return;
@@ -551,21 +563,25 @@ void TyresPage::setSecondaryTime(float t) {
     if (tyreChartsB_) tyreChartsB_->setCurrentTime(t);
 }
 
-void TyresPage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB) {
+void TyresPage::setSecondaryShown(bool on, const QString& dateA, const QString& dateB, bool cards) {
     dateA_ = dateA;
     dateB_ = dateB;
     secondaryShown_ = on;
+    secondaryCards_ = on && cards;
     if (!on) setsB_.reset();
-    tyreCards_->setSecondaryShown(on);
+    tyreCards_->setSecondaryShown(secondaryCards_);
     updateAllocationPage();
 }
 
 void TyresPage::updateSecondary(const tnrp::TyreSetsRow* tyreSets, const TelemetryRow* telemetry, const DamageRow* damage) {
     if (!secondaryShown_) return;
-    tyreCards_->updateSecondary(telemetry, damage);
-    if (tyreSets) setsB_ = *tyreSets;
+    if (secondaryCards_) tyreCards_->updateSecondary(telemetry, damage);
+    // Every file B batch passes B's latest sets. Rebuilding the tables for each
+    // one stalls playback, so only a changed allocation refreshes them.
+    if (!tyreSets || (setsB_ && sameAllocation(*setsB_, *tyreSets))) return;
+    setsB_ = *tyreSets;
     if (allocationStack_->currentWidget() == rack_) refreshRack();
-    else if (tyreSets) refreshTwoFileList();
+    else refreshTwoFileList();
 }
 
 void TyresPage::setAllocationRack(bool rack) {

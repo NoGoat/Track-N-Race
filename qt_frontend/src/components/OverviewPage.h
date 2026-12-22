@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 #include <limits>
 
@@ -75,6 +76,9 @@ public:
     void setSecondaryCardsShown(bool on);
     void setSecondaryRows(const TelemetryRow* telemetry, const StatusRow* status,
                           const LapRow* lap, const DamageRow* damage);
+    // Tyre tables 1: corners in the table view pair each row with file B's at
+    // the same lap-synced moment (`bTimeForA`); null model: A alone.
+    void setSecondaryTableSource(SessionModel* model, std::function<std::optional<float>(float)> bTimeForA);
 
     // Per-graph Chart/Table toggles (driven by the Settings "Graphs" tab via
     // MainWindow). The tyre strip shares the Tyres page's tyre-graph settings.

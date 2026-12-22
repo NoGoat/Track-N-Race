@@ -1,5 +1,6 @@
 package com.nogoat.tracknrace
 
+import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -22,13 +23,20 @@ internal class RowSamples(private val row: RowFamily, private val keys: List<Str
     }
 
     fun add(sessionTime: Float, values: FloatArray) {
-        if (count == times.size) {
-            times = times.copyOf(count * 2)
-            columns = Array(columns.size) { columns[it].copyOf(count * 2) }
-        }
+        if (count == times.size) grow()
         times[count] = sessionTime.toDouble()
         for (index in keys.indices) columns[index][count] = values[index]
         count++
+    }
+
+    /** One record's fields by key, NaN where the record has none. */
+    fun add(record: DecodedRecord) {
+        add(record.sessionTime, FloatArray(keys.size) { record.value(keys[it]) })
+    }
+
+    private fun grow() {
+        times = times.copyOf(count * 2)
+        columns = Array(columns.size) { columns[it].copyOf(count * 2) }
     }
 }
 
@@ -62,8 +70,11 @@ internal class BinarySamples(telemetry: Boolean, motion: Boolean, motionEx: Bool
  * Allocation-light decoder for the libtnrp hot-row wire format.
  *
  * Keep this in lockstep with protocol_parser_library/include/tnrp/BinaryRows.h.
- * The Android dashboard consumes the player telemetry and the all-car position
- * row; the graph tabs every telemetry, motion and motion-ex record.
+ * The streamed rows are records (tag 6, [DecodedRecord]): the engine's merged
+ * state of a family for one car, so nothing here merges. The fixed tags 1-4
+ * remain in the history of a seek flush before V6. The dashboard consumes the
+ * player telemetry and every car's position; the graph tabs every telemetry,
+ * motion and motion-ex sample; the other families go back as JSON rows.
  */
 internal object BinaryTelemetryDecoder {
     private const val TAG_TELEMETRY = 1
@@ -80,15 +91,22 @@ internal object BinaryTelemetryDecoder {
         val telemetryRows: Int,
         val positionRows: Int,
         val malformed: Boolean,
+        /** The records of the other families as their JSON rows, in order: status, damage, lap, timing, all_status. */
+        val rows: List<JSONObject> = emptyList(),
     )
 
-    /** The newest telemetry and positions of a batch; every hot record also goes to [samples] when given. */
-    fun decodeLatest(bytes: ByteArray, samples: BinarySamples? = null): Result {
+    /**
+     * The newest telemetry and positions of a batch; every hot sample also goes
+     * to [samples] when given. Records update [records], the per-car tables
+     * kept across batches.
+     */
+    fun decodeLatest(bytes: ByteArray, samples: BinarySamples? = null, records: RecordRowState = RecordRowState()): Result {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         var latest: HotTelemetry? = null
         var latestPositions: MapPositions? = null
         var telemetryRows = 0
         var positionRows = 0
+        val rows = ArrayList<JSONObject>()
 
         while (buffer.hasRemaining()) {
             when (buffer.get().toInt() and 0xff) {
@@ -142,6 +160,10 @@ internal object BinaryTelemetryDecoder {
                         tyreInnerFr = tyreInnerFr,
                         tyreInnerRl = tyreInnerRl,
                         tyreInnerRr = tyreInnerRr,
+                        brakeFl = brakeFl,
+                        brakeFr = brakeFr,
+                        brakeRl = brakeRl,
+                        brakeRr = brakeRr,
                     )
                     samples?.telemetry?.add(
                         sessionTime,
@@ -200,10 +222,80 @@ internal object BinaryTelemetryDecoder {
                     positionRows++
                 }
 
-                else -> return Result(latest, latestPositions, telemetryRows, positionRows, true)
+                DecodedRecord.TAG -> {
+                    val record = DecodedRecord.read(buffer)
+                        ?: return Result(latest, latestPositions, telemetryRows, positionRows, true, rows)
+                    val row = records.apply(record)
+                    when (record.rowType) {
+                        RecordRowState.ROW_TELEMETRY -> {
+                            latest = hotTelemetryOf(record)
+                            samples?.telemetry?.add(record)
+                            telemetryRows++
+                        }
+                        RecordRowState.ROW_MOTION -> samples?.motion?.add(record)
+                        RecordRowState.ROW_MOTION_EX -> samples?.motionEx?.add(record)
+                        else -> if (row != null) rows.add(row)
+                    }
+                }
+
+                else -> return Result(latest, latestPositions, telemetryRows, positionRows, true, rows)
             }
         }
-        return Result(latest, latestPositions, telemetryRows, positionRows, false)
+        for (rowType in records.takeChanged()) {
+            if (rowType == RecordRowState.ROW_POSITIONS) {
+                latestPositions = positionsOf(records)
+                positionRows++
+            } else {
+                rows.add(records.tableRow(rowType))
+            }
+        }
+        return Result(latest, latestPositions, telemetryRows, positionRows, false, rows)
+    }
+
+    /** A telemetry record as the hot sample; a field it lacks reads as no data. */
+    private fun hotTelemetryOf(record: DecodedRecord): HotTelemetry {
+        fun int(name: String): Int = record.value(name).takeUnless { it.isNaN() }?.toInt() ?: 0
+        fun optionalInt(name: String): Int? = record.value(name).takeUnless { it.isNaN() }?.toInt()
+        fun real(name: String): Float = record.value(name).takeUnless { it.isNaN() } ?: 0f
+        return HotTelemetry(
+            sessionTime = record.sessionTime,
+            speedKph = int("speed_kph"),
+            rpm = int("rpm"),
+            gear = int("gear"),
+            throttle = real("throttle"),
+            brake = real("brake"),
+            steering = real("steering").toDouble(),
+            drs = int("drs"),
+            revLightsPercent = optionalInt("rev_lights_pct"),
+            revLightsBitValue = optionalInt("rev_lights_bit_value"),
+            slm = int("slm"),
+            engineTemp = int("engine_temp"),
+            tyreSurfaceFl = int("tyre_temp_surface_fl"),
+            tyreSurfaceFr = int("tyre_temp_surface_fr"),
+            tyreSurfaceRl = int("tyre_temp_surface_rl"),
+            tyreSurfaceRr = int("tyre_temp_surface_rr"),
+            tyreInnerFl = int("tyre_temp_inner_fl"),
+            tyreInnerFr = int("tyre_temp_inner_fr"),
+            tyreInnerRl = int("tyre_temp_inner_rl"),
+            tyreInnerRr = int("tyre_temp_inner_rr"),
+            brakeFl = int("brake_temp_fl"),
+            brakeFr = int("brake_temp_fr"),
+            brakeRl = int("brake_temp_rl"),
+            brakeRr = int("brake_temp_rr"),
+        )
+    }
+
+    /** Every car's position record as the map's positions; a car without one is unknown. */
+    private fun positionsOf(records: RecordRowState): MapPositions {
+        val cars = records.cars(RecordRowState.ROW_POSITIONS)
+        val count = (cars.maxOfOrNull { it.car } ?: -1) + 1
+        val xByCar = DoubleArray(count) { Double.NaN }
+        val zByCar = DoubleArray(count) { Double.NaN }
+        for (record in cars) {
+            xByCar[record.car] = record.value("x").toDouble()
+            zByCar[record.car] = record.value("z").toDouble()
+        }
+        return MapPositions(records.followed, xByCar, zByCar)
     }
 
     private fun ByteBuffer.skipChecked(byteCount: Int): Boolean {
