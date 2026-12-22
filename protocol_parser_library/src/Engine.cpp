@@ -1157,8 +1157,17 @@ void Engine::onDatagram(const uint8_t* data, int length) {
     // interleaves it with the real UID after SEND (seen in F1 25 2026
     // captures), so it must neither reset history nor become the identity.
     if (r.format != 0 && r.sessionUid != 0) {
-        if (liveSessionUidKnown_ && r.sessionUid != liveSessionUid_)
-            resetLiveSessionHistoryLocked();
+        const bool newSession = liveSessionUid_ != 0 && r.sessionUid != liveSessionUid_;
+        if (liveSessionUidKnown_) {
+            if (newSession) resetLiveSessionHistoryLocked();
+        } else if (newSession || r.sessionTime < liveLaps_.latestTime() - 0.2f) {
+            // The first packet since a recording was open. Loading one drops
+            // everything live except the laps, which stay in case their
+            // session goes on. It did not, or it went back in the meantime.
+            if (newSession) liveLaps_.reset();
+            else liveLaps_.rewind(r.sessionTime);
+            liveLapStateDirty_ = true;
+        }
         liveSessionUid_ = r.sessionUid;
         liveSessionUidKnown_ = true;
     }

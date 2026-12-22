@@ -59,6 +59,8 @@ public:
     // A flashback (or the session clock going back) to `target`: everything
     // after it is forgotten and the lap holding it runs again.
     bool rewind(float target);
+    // Session time of the newest row seen, -1 before the first.
+    float latestTime() const { return latestTime_; }
 
     // The lap in progress, or null between laps and outside flying laps.
     const TrackedLap* currentLap() const;

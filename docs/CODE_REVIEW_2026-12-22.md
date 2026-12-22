@@ -6,7 +6,7 @@ All of the project's own code has been read, apart from some parts of the chart 
 
 195 findings: 6 High · 48 Medium · 123 Low · 18 Info
 
-Two of them have been fixed since, in the uncommitted changes: [ELE-40](#ele-40) and [MIN-07](#min-07).
+Three of them have been fixed since: [ELE-40](#ele-40), [MIN-07](#min-07) and [LIB-06](#lib-06).
 
 All six High findings are also in the released version 1.7.0, so people have them today. [MIN-02](#min-02) was found in the released program itself, the other five in the code of that version.
 
@@ -90,7 +90,7 @@ Known gaps are left out: rows marked "Not done" in [frontends_parity.md](fronten
 | [LIB-03](#lib-03) | Packets with session UID 0 wipe per-session state | Proven |
 | [LIB-04](#lib-04) | A live packet can be processed after a recording has opened | Code |
 | [LIB-05](#lib-05) | Changing the protocol setting relabels an open recording | Code |
-| [LIB-06](#lib-06) | Old laps survive into the next session after a recording was open | Code |
+| [LIB-06](#lib-06) | Old laps survive into the next session after a recording was open (fixed) | Code |
 | [LIB-07](#lib-07) | Opening a damaged recording over an open one leaves playback stuck (Qt) | Code |
 | [LIB-08](#lib-08) | Timing tower may be empty while spectating | Unconfirmed |
 | [LIB-23](#lib-23) | A new session is not announced to the apps when "Session End" was missed | Code |
@@ -216,15 +216,15 @@ Checked against `udp_capture_sao_paulo.bin` (2,498,862 packets). After the race 
 
 <a id="lib-06"></a>
 
-### LIB-06 · Medium · Old laps survive into the next session after a recording was open
+### LIB-06 · Medium · Old laps survive into the next session after a recording was open (fixed)
 
-**Basis:** Code · **Where:** [Engine.cpp:1870-1881](../protocol_parser_library/src/Engine.cpp#L1870-L1881), [Engine.cpp:2571](../protocol_parser_library/src/Engine.cpp#L2571), [LapTracker.cpp:125](../protocol_parser_library/src/LapTracker.cpp#L125)
+**Basis:** Code · **Where:** [Engine.cpp:1159-1173](../protocol_parser_library/src/Engine.cpp#L1159-L1173), [Engine.cpp:1879-1890](../protocol_parser_library/src/Engine.cpp#L1879-L1890), [LapTracker.cpp:125](../protocol_parser_library/src/LapTracker.cpp#L125)
 
-Opening a recording clears the live state and sets `liveSessionUidKnown_ = false`, but leaves `liveLaps_` (the lap tracker) as it was. If the game starts a different session before the recording is closed, the next packet cannot be recognised as a new session, so the tracker is never reset.
+Opening a recording clears the live state and sets `liveSessionUidKnown_ = false`, but leaves `liveLaps_` (the lap tracker) as it was. The next packet can then not be recognised as a new session, so the tracker is never reset. Opening and closing a recording between two sessions is enough. Version 1.7.0 does not have this: the tracker is new since commit 438aa6b.
 
 `LapTracker::onLap` then ignores every lap numbered below the old current lap as "an older snapshot arriving late". Leaving at lap 20 and starting a new race means laps 1 to 19 of the new race are not tracked: the lap list, fastest lap, live delta and fuel axis all still show the old race.
 
-**Fix:** remember which session UID the tracker belongs to and reset it when that differs, instead of relying on `liveSessionUidKnown_`.
+**Fixed** in the uncommitted changes: the first live packet after a recording now resets the tracker when the session UID differs, and rewinds it when the same session has gone back in time. When the session simply goes on, its laps are kept. It has not been built or run yet.
 
 <a id="lib-07"></a>
 
