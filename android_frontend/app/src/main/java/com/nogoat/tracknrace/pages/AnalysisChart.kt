@@ -81,6 +81,7 @@ import com.nogoat.tracknrace.AnalysisCatalog
 import com.nogoat.tracknrace.AnalysisDeltaCurve
 import com.nogoat.tracknrace.AnalysisDeltaSummary
 import com.nogoat.tracknrace.AnalysisLap
+import com.nogoat.tracknrace.AnalysisMetric
 import com.nogoat.tracknrace.AnalysisSeries
 import com.nogoat.tracknrace.formatDelta
 import com.nogoat.tracknrace.resolvedSectorSplits

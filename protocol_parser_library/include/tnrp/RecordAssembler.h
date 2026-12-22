@@ -53,14 +53,14 @@ public:
     }
     int followedDriver() const { return followed_; }
 
-    // One sample of `v6Type` for `car` at `time`. `emit` receives the records
+    // One sample of `v6Type` for `car` at `time`. `sink` receives the records
     // of the time before it, when `time` moves on. `flags` (kRecordSeed) is
     // carried by the records this sample touches.
     template <class Emit>
     void apply(uint8_t v6Type, int car, float time, bool withdrawn,
-               std::span<const Field> fields, Emit&& emit, uint8_t flags = 0) {
+               std::span<const Field> fields, Emit&& sink, uint8_t flags = 0) {
         if (car < 0 || car >= kMaxCars) return;
-        if (hasPending_ && time != pendingTime_) flush(emit);
+        if (hasPending_ && time != pendingTime_) flush(sink);
         for (const Target& target : targets(v6Type)) {
             const uint8_t rowType = bin::kRecordRowTypes[target.slot];
             if (!bin::recordPerCar(rowType) && car != followed_) continue;
@@ -94,12 +94,12 @@ public:
     // A complete row (live, V1-V5 recordings): `full` replaces the whole state
     // of its row and car, so a field it lacks is absent afterwards.
     template <class Emit>
-    void replace(const bin::Record& full, Emit&& emit, uint8_t flags = 0) {
+    void replace(const bin::Record& full, Emit&& sink, uint8_t flags = 0) {
         const int slot = slotOf(full.rowType);
         const int car = full.carIdx;
         if (slot < 0 || car >= kMaxCars) return;
         if (!bin::recordPerCar(full.rowType) && car != followed_) return;
-        if (hasPending_ && full.session_time != pendingTime_) flush(emit);
+        if (hasPending_ && full.session_time != pendingTime_) flush(sink);
         Entry& e = entry(static_cast<size_t>(slot), car);
         e.record.present = full.present;
         e.record.values = full.values;
@@ -115,10 +115,10 @@ public:
     // Queues the current state of a row and car as a record of `time`, as
     // when it is restated after a seek.
     template <class Emit>
-    void restate(uint8_t rowType, int car, float time, Emit&& emit, uint8_t flags) {
+    void restate(uint8_t rowType, int car, float time, Emit&& sink, uint8_t flags) {
         const int slot = slotOf(rowType);
         if (slot < 0 || car < 0 || car >= kMaxCars) return;
-        if (hasPending_ && time != pendingTime_) flush(emit);
+        if (hasPending_ && time != pendingTime_) flush(sink);
         Entry& e = entry(static_cast<size_t>(slot), car);
         e.record.flags |= flags;
         if (!e.pending) {
@@ -131,11 +131,11 @@ public:
 
     // Emits the records still waiting for their time to end.
     template <class Emit>
-    void flush(Emit&& emit) {
+    void flush(Emit&& sink) {
         for (const uint16_t index : pending_) {
             Entry& e = entries_[index];
             e.record.session_time = pendingTime_;
-            emit(static_cast<const bin::Record&>(e.record));
+            sink(static_cast<const bin::Record&>(e.record));
             e.record.flags = 0;
             e.pending = false;
         }

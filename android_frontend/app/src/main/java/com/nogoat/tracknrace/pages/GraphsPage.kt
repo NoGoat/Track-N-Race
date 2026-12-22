@@ -1793,7 +1793,7 @@ private fun tableRows(
     val count = rows.indexAtOrBefore(edge) - first + 1
     if (count <= 0) return TableRows.EMPTY
     // The histories keep changing between reads: a row they no longer hold reads as unknown.
-    return TableRows(count, { if (first + it < rows.size) rows.time(first + it) else Double.NaN }) { chart, row ->
+    return TableRows(count, { if (first + it < rows.size) rows.time(first + it) else Double.NaN }, read = { chart, row ->
         val spec = charts[chart]
         val other = series.getValue(spec.family)
         val index = when {
@@ -1802,7 +1802,7 @@ private fun tableRows(
             else -> other.indexAtOrBefore(rows.time(first + row))
         }
         if (index < 0 || index >= other.size) null else FloatArray(spec.series.size) { other.value(spec.series[it].field, index) * spec.series[it].scale }
-    }
+    })
 }
 
 /** A table's rows and where it is scrolled to. Main thread only. */
