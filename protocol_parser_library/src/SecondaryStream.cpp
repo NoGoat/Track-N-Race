@@ -223,13 +223,16 @@ void SecondaryStream::loop() {
                 batch->json += row;
                 batch->json.push_back('\n');
             }
+            // A final lap can complete without the current lap number changing.
+            const bool lapEnded = target >= nextLapHistoryCheck_;
+            if (jump || lapEnded)
+                nextLapHistoryCheck_ = reader_.v6NextLapEndAfter(target);
             // The lap-times view's car: its driver_lap_history row, as the
             // engine pushes A's (Engine::lapHistoryRowLocked): when claimed or
             // on a jump, and when the cursor passes a lap end if it changed.
-            if (lapHistoryCar_ >= 0 && (jump || lapHistoryForce_ || target >= nextLapHistoryCheck_)) {
+            if (lapHistoryCar_ >= 0 && (jump || lapHistoryForce_ || lapEnded)) {
                 const bool force = jump || lapHistoryForce_;
                 lapHistoryForce_ = false;
-                nextLapHistoryCheck_ = reader_.v6NextLapEndAfter(target);
                 const auto history = buildDriverLapHistory(lapHistoryCar_, kCarSlots,
                     [&](int car, int* stintStartLap) {
                         auto row = reader_.driverLapHistory(car, target);
@@ -244,11 +247,16 @@ void SecondaryStream::loop() {
                     batch->json.push_back('\n');
                 }
             }
-            // The followed car's completed laps, on a flush and at each new lap.
-            if (jump || batch->lapNum != trendsLap_) {
+            // The lap-end index covers every car. Suppress unchanged updates
+            // when another car crosses the line.
+            if (jump || lapEnded || batch->lapNum != trendsLap_) {
                 trendsLap_ = batch->lapNum;
-                batch->json += reader_.lapTrendsMessage(driver_, target, hasMguh_);
-                batch->json.push_back('\n');
+                auto row = reader_.lapTrendsMessage(driver_, target, hasMguh_);
+                if (jump || row != lastTrendsJson_) {
+                    lastTrendsJson_ = std::move(row);
+                    batch->json += lastTrendsJson_;
+                    batch->json.push_back('\n');
+                }
             }
             // Sampled rows leave as records, as file A's do (Engine::emitRecords).
             if (jump) records_.clear();

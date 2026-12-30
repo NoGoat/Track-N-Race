@@ -741,6 +741,13 @@ std::string phoneLapBlocks(const std::string& json) {
     return writeJson(row);
 }
 
+// Only tables keep multiple cars. A followed-driver sample replaces the
+// previous driver's sample regardless of the car index.
+uint16_t binaryStateKey(uint8_t type, const uint8_t* record) {
+    const uint8_t car = record[0] == bin::kRecord && bin::recordPerCar(type) ? record[2] : 0;
+    return static_cast<uint16_t>(type << 8 | car);
+}
+
 std::string writePublicState(const PairPublicState& value) {
     std::string json;
     (void)glz::write<glz::opts{.skip_null_members = false}>(value, json);
@@ -775,7 +782,7 @@ struct PairServer::Impl {
     // key's newest value in the order the values were last updated.
     struct Batch {
         std::vector<std::pair<uint64_t, std::string>> rows;
-        // Keyed by row type << 8 | car: a record holds its car's whole state.
+        // Same keys as the subscription snapshot.
         std::map<uint16_t, std::vector<uint8_t>> binary;
         bool hasBinary{};
         size_t bytes{};
@@ -880,7 +887,7 @@ struct PairServer::Impl {
     // says nothing about the other groups. Each group (and car) is cached
     // under its state key so a new phone's snapshot carries all of them.
     std::map<uint64_t, std::string> latestPatches;
-    // The newest record of each row type and car, keyed type << 8 | car.
+    // The newest record for each binaryStateKey.
     std::map<uint16_t, std::vector<uint8_t>> latestBinary;
     std::string latestLapState;
     // The live session's race events, oldest first, flashbacks included so a
@@ -1085,7 +1092,7 @@ struct PairServer::Impl {
         return checkOverflow(client, pendingBytes, queuedUnits, row.size());
     }
 
-    // Queues binary records, keeping the newest record of each type and car.
+    // Coalesce updates using the same rules as the subscription snapshot.
     bool enqueueBinary(const std::shared_ptr<Client>& client,
                        const uint8_t* data, size_t length) {
         if (!client->running.load()) return false;
@@ -1096,8 +1103,7 @@ struct PairServer::Impl {
             Batch& batch = openBatchLocked(*client);
             (void)bin::forEachPackedRecord(data, length,
                 [&](uint8_t type, const uint8_t* record, size_t recordLength) {
-                    const uint8_t car = record[0] == bin::kRecord ? record[2] : uint8_t{0};
-                    auto& slot = batch.binary[static_cast<uint16_t>(type << 8 | car)];
+                    auto& slot = batch.binary[binaryStateKey(type, record)];
                     batch.bytes -= slot.size();
                     client->pendingBytes -= slot.size();
                     slot.assign(record, record + recordLength);
@@ -2302,6 +2308,11 @@ void PairServer::publishRow(const std::string& source) {
             impl_->latestLapMeasures.clear();
             impl_->liveRaceEvents.clear();
         } else if (json.starts_with("{\"type\":\"playback_lap_blocks\"")) {
+            // A load or driver switch precedes the new driver's panel rows.
+            // Some families may be unavailable for the new driver.
+            std::erase_if(impl_->latestBinary, [](const auto& entry) {
+                return !bin::recordPerCar(static_cast<uint8_t>(entry.first >> 8));
+            });
             impl_->latestPlaybackLapBlocks = json;
         } else if (json.starts_with("{\"type\":\"driver_restriction\"")) {
             impl_->latestDriverRestriction = json;
@@ -2366,8 +2377,7 @@ void PairServer::publishBinary(const uint8_t* data, size_t length) {
         std::lock_guard lock(impl_->mutex);
         (void)bin::forEachPackedRecord(data, length,
             [&](uint8_t type, const uint8_t* record, size_t recordLength) {
-                const uint8_t car = record[0] == bin::kRecord ? record[2] : uint8_t{0};
-                impl_->latestBinary[static_cast<uint16_t>(type << 8 | car)].assign(
+                impl_->latestBinary[binaryStateKey(type, record)].assign(
                     record, record + recordLength);
             });
         if (!impl_->running.load()) return;

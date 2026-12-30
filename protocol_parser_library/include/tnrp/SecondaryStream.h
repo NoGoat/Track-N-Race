@@ -53,7 +53,7 @@ struct SecondaryStreamBatch {
 // back as those need, as A's history covers its widest visible window.
 // Rows: session, timing, participants and positions for every car; the
 // followed car's telemetry, status, damage, lap, motion and tyre sets; and its
-// completed laps with their ERS and fuel (lap_trends), at each new lap, as the
+// completed laps with their ERS and fuel (lap_trends), at each lap end, as the
 // engine pushes A's lap history. setRowMask narrows them to the open page's.
 class SecondaryStream {
 public:
@@ -144,7 +144,7 @@ private:
     float longSeconds_ = 0.0f;
     uint32_t rowMask_ = kRowMask;       // the page's families (setRowMask)
     uint32_t streamMask_ = kRowMask;    // what the reader streams (streamedRows)
-    int trendsLap_ = -1;          // the lap the last lap_trends was sent at
+    int trendsLap_ = -1;          // lap number at the last Trends check
     int fastestCar_ = -2;         // the fastest-lap holder last sent (-2: none)
     int lapHistoryCar_ = -1;      // the lap-times view's car (-1: none)
     int focusDriver_ = -1;        // the car selected in B's tower (-1: none)
@@ -152,6 +152,7 @@ private:
     bool lapHistoryForce_ = false;  // send its row on the next tick
     float nextLapHistoryCheck_ = std::numeric_limits<float>::infinity();
     std::string lastLapHistoryJson_;
+    std::string lastTrendsJson_;
     float cursor_ = NAN;         // the time the stream has delivered through
     std::atomic<float> target_{NAN};
     std::atomic<bool> run_{true};

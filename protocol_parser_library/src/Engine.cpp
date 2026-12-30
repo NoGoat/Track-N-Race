@@ -93,10 +93,18 @@ static void updateAtomicMaximum(std::atomic<T>& target, T value) {
         current, value, std::memory_order_relaxed, std::memory_order_relaxed)) {}
 }
 
-// Lap-synced playback: a time on a lap line reads as the start of the next
-// lap (lap number, charts and cards would move on), so a file holding at the
-// end of its lap stops just short of the line.
-static constexpr float kMergedHoldBeforeLineS = 0.05f;
+// Stay just before a line only while waiting to play another lap. At the
+// finish the exact line time is needed to include the completed final lap.
+static std::optional<float> mergedReadTime(const MergedLapTimelineRow& timeline,
+                                           size_t segment, const MergedFilePosition& file,
+                                           std::optional<MergedSpan> MergedSegment::*pick) {
+    if (!file.time || !file.holding) return file.time;
+    for (size_t i = segment + 1; i < timeline.segments.size(); ++i) {
+        const auto& next = timeline.segments[i];
+        if (next.kind == "lap" && next.*pick) return *file.time - 0.05f;
+    }
+    return file.time;
+}
 
 static uint8_t rowTypeOf(std::string_view json) {
     static constexpr std::pair<std::string_view, uint8_t> TYPES[] = {
@@ -2158,11 +2166,6 @@ void Engine::playerSeek(float pct, bool allHistory, uint64_t requestId,
         if (std::string row = playbackFastestLapRowLocked(true); !row.empty())
             panels.emplace_back(0, std::move(row));
         nextLapHistoryCheck_ = reader_.v6NextLapEndAfter(target);
-        if (std::string row = lapHistoryRowLocked(true); !row.empty())
-            panels.emplace_back(0, std::move(row));
-        nextLapMeasuresCheck_ = nextLapHistoryCheck_;
-        if (std::string row = lapMeasuresRowLocked(true); !row.empty())
-            panels.emplace_back(0, std::move(row));
     }
 
     if (columnarHistory) {
@@ -2191,11 +2194,6 @@ void Engine::playerSeek(float pct, bool allHistory, uint64_t requestId,
                                       binFlush.binaryEnd, std::move(binFlush.coldJson),
                                       lapStart, lapNum, allHistory, requestId, true,
                                       rowTypeMask, historyStart);
-        std::vector<std::string> panelRows;
-        panelRows.reserve(panels.size());
-        for (const auto& [tid, line] : panels) panelRows.push_back(line);
-        clearRecords();
-        emitRows(panelRows);
     } else {
         PlaybackSeekFlushRow flush;
         flush.currentLapStart = lapStart;
@@ -2203,6 +2201,25 @@ void Engine::playerSeek(float pct, bool allHistory, uint64_t requestId,
         clearRecords();
         emitRow(writeJson(flush));
         for (const auto& s : state) emitRow(s);
+    }
+    // A driver can claim lap history while the archive read runs. Resolve the
+    // latest claim after the flush, when consumers accept panel rows again.
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (cancelled() || !inPlayback_.load()) return;
+        if (std::string row = lapHistoryRowLocked(true); !row.empty())
+            panels.emplace_back(0, std::move(row));
+        nextLapMeasuresCheck_ = nextLapHistoryCheck_;
+        if (std::string row = lapMeasuresRowLocked(true); !row.empty())
+            panels.emplace_back(0, std::move(row));
+    }
+    if (config_.binaryPlayback) {
+        std::vector<std::string> panelRows;
+        panelRows.reserve(panels.size());
+        for (const auto& [tid, line] : panels) panelRows.push_back(line);
+        clearRecords();
+        emitRows(panelRows);
+    } else {
         for (const auto& [_, line] : panels) emitRow(line);
     }
     if (!seekRestrictionMsg.empty()) emitRow(seekRestrictionMsg);
@@ -2867,8 +2884,7 @@ void Engine::emitPlaybackState() {
         if (merged_) {
             const MergedPosition pos = mergedPositionAt(*merged_, mergedTime_);
             s.merged_time = pos.time;
-            // The second file holds just short of its line too (mergedATimeLocked).
-            if (pos.b.time) secondTime = pos.b.holding ? *pos.b.time - kMergedHoldBeforeLineS : *pos.b.time;
+            secondTime = mergedReadTime(*merged_, pos.segment, pos.b, &MergedSegment::b);
         }
         st = writeJson(s);
     }
@@ -2896,8 +2912,7 @@ void Engine::setMergedPlayheadCallback(MergedPlayheadCallback callback) {
 }
 
 std::optional<float> Engine::mergedATimeLocked(const MergedPosition& pos) const {
-    if (!pos.a.time) return std::nullopt;
-    return pos.a.holding ? *pos.a.time - kMergedHoldBeforeLineS : *pos.a.time;
+    return mergedReadTime(*merged_, pos.segment, pos.a, &MergedSegment::a);
 }
 
 void Engine::playbackLoop() {

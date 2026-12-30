@@ -49,6 +49,8 @@ std::optional<float> interpolate(const std::vector<float>& xs, const std::vector
 
 void LapTracker::reset() {
     laps_.clear();
+    sessionType_ = 0;
+    trackLength_ = 0.0f;
     running_ = false;
     fastest_ = -1;
     latestTime_ = -1.0f;
@@ -176,11 +178,18 @@ bool LapTracker::onLap(const LapRow& row) {
     }
 
     if (row.lap_invalid && lap->info.valid) {
+        lap->invalidSince = row.session_time;
         lap->info.valid = false;
         changed = true;
     }
-    if (row.s1_ms > 0) lap->s1Ms = row.s1_ms;
-    if (row.s2_ms > 0) lap->s2Ms = row.s2_ms;
+    // Keep only split changes so a flashback can restore earlier timings.
+    const int s1 = row.s1_ms > 0 ? row.s1_ms : lap->s1Ms;
+    const int s2 = row.s2_ms > 0 ? row.s2_ms : lap->s2Ms;
+    if (s1 != lap->s1Ms || s2 != lap->s2Ms) {
+        lap->s1Ms = s1;
+        lap->s2Ms = s2;
+        lap->splits.push_back({row.session_time, s1, s2});
+    }
 
     const float elapsed = static_cast<float>(row.current_lap_ms);
     const float distance = row.lap_distance_m;
@@ -312,6 +321,14 @@ bool LapTracker::rewind(float target) {
         if (last.info.endSessionTime < 0.0f || last.info.endSessionTime > target) {
             last.info.endSessionTime = -1.0f;
             last.info.lapTimeMs = 0;
+            if (last.invalidSince && *last.invalidSince > target) {
+                last.invalidSince.reset();
+                last.info.valid = true;
+            }
+            while (!last.splits.empty() && last.splits.back().time > target)
+                last.splits.pop_back();
+            last.s1Ms = last.splits.empty() ? 0 : last.splits.back().s1Ms;
+            last.s2Ms = last.splits.empty() ? 0 : last.splits.back().s2Ms;
             const float keepMs = (target - last.info.startSessionTime) * 1000.0f;
             const auto cut = std::upper_bound(last.elapsedMs.begin(), last.elapsedMs.end(), keepMs);
             const auto kept = cut - last.elapsedMs.begin();

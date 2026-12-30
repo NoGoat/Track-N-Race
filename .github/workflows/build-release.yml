@@ -1,0 +1,275 @@
+name: Build release
+run-name: Build Track N Race ${{ inputs.version }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (major.minor.patch)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - id: version
+        name: Validate version and calculate Android versionCode
+        shell: python
+        run: |
+          import os, re
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]?)){2}", version):
+              raise SystemExit("Expected major.minor.patch with minor and patch below 100")
+          major, minor, patch = map(int, version.split("."))
+          code = major * 10000 + minor * 100 + patch
+          if not 1 <= code <= 2100000000:
+              raise SystemExit("Invalid Android versionCode")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"code={code}", file=output)
+
+  desktop:
+    needs: validate
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2022
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: macos-arm64
+            runner: macos-15
+    env:
+      TNR_APP_VERSION: ${{ inputs.version }}
+      RC_VERSION: ${{ inputs.version }}
+      INCLUDE_PERFORMANCE_DIAGNOSTICS: '0'
+      QT_VERSION: '6.11.1'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: electron-frontend/package-lock.json
+      - run: npm ci
+        working-directory: electron-frontend
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext ninja-build patchelf squashfs-tools zip zlib1g-dev \
+            libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-cursor0 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libwayland-dev libegl-dev libfuse2t64 g++-14
+          echo CC=gcc-14 >> "$GITHUB_ENV"
+          echo CXX=g++-14 >> "$GITHUB_ENV"
+
+      - name: Install NSIS and the gettext runtime for Breeze
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global core.longpaths true
+          choco install nsis -y --no-progress
+          vcpkg install gettext-libintl:x64-windows libiconv:x64-windows
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
+          "BREEZE_EXTRA_PREFIX=$prefix" >> $env:GITHUB_ENV
+          "$prefix\bin" >> $env:GITHUB_PATH
+          # The existing installer expects this directory even on a hosted runner.
+          $default = 'C:\vcpkg\installed\x64-windows\bin'
+          if ($prefix -ne 'C:\vcpkg\installed\x64-windows') {
+            New-Item -ItemType Directory -Force -Path $default | Out-Null
+            Copy-Item "$prefix\bin\*.dll" $default
+          }
+
+      - name: Install Qt for the recorder and Breeze
+        if: runner.os != 'macOS'
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || 'linux_gcc_64' }}
+          modules: qtshadertools
+          cache: true
+      - name: Cache the installed Breeze stack
+        if: runner.os != 'macOS'
+        id: breeze
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: qt_frontend/build/breeze_stack/prefix
+          key: breeze-${{ matrix.runner }}-${{ env.QT_VERSION }}-${{ hashFiles('qt_frontend/breeze_stack/CMakeLists.txt', '.github/workflows/build-release.yml') }}
+      - name: Build KDE frameworks and Breeze against the installed Qt
+        if: runner.os != 'macOS' && steps.breeze.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $build = 'qt_frontend/build/breeze_stack'
+          $python = (Get-Command python).Source
+          cmake -S qt_frontend/breeze_stack -B $build `
+            "-DBREEZE_QT_PREFIX=$env:QT_ROOT_DIR" `
+            "-DBREEZE_EXTRA_PREFIX=$env:BREEZE_EXTRA_PREFIX" `
+            "-DPython3_EXECUTABLE=$python" -DCMAKE_BUILD_TYPE=Release
+          cmake --build $build --config Release --parallel 2
+
+      - name: Package Windows installers and portable recorder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:QT_PREFIX = $env:QT_ROOT_DIR
+          ./build-release-windows.ps1 -VersionNumber $env:VERSION -Components Electron,Qt,Minimal
+      - name: Package Linux AppImages
+        if: runner.os == 'Linux'
+        run: |
+          export QT_PREFIX="$QT_ROOT_DIR" QMAKE="$QT_ROOT_DIR/bin/qmake"
+          bash build-release-linux.sh "$VERSION"
+      - name: Package native macOS disk images
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          test "macos-$(node -p 'process.arch')" = "$TARGET"
+          bash build-release-macos.sh "$VERSION"
+          lipo electron-frontend/node_addon/build/Release/protocol_parser.node -verify_arch "$(uname -m)"
+          if [[ "$TARGET" == macos-arm64 ]]; then
+            cd "release/$VERSION"
+            for file in *.dmg *.zip; do
+              mv "$file" "${file%.*}-arm64.${file##*.}"
+            done
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.target }}
+          path: release/${{ inputs.version }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  android:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install pinned Android dependencies
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+      - name: Build unsigned release for local signing
+        working-directory: android_frontend
+        env:
+          VERSION_CODE: ${{ needs.validate.outputs.code }}
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            "-PtnrVersionName=$VERSION" "-PtnrVersionCode=$VERSION_CODE"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.nogoat.tracknrace' versionCode='$VERSION_CODE' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          if "$tools/apksigner" verify "$apk"; then
+            echo "Unexpected signed APK" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-android
+          path: android_frontend/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  bundle:
+    needs: [desktop, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: incoming
+      - name: Check all packages and prepare a single download
+        shell: python
+        run: |
+          import hashlib, os, shutil, zipfile
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          expected = {
+              "windows-x64": ["Electron-Windows.exe", "Electron-Windows.zip",
+                              "Qt-Windows.exe", "Qt-Windows.zip", "Minimal-Windows.zip"],
+              "linux-x64": ["Electron-Linux.AppImage", "Electron-Linux.zip",
+                            "Qt-Linux.AppImage", "Qt-Linux.zip", "Minimal-Linux.AppImage"],
+              "macos-x64": ["Electron-MacOS.dmg", "Electron-MacOS.zip", "Minimal-MacOS.dmg"],
+              "macos-arm64": ["Electron-MacOS-arm64.dmg", "Electron-MacOS-arm64.zip",
+                              "Minimal-MacOS-arm64.dmg"],
+              "android": ["app-release-unsigned.apk"],
+          }
+          root = Path("bundle")
+          release = root / "release" / version
+          release.mkdir(parents=True)
+          hashes = []
+          for target, names in expected.items():
+              source = Path("incoming") / f"packages-{target}"
+              if target != "android":
+                  names = ["Track-N-Race-" + name for name in names]
+              found = {p.name for p in source.iterdir()}
+              if found != set(names):
+                  raise SystemExit(f"{target}: unexpected or missing packages {found ^ set(names)}")
+              for name in names:
+                  path = source / name
+                  dest = (root if target == "android" else release) / name
+                  if not path.is_file() or not path.stat().st_size or dest.exists():
+                      raise SystemExit(f"Invalid or duplicate package: {path}")
+                  shutil.move(path, dest)
+                  if dest.suffix == ".AppImage":
+                      dest.chmod(0o755)
+                  with dest.open("rb") as stream:
+                      digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                  hashes.append(f"{digest}  {dest.relative_to(root)}\n")
+          (root / "SHA256SUMS").write_text("".join(hashes))
+          (root / "BUILD.txt").write_text(f"Version {version}\nCommit {os.environ['GITHUB_SHA']}\n")
+          # GitHub's automatic ZIP strips the executable bit from AppImages.
+          archive = f"Track-N-Race-{version}.zip"
+          with zipfile.ZipFile(archive, "w") as bundle:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      bundle.write(path, path.relative_to(root))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Download **{archive}** for all {len(hashes)} packages.", file=summary)
+              print("Extract into an empty directory. Keep the unsigned APK outside the release folder.", file=summary)
+              print(f"From the repository root, sign locally with ``./android_frontend/sign-apk.ps1 {version} -ApkPath <extracted-path>/app-release-unsigned.apk``.", file=summary)
+              print(f"Copy the desktop files from the extracted release/{version}/ into the local release/{version}/ folder.", file=summary)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: Track-N-Race-${{ inputs.version }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

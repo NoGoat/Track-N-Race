@@ -82,6 +82,11 @@ public:
     std::string deltaJson(float sessionTime) const;
 
 private:
+    struct SplitChange {
+        float time;
+        int s1Ms;
+        int s2Ms;
+    };
     struct Lap {
         TrackedLap info;
         // The lap's progress, rising in both: elapsed ms and distance (m).
@@ -89,6 +94,8 @@ private:
         std::vector<float> distance;
         int s1Ms{};
         int s2Ms{};
+        std::vector<SplitChange> splits;
+        std::optional<float> invalidSince;
         bool sawSectorOne{};   // a row in sector 1 (sector field 0) on the track
     };
     struct TyreSample {
