@@ -488,6 +488,7 @@ export function SecondaryChartCoordinatesProvider({ mode, lapData, comparisonLap
   // As A: the toggle alone decides; with no boundary known yet the axis still reads S3 at the end.
   const sectorMode = distance && sectorBoundaries
   const revision = `secondary:${lapData?.lapNum ?? ''}:${lapData?.startSessionTime ?? ''}:${rows?.length ?? 0}`
+  const sectorRevision = sectorSplits.map(split => `${split.afterSector}:${split.distance}`).join('|')
   const value = useMemo<ChartCoordinates>(() => distance ? {
     ...DEFAULT,
     mode: mode as DistanceChartMode,
@@ -503,7 +504,7 @@ export function SecondaryChartCoordinatesProvider({ mode, lapData, comparisonLap
     formatX: sectorMode ? formatSectorX : formatChartDistance,
     xTickValues: sectorMode ? getSectorTicks : undefined,
     cullXTickLabels: !sectorMode,
-    axisRevision: `${revision}:${sectorMode ? 'sectors:' : ''}${sectorSplits.map(split => `${split.afterSector}:${split.distance}`).join('|')}`,
+    axisRevision: `${revision}:${sectorMode ? 'sectors:' : ''}${sectorRevision}`,
   } : allLapsMode ? {
     ...DEFAULT,
     allLapsMode: true,
@@ -514,10 +515,9 @@ export function SecondaryChartCoordinatesProvider({ mode, lapData, comparisonLap
     xTickValues: getAllLapTicks,
     axisRevision: `B:${mode}:${stintStartTime}:` + lapBoundaries.map(boundary => `${boundary.lapNum}:${boundary.sessionTime}`).join('|'),
   } : { ...DEFAULT, historyRevision: `B:time:${historyKey}` },
-  // The accessors keep their identity; these are what the axes depend on.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   [distance, allLapsMode, stintLapsMode, mode, comparing, trackLengthM, revision, comparisonLapData, sectorMode,
-    sectorSplits.map(split => `${split.afterSector}:${split.distance}`).join('|'), stintStartTime, historyKey, lapBoundaries])
+    sectorRevision, stintStartTime, historyKey, lapBoundaries, lapData?.lapNum, getX, getComparisonX,
+    getDeltaAtDistance, formatSectorX, getSectorTicks, formatAllLapX, getAllLapTicks])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 

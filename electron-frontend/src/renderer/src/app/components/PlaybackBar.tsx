@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { type SingleValue } from 'react-select'
 import Select from '../../lib/AnimatedSelect'
 import { ChevronLeft, ChevronRight, Download, Pause, Play } from 'lucide-react'
@@ -67,41 +67,36 @@ const LapSelect = memo(function LapSelect({ className, currentLapNum, onChange, 
 })
 
 const ProgressTracker = memo(function ProgressTracker({ compact, currentTime, onSeekProgress, progressPct, totalTime }: { compact: DensityMode | boolean; currentTime: number; onSeekProgress: (progress: number) => void; progressPct: number; totalTime: number }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const draggingRef = useRef(false)
-  const dragProgressRef = useRef(progressPct)
+  const dragProgressRef = useRef<number | null>(null)
   const lastSeekRef = useRef(0)
-  const [displayPct, setDisplayPct] = useState(progressPct)
-  const progressPctRef = useRef(progressPct)
-  progressPctRef.current = progressPct
-  // While the thumb is not held, the incoming progress is the truth. Mirroring
-  // it into state as well would re-render this bar a second time every frame.
-  const activePct = draggingRef.current ? displayPct : progressPct
+  const [dragPct, setDragPct] = useState<number | null>(null)
+  const activePct = dragPct ?? progressPct
   const startSessionTime = currentTime - progressPct * totalTime
-  const displayTime = draggingRef.current ? startSessionTime + displayPct * totalTime : currentTime
+  const displayTime = dragPct === null ? currentTime : startSessionTime + dragPct * totalTime
   const isCompact = compact === true || compact === 'compact'
   const isSpacious = compact === 'spacious'
 
-  useEffect(() => {
-    if (!draggingRef.current && inputRef.current) inputRef.current.value = String(progressPct)
-  }, [progressPct])
-
-  const startDrag = useCallback(() => {
-    draggingRef.current = true
-    dragProgressRef.current = progressPctRef.current
-    setDisplayPct(current => current === progressPctRef.current ? current : progressPctRef.current)
-  }, [])
+  const startDrag = () => {
+    dragProgressRef.current = progressPct
+    setDragPct(progressPct)
+  }
 
   const finishDrag = useCallback(() => {
-    if (!draggingRef.current) return
-    draggingRef.current = false
-    onSeekProgress(dragProgressRef.current)
+    const target = dragProgressRef.current
+    if (target === null) return
+    dragProgressRef.current = null
+    setDragPct(null)
+    onSeekProgress(target)
   }, [onSeekProgress])
 
   const handleChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const value = parseFloat(event.target.value)
+    if (dragProgressRef.current === null) {
+      onSeekProgress(value)
+      return
+    }
     dragProgressRef.current = value
-    setDisplayPct(value)
+    setDragPct(value)
     const now = Date.now()
     if (now - lastSeekRef.current > 50) {
       lastSeekRef.current = now
@@ -126,7 +121,7 @@ const ProgressTracker = memo(function ProgressTracker({ compact, currentTime, on
           ({Math.round(activePct * 100)}%)
         </span>
       )}
-      <input ref={inputRef} type="range" min="0" max="1" step="0.001" defaultValue={progressPct} onMouseDown={startDrag} onMouseUp={finishDrag} onTouchStart={startDrag} onTouchEnd={finishDrag} onChange={handleChange} className={`flex-1 ${isSpacious ? 'h-2' : 'h-1.5'} bg-[var(--border)] rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--color-info)] [&::-webkit-slider-thumb]:cursor-pointer`} style={{ background: `linear-gradient(to right, var(--color-info) ${activePct * 100}%, var(--border) ${activePct * 100}%)` }} />
+      <input type="range" min="0" max="1" step="0.001" value={activePct} onMouseDown={startDrag} onMouseUp={finishDrag} onTouchStart={startDrag} onTouchEnd={finishDrag} onChange={handleChange} className={`flex-1 ${isSpacious ? 'h-2' : 'h-1.5'} bg-[var(--border)] rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--color-info)] [&::-webkit-slider-thumb]:cursor-pointer`} style={{ background: `linear-gradient(to right, var(--color-info) ${activePct * 100}%, var(--border) ${activePct * 100}%)` }} />
       <span className={`${isSpacious ? 'text-sm font-bold' : 'text-xs'} font-mono text-[var(--text-secondary)] tabular-nums`}>{fmtLap(totalTime)}</span>
     </div>
   )
@@ -243,7 +238,7 @@ export default memo(function PlaybackBar({ compact, currentLapNum = null, export
   // Seeking needs the live clock, but depending on it here would rebuild the
   // handler every frame and defeat the lap select's memo.
   const stateRef = useRef(state)
-  stateRef.current = state
+  useLayoutEffect(() => { stateRef.current = state }, [state])
   const handleLap = useCallback((option: SingleValue<LapOption>) => {
     const current = stateRef.current
     if (!option || current.totalTime <= 0 || !speedRpmBlocks) {
@@ -290,7 +285,7 @@ export default memo(function PlaybackBar({ compact, currentLapNum = null, export
     return Array.from({ length: last }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
   }, [mergedTimeline])
   const mergedRef = useRef(merged)
-  mergedRef.current = merged
+  useLayoutEffect(() => { mergedRef.current = merged }, [merged])
   const handleMergedLap = useCallback((option: SingleValue<LapOption>) => {
     const current = mergedRef.current
     if (!option || !current) return

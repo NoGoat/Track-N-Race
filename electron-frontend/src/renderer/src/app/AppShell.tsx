@@ -642,7 +642,7 @@ export default function AppShell() {
   // loading over an open clip lets A's late playback_close clear B's file in main.
   const secondaryRef = useRef(secondary)
   useLayoutEffect(() => { secondaryRef.current = secondary })
-  const [promotePath, setPromotePath] = useState<string | null>(null)
+  const promotePathRef = useRef<string | null>(null)
   // Two files open: one lap-synced timeline drives playback (Laps 4); the
   // engine plays it and places file B from the same clock. With B drawn behind
   // A (Side-by-side Charts off), A's laps set the pace.
@@ -674,26 +674,27 @@ export default function AppShell() {
     if (!compared || !recording) return
     setSwapPair({ recording, compared, phase: 'closing' })
     secondaryRef.current.close()
-    setPromotePath(recording)
+    promotePathRef.current = recording
     playbackRef.current.close()
   }, [aCompareOnly, recordingPath, swapPair?.phase])
+  // Only the transition into opening issues a load. The paths themselves
+  // determine when the swap has completed or the user has left this pair.
   useEffect(() => {
-    if (swapPair?.phase !== 'closing' || recordingPath !== swapPair.recording || playback.state?.isScanning) return
-    setSwapPair({ ...swapPair, phase: 'opening' })
-    void secondaryRef.current.loadPath(swapPair.compared, true)
-  }, [swapPair, recordingPath, playback.state?.isScanning])
-  useEffect(() => {
-    if (swapPair?.phase === 'opening' && analyzeSecondaryFile?.filePath === swapPair.compared) setSwapPair({ ...swapPair, phase: 'done' })
-  }, [swapPair, analyzeSecondaryFile?.filePath])
+    if (swapPair?.phase === 'opening') void secondaryRef.current.loadPath(swapPair.compared, true)
+  }, [swapPair])
   // The labels stay swapped while these two files are open in these places.
   const swapHolds = swapPair !== null && (
     swapPair.phase === 'closing' ? recordingPath === null || recordingPath === swapPair.compared || recordingPath === swapPair.recording
       : swapPair.phase === 'opening' ? recordingPath === swapPair.recording && (analyzeSecondaryFile === null || analyzeSecondaryFile.filePath === swapPair.compared)
         : recordingPath === swapPair.recording && analyzeSecondaryFile?.filePath === swapPair.compared)
   const filesSwapped = swapHolds && swapPair?.phase !== 'closing'
-  useEffect(() => {
-    if (swapPair && !swapHolds) setSwapPair(null)
-  }, [swapPair, swapHolds])
+  if (swapPair && !swapHolds) {
+    setSwapPair(null)
+  } else if (swapPair?.phase === 'closing' && recordingPath === swapPair.recording && !playback.state?.isScanning) {
+    setSwapPair({ ...swapPair, phase: 'opening' })
+  } else if (swapPair?.phase === 'opening' && analyzeSecondaryFile?.filePath === swapPair.compared) {
+    setSwapPair({ ...swapPair, phase: 'done' })
+  }
   // The lap both files are on: the lap-synced timeline's. A merged lap lasts as
   // long as the slower file's, so while the quicker file waits at its line both
   // halves, the cards and B's data stay on that lap; after the race (A's
@@ -778,15 +779,16 @@ export default function AppShell() {
     const promoted = secondaryRef.current.file?.filePath ?? null
     if (promoted) {
       secondaryRef.current.close()
-      setPromotePath(promoted)
+      promotePathRef.current = promoted
     }
     playbackRef.current.close()
   }, [])
   useEffect(() => {
-    if (!promotePath || recordingFilename) return
-    setPromotePath(null)
-    playbackRef.current.loadFile(promotePath)
-  }, [promotePath, recordingFilename])
+    const path = promotePathRef.current
+    if (!path || recordingFilename) return
+    promotePathRef.current = null
+    playbackRef.current.loadFile(path)
+  }, [recordingFilename])
   const handlePlaybackDriverChange = useCallback((idx: number) => {
     if (!driverSelectorVisible || idx === playbackDriverIdx) return
     const option = driverOptions.find(candidate => candidate.value === idx)

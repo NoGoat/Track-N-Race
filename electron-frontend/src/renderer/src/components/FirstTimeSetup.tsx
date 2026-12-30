@@ -108,7 +108,8 @@ export default function FirstTimeSetup({ state, theme, onThemeChange, compact, o
   const [recordDirectory, setRecordDirectory] = useState<string>(() =>
     (window.electronStore.get('logging.directory', '') as string) || state.defaultRecordingDirectory)
   const [scopes, setScopes] = useState(readScopes)
-  const [freeBytes, setFreeBytes] = useState<number | null>(null)
+  const [space, setSpace] = useState<{ directory: string; bytes: number | null } | null>(null)
+  const freeBytes = space?.directory === recordDirectory ? space.bytes : null
 
   // ── Density and theme ──
   const [density, setDensity] = useState<DensityMode>(() => compactPresetOf(compact) ?? 'normal')
@@ -116,7 +117,8 @@ export default function FirstTimeSetup({ state, theme, onThemeChange, compact, o
 
   // ── Network ──
   const interfaces = useNetworkInterfaces()
-  const [selectedAddress, setSelectedAddress] = useState<string>('')
+  const [chosenAddress, setSelectedAddress] = useState('')
+  const selectedAddress = chosenAddress || (interfaces.length ? preferredAddress(interfaces) : '')
   const [port, setPort] = useState<string>(() => String(window.electronStore.get('udp.port', 20777)))
   const [bindAddress, setBindAddress] = useState<string>(() => window.electronStore.get('udp.bindAddress', '0.0.0.0') as string)
   const portNumber = Number(port)
@@ -126,13 +128,8 @@ export default function FirstTimeSetup({ state, theme, onThemeChange, compact, o
   const stepValid = step.key !== 'game' || (portValid && bindValid)
 
   useEffect(() => {
-    if (interfaces.length > 0) setSelectedAddress(address => address || preferredAddress(interfaces))
-  }, [interfaces])
-
-  useEffect(() => {
     let current = true
-    setFreeBytes(null)
-    if (recordDirectory) void window.setupBridge.freeBytes(recordDirectory).then(bytes => { if (current) setFreeBytes(bytes) })
+    if (recordDirectory) void window.setupBridge.freeBytes(recordDirectory).then(bytes => { if (current) setSpace({ directory: recordDirectory, bytes }) })
     return () => { current = false }
   }, [recordDirectory])
 
@@ -639,7 +636,9 @@ function PairingCountdown({ expiresAt }: { expiresAt: number }) {
 
 function PairingStep({ platform }: { platform: string }) {
   const [pairing, setPairing] = useState<PairServiceState | null>(null)
-  const [qr, setQr] = useState<string | null>(null)
+  const [code, setCode] = useState<{ payload: string; url: string } | null>(null)
+  const payload = pairing?.qrPayload
+  const qr = code && code.payload === payload ? code.url : null
 
   useEffect(() => {
     if (platform === 'darwin') return undefined
@@ -649,14 +648,11 @@ function PairingStep({ platform }: { platform: string }) {
 
   useEffect(() => {
     let current = true
-    if (!pairing?.qrPayload) {
-      setQr(null)
-      return () => { current = false }
-    }
-    void QRCode.toDataURL(pairing.qrPayload, { width: 264, margin: 1, color: { dark: '#111827', light: '#ffffff' } })
-      .then(value => { if (current) setQr(value) })
+    if (!payload) return
+    void QRCode.toDataURL(payload, { width: 264, margin: 1, color: { dark: '#111827', light: '#ffffff' } })
+      .then(value => { if (current) setCode({ payload, url: value }) })
     return () => { current = false }
-  }, [pairing?.qrPayload])
+  }, [payload])
 
   if (platform === 'darwin') {
     return (

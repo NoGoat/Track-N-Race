@@ -63,12 +63,12 @@ export function ConnectionCheck({ platform, port, selectedAddress, interfaces, o
   }, [])
 
   useEffect(() => {
-    checkFirewall()
+    void window.setupBridge.firewallStatus().then(setFirewall)
     void window.udpBridge.getStatus().then(setListener)
     const unsubscribe = window.udpBridge.onStatusChange(setListener)
     const timer = window.setTimeout(() => setWaitedLong(true), NO_TELEMETRY_HINT_MS)
     return () => { unsubscribe(); window.clearTimeout(timer) }
-  }, [checkFirewall])
+  }, [])
 
   // Datagram counter once a second; "receiving" means new datagrams in the last 3 s.
   useEffect(() => {

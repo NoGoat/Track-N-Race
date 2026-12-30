@@ -2014,7 +2014,7 @@ ErsUsageMap calculateErsUsage(const AnalysisLapProgress& lap,
         const float distance = distanceAtTime(progress, (t0 + t1) / 2.0f);
         if (!(distance >= 0.0f)) continue;
         const size_t bin = std::min(count - 1, static_cast<size_t>(distance / kErsBinM));
-        sum[bin] += level * dt;
+        sum[bin] += static_cast<double>(level) * dt;
         weight[bin] += dt;
     }
     std::vector<std::optional<float>> levels(count);

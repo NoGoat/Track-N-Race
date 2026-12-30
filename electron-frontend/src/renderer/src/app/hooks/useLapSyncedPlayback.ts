@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SecondaryFileData } from '../../components/AnalyzeScreen'
 import type { PlaybackLapBlock, PlaybackState } from '../../types'
 import { useTelemetryStore } from '../../stores/telemetryStore'
@@ -34,7 +34,7 @@ export function useLapSyncedPlayback(
   const { input, timeline } = useMergedTimeline(file, playbackState?.filename ? aBlocks : null, sessionFileStart, totalTime,
     aDrives)
   const stateRef = useRef(playbackState)
-  stateRef.current = playbackState
+  useLayoutEffect(() => { stateRef.current = playbackState }, [playbackState])
 
   // The engine plays the timeline while it exists; without it, file A alone.
   const engineInput = timeline ? input : null

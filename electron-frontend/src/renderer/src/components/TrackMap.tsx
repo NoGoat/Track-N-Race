@@ -1297,9 +1297,9 @@ interface Props {
   /** Draws these paths on a map stripped to its sector boundaries. */
   racingLines?:        readonly RacingLine[] | null
   /** Turns on scroll to zoom and drag to pan, read and written here. */
-  view?:               TrackMapView
-  /** The user zoomed or started panning; receives the zoom. */
-  onViewChange?:       (zoom: number) => void
+  viewRef?:            React.RefObject<TrackMapView>
+  /** The user zoomed or panned the shared view. */
+  onViewChange?:       (view: TrackMapView) => void
   /** Double-click: back to the whole circuit. */
   onViewFit?:          () => void
   /** The engine's map choice for this track (Modded Maps). */
@@ -1317,7 +1317,7 @@ interface Props {
   carsSource?:         () => PositionsMsg['cars'] | null
 }
 
-export default function TrackMap({ trackId, participants, isDark, sectorColors = false, driversMode = 'both', mapTimeout = 10, isFullscreen = false, onToggleFullscreen, reduceAnimations = false, mapDimmed = false, aeroMode = 'drs', slmTrackStatus = -1, markerSource, trackPaint = null, trackMarks = null, racingLines = null, view, onViewChange, onViewFit, mapResolution = null, onMapPinned, mapOverride = null, carsSource }: Props) {
+export default function TrackMap({ trackId, participants, isDark, sectorColors = false, driversMode = 'both', mapTimeout = 10, isFullscreen = false, onToggleFullscreen, reduceAnimations = false, mapDimmed = false, aeroMode = 'drs', slmTrackStatus = -1, markerSource, trackPaint = null, trackMarks = null, racingLines = null, viewRef, onViewChange, onViewFit, mapResolution = null, onMapPinned, mapOverride = null, carsSource }: Props) {
   const { ref: wrapRef, width, height } = useSize()
   const { raw: labels } = useLabels()
   const backgroundCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -1637,6 +1637,7 @@ export default function TrackMap({ trackId, participants, isDark, sectorColors =
           }
 
           baseLayoutRef.current = baseLayout
+          const view = viewRef?.current
           if (view) {
             clampView(view, baseLayout, width, height)
             if (!camRef.current && view.zoom > 1) {
@@ -1674,14 +1675,15 @@ export default function TrackMap({ trackId, participants, isDark, sectorColors =
       active = false
       cancelAnimationFrame(rafRef.current)
     }
-  }, [map, width, height, view])
+  }, [map, width, height, viewRef])
 
   // Scroll zooms about the pointer. A native listener, because React's wheel
   // handlers are passive and could not stop the page scrolling too.
   useEffect(() => {
     const canvas = backgroundCanvasRef.current
-    if (!view || !canvas) return
+    if (!viewRef || !canvas) return
     const handleWheel = (event: WheelEvent) => {
+      const view = viewRef.current
       const base = baseLayoutRef.current
       if (!base) return
       event.preventDefault()
@@ -1691,31 +1693,33 @@ export default function TrackMap({ trackId, participants, isDark, sectorColors =
       const before = base.scale * view.zoom
       const zoom = Math.min(MAP_ZOOM_MAX, Math.max(1, view.zoom * Math.exp(-event.deltaY * 0.0015)))
       const after = base.scale * zoom
-      view.cx += px / before - px / after
-      view.cy += py / before - py / after
-      view.zoom = zoom
-      onViewChange?.(zoom)
+      onViewChange?.({ zoom, cx: view.cx + px / before - px / after, cy: view.cy + py / before - py / after })
     }
     canvas.addEventListener('wheel', handleWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', handleWheel)
-  }, [onViewChange, view])
+  }, [onViewChange, viewRef])
 
   const handleViewPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    const view = viewRef?.current
     if (!view || view.zoom <= 1 || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { x: event.clientX, y: event.clientY, cx: view.cx, cy: view.cy }
     setHoveredMark(null)
-    onViewChange?.(view.zoom)
-  }, [onViewChange, view])
+    onViewChange?.(view)
+  }, [onViewChange, viewRef])
 
   const handleViewPointerMove = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current
     const base = baseLayoutRef.current
+    const view = viewRef?.current
     if (!view || !drag || !base) return
     const scale = base.scale * view.zoom
-    view.cx = drag.cx - (event.clientX - drag.x) / scale
-    view.cy = drag.cy - (event.clientY - drag.y) / scale
-  }, [view])
+    onViewChange?.({
+      zoom: view.zoom,
+      cx: drag.cx - (event.clientX - drag.x) / scale,
+      cy: drag.cy - (event.clientY - drag.y) / scale,
+    })
+  }, [onViewChange, viewRef])
 
   const handleViewPointerEnd = useCallback(() => {
     dragRef.current = null

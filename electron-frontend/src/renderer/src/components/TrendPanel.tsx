@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useReducer, useState, type ComponentProps, type ReactNode } from 'react'
 import { subscribeAllLapsData, useTelemetryStore } from '../stores/telemetryStore'
 import { useAppConfig } from '../hooks/useAppConfig'
 import { useLabels } from '../lib/labels'
@@ -533,27 +533,35 @@ function buildTyreSamples(laps: readonly { lap_time_ms: number }[], firstLap: nu
  */
 function useTyreSamples(enabled: boolean, laps: readonly { lap_time_ms: number }[], firstLap: number, currentLap: number | null,
   boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow> | null, wearMode: 'wear' | 'life', revision: number): TrendChartPoint[] {
-  const cache = useRef<{ inputs: readonly unknown[]; scanned: number; lastTime: number; points: TrendChartPoint[] } | null>(null)
-  if (!enabled || !rows) {
-    cache.current = null
-    return NO_POINTS
-  }
-  const inputs = [laps, firstLap, currentLap, boundaries, rows, wearMode, revision]
-  const length = rows.length
-  const held = cache.current
-  if (held && held.inputs.every((input, i) => Object.is(input, inputs[i])) && length >= held.scanned
-    && (held.scanned === 0 || rows.time(held.scanned - 1) === held.lastTime)) {
-    if (length > held.scanned) {
-      const added = buildTyreSamples(laps, firstLap, currentLap, boundaries, rows, wearMode, held.scanned)
-      if (added.length > 0) held.points = held.points.concat(added)
-      held.scanned = length
-      held.lastTime = rows.time(length - 1)
+  const samples = useMemo(() => {
+    if (!enabled || !rows) return null
+    return createTyreSampler(laps, firstLap, currentLap, boundaries, rows, wearMode)
+  }, [enabled, laps, firstLap, currentLap, boundaries, rows, wearMode])
+  return samples ? samples(revision) : NO_POINTS
+}
+
+// A history revision invalidates the prefix even if the same view is reused.
+function createTyreSampler(laps: readonly { lap_time_ms: number }[], firstLap: number, currentLap: number | null,
+  boundaries: ReturnType<typeof useLapBoundaries>, rows: ColumnView<DamageRow>, wearMode: 'wear' | 'life') {
+  let previousRevision: number | undefined
+  let scanned = 0
+  let lastTime = NaN
+  let points = NO_POINTS
+  return (revision: number) => {
+    const length = rows.length
+    if (revision !== previousRevision || length < scanned || (scanned > 0 && rows.time(scanned - 1) !== lastTime)) {
+      previousRevision = revision
+      scanned = 0
+      points = NO_POINTS
     }
-    return held.points
+    if (length > scanned) {
+      const added = buildTyreSamples(laps, firstLap, currentLap, boundaries, rows, wearMode, scanned)
+      if (added.length > 0) points = points.concat(added)
+      scanned = length
+      lastTime = rows.time(length - 1)
+    }
+    return points
   }
-  const points = buildTyreSamples(laps, firstLap, currentLap, boundaries, rows, wearMode)
-  cache.current = { inputs, scanned: length, lastTime: length > 0 ? rows.time(length - 1) : NaN, points }
-  return points
 }
 
 /**

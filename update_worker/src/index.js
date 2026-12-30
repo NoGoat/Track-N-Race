@@ -48,7 +48,8 @@ export default {
       try {
         return await check(request, url, env, ctx)
       } catch (error) {
-        return json({ error: String(error?.message || error) }, 502)
+        console.error('Update check failed', error)
+        return json({ error: 'Update check failed' }, 502)
       }
     }
     if (env.LOCAL_DOWNLOADS === 'true' && url.pathname.startsWith('/files/')) return download(url, env)

@@ -26,7 +26,17 @@ const INPUT_CLASS = 'w-full rounded border border-[var(--border-muted)] bg-[var(
 
 // Edit Map: a map's names and rotation, with a live preview.
 export default function EditMapModal({ mapId, isDark, onClose, onSaved }: Props) {
-  const { mounted, visible, transitionTargetRef, value: shownId } = useModalPresenceValue(mapId)
+  const presence = useModalPresenceValue(mapId)
+  if (!presence.mounted || !presence.value) return null
+  return <MapEditor key={presence.value} shownId={presence.value} mapId={mapId} isDark={isDark}
+    onClose={onClose} onSaved={onSaved} visible={presence.visible} transitionTargetRef={presence.transitionTargetRef} />
+}
+
+function MapEditor({ shownId, mapId, isDark, onClose, onSaved, visible, transitionTargetRef }: Props & {
+  shownId: string
+  visible: boolean
+  transitionTargetRef: ReturnType<typeof useModalPresenceValue>['transitionTargetRef']
+}) {
   const [base, setBase] = useState<TrackMapData | null>(null)
   const [name, setName] = useState('')
   const [trackName, setTrackName] = useState('')
@@ -47,9 +57,10 @@ export default function EditMapModal({ mapId, isDark, onClose, onSaved }: Props)
       setCircuitName(map?.circuit_name ?? '')
       setRotation(wrapDegrees(map?.rotation_deg ?? 0))
     }
-    setBase(null)
-    if (mapId.startsWith('builtin:')) fill(TRACK_MAPS[Number(mapId.slice('builtin:'.length))] ?? null)
-    else void window.trackMapsBridge.get(mapId).then(value => fill(value as TrackMapData | null))
+    const load = mapId.startsWith('builtin:')
+      ? Promise.resolve(TRACK_MAPS[Number(mapId.slice('builtin:'.length))] ?? null)
+      : window.trackMapsBridge.get(mapId)
+    void load.then(value => fill(value as TrackMapData | null), () => fill(null))
     return () => { cancelled = true }
   }, [mapId])
 
@@ -61,8 +72,6 @@ export default function EditMapModal({ mapId, isDark, onClose, onSaved }: Props)
   }, [mapId, onClose])
 
   const preview = useMemo(() => base ? { ...base, rotation_deg: rotation } : null, [base, rotation])
-
-  if (!mounted || !shownId) return null
 
   const builtin = shownId.startsWith('builtin:')
   const save = async () => {

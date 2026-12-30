@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Maximize, Minus, Plus } from 'lucide-react'
 import PlaybackBar from '../app/components/PlaybackBar'
 import { setAnalyzeCursorSource } from '../lib/analyzeCursor'
@@ -528,6 +528,30 @@ function InputsLegend({ isDark }: { isDark: boolean }) {
   </div>
 }
 
+function paintsForResult(result: AnalysisMapResult | null, currentColor: string, comparisonColor: string,
+  isDark: boolean): [TrackPaint | null, TrackPaint | null] {
+  if (!result) return [null, null]
+  switch (result.mode) {
+    case 'dominance': return [dominancePaint(result, currentColor, comparisonColor, isDark), null]
+    case 'harvest': return [
+      result.hasCurrent ? harvestPaint(result.currentHarvest, isDark) : null,
+      result.hasComparison ? harvestPaint(result.comparisonHarvest, isDark) : null,
+    ]
+    case 'inputs': return [
+      result.hasCurrent ? inputsPaint(result.currentInputs, isDark) : null,
+      result.hasComparison ? inputsPaint(result.comparisonInputs, isDark) : null,
+    ]
+    case 'speed': return [
+      result.hasCurrent ? speedPaint(result.currentSpeed, result.speedScaleMinKph, result.speedScaleMaxKph, isDark) : null,
+      result.hasComparison ? speedPaint(result.comparisonSpeed, result.speedScaleMinKph, result.speedScaleMaxKph, isDark) : null,
+    ]
+    default: return [
+      result.hasCurrent ? ersPaint(result.current, isDark) : null,
+      result.hasComparison ? ersPaint(result.comparison, isDark) : null,
+    ]
+  }
+}
+
 // The analysis screen re-renders with every telemetry frame. The map keeps its
 // own clock and draws its markers from a source function, so it only needs to
 // re-render when the laps, colours or view settings around it change.
@@ -561,28 +585,9 @@ export default memo(function AnalyzeMapComparison({
   const comparisonHarvest = harvestMode && result?.hasComparison ? result.comparisonHarvest : null
   const currentUsage = ersMode && result?.hasCurrent ? result.current : null
   const comparisonUsage = ersMode && result?.hasComparison ? result.comparison : null
-  const [trackPaint, comparisonTrackPaint] = useMemo<[TrackPaint | null, TrackPaint | null]>(() => {
-    if (!result) return [null, null]
-    switch (result.mode) {
-      case 'dominance': return [dominancePaint(result, currentColor, comparisonColor, isDark), null]
-      case 'harvest': return [
-        result.hasCurrent ? harvestPaint(result.currentHarvest, isDark) : null,
-        result.hasComparison ? harvestPaint(result.comparisonHarvest, isDark) : null,
-      ]
-      case 'inputs': return [
-        result.hasCurrent ? inputsPaint(result.currentInputs, isDark) : null,
-        result.hasComparison ? inputsPaint(result.comparisonInputs, isDark) : null,
-      ]
-      case 'speed': return [
-        result.hasCurrent ? speedPaint(result.currentSpeed, result.speedScaleMinKph, result.speedScaleMaxKph, isDark) : null,
-        result.hasComparison ? speedPaint(result.comparisonSpeed, result.speedScaleMinKph, result.speedScaleMaxKph, isDark) : null,
-      ]
-      default: return [
-        result.hasCurrent ? ersPaint(result.current, isDark) : null,
-        result.hasComparison ? ersPaint(result.comparison, isDark) : null,
-      ]
-    }
-  }, [comparisonColor, currentColor, isDark, result])
+  const [trackPaint, comparisonTrackPaint] = useMemo(
+    () => paintsForResult(result, currentColor, comparisonColor, isDark),
+    [comparisonColor, currentColor, isDark, result])
   // ERS Usage, ERS Harvest, Driver Inputs and Speed give each lap its own
   // map, side by side on a wide pane and stacked on a tall one. The layout
   // follows the selection, not the lap data, so switching laps does not drop
@@ -678,11 +683,13 @@ export default memo(function AnalyzeMapComparison({
     return apexes.length > 0 ? [...(brakingMarks ?? []), ...apexes] : brakingMarks
   }, [brakingMarks, comparisonSpeed, isDark, separateMaps])
   // One zoom for every map on show, so two laps stay framed alike.
-  const [mapView] = useState<TrackMapView>(() => ({ zoom: 1, cx: 0, cy: 0 }))
+  const mapViewRef = useRef<TrackMapView>({ zoom: 1, cx: 0, cy: 0 })
   const [mapZoom, setMapZoom] = useState(1)
   const mapZoomGoalRef = useRef(1)
   const mapZoomFlightRef = useRef(0)
-  const handleMapViewChange = useCallback((zoom: number) => {
+  const handleMapViewChange = useCallback((view: TrackMapView) => {
+    mapViewRef.current = view
+    const { zoom } = view
     cancelAnimationFrame(mapZoomFlightRef.current)
     mapZoomGoalRef.current = zoom
     setMapZoom(zoom)
@@ -691,6 +698,7 @@ export default memo(function AnalyzeMapComparison({
     cancelAnimationFrame(mapZoomFlightRef.current)
     const goal = Math.min(MAP_ZOOM_MAX, Math.max(1, target))
     mapZoomGoalRef.current = goal
+    const mapView = mapViewRef.current
     if (reduceAnimations) {
       mapView.zoom = goal
       setMapZoom(goal)
@@ -706,22 +714,27 @@ export default memo(function AnalyzeMapComparison({
       if (progress < 1) mapZoomFlightRef.current = requestAnimationFrame(step)
     }
     mapZoomFlightRef.current = requestAnimationFrame(step)
-  }, [mapView, reduceAnimations])
+  }, [reduceAnimations])
   const fitMap = useCallback(() => zoomMapTo(1), [zoomMapTo])
   useEffect(() => () => cancelAnimationFrame(mapZoomFlightRef.current), [])
-  // Another circuit starts from the whole lap.
-  useEffect(() => {
-    cancelAnimationFrame(mapZoomFlightRef.current)
-    mapView.zoom = 1
-    mapZoomGoalRef.current = 1
+  // Reset the displayed zoom with the circuit and the canvas before paint.
+  const circuit = compatibleCircuit ? trackId : null
+  const [zoomCircuit, setZoomCircuit] = useState(circuit)
+  if (zoomCircuit !== circuit) {
+    setZoomCircuit(circuit)
     setMapZoom(1)
-  }, [compatibleCircuit, mapView, trackId])
+  }
+  useLayoutEffect(() => {
+    cancelAnimationFrame(mapZoomFlightRef.current)
+    mapViewRef.current = { zoom: 1, cx: 0, cy: 0 }
+    mapZoomGoalRef.current = 1
+  }, [circuit])
   const mapZoomed = mapZoom > 1.01
   const { ref: mapsRef, width: mapsWidth, height: mapsHeight } = useSize()
   const stackMaps = mapsHeight > mapsWidth
   const total = Math.max(lapDuration(current), lapDuration(comparison))
   const initialCursor = Math.max(0, Math.min(total, focus?.elapsedSeconds ?? 0))
-  const clockRef = useRef<LocalClock>({ cursor: initialCursor, playing: false, speed: 1, startedAt: performance.now(), total })
+  const clockRef = useRef<LocalClock>({ cursor: initialCursor, playing: false, speed: 1, startedAt: 0, total })
   const [barState, setBarState] = useState<BarState>({ currentTime: initialCursor, isPlaying: false, progressPct: total > 0 ? initialCursor / total : 0, speed: 1, totalTime: total })
   const markerBufferRef = useRef<TrackMapMarker[]>([])
   const currentMarkerBufferRef = useRef<TrackMapMarker[]>([])
@@ -860,11 +873,11 @@ export default memo(function AnalyzeMapComparison({
     trackPaint={trackPaint}
     trackMarks={currentMarks}
     racingLines={racingLines}
-    view={mapView}
+    viewRef={mapViewRef}
     onViewChange={handleMapViewChange}
     onViewFit={fitMap}
     mapResolution={mapResolution}
-  />, [aeroMode, compatibleCircuit, currentMarkerSource, currentMarks, fitMap, handleMapViewChange, isDark, mapDimmed, mapResolution, mapView, markerSource, racingLines, reduceAnimations, sectorColors, separateMaps, trackId, trackPaint])
+  />, [aeroMode, compatibleCircuit, currentMarkerSource, currentMarks, fitMap, handleMapViewChange, isDark, mapDimmed, mapResolution, markerSource, racingLines, reduceAnimations, sectorColors, separateMaps, trackId, trackPaint])
 
   const comparisonMap = useMemo(() => separateMaps && <TrackMap
     trackId={compatibleCircuit ? trackId : null}
@@ -877,11 +890,11 @@ export default memo(function AnalyzeMapComparison({
     markerSource={comparisonMarkerSource}
     trackPaint={comparisonTrackPaint}
     trackMarks={comparisonMarks}
-    view={mapView}
+    viewRef={mapViewRef}
     onViewChange={handleMapViewChange}
     onViewFit={fitMap}
     mapResolution={mapResolution}
-  />, [aeroMode, compatibleCircuit, comparisonMarkerSource, comparisonMarks, comparisonTrackPaint, fitMap, handleMapViewChange, isDark, mapDimmed, mapResolution, mapView, reduceAnimations, sectorColors, separateMaps, trackId])
+  />, [aeroMode, compatibleCircuit, comparisonMarkerSource, comparisonMarks, comparisonTrackPaint, fitMap, handleMapViewChange, isDark, mapDimmed, mapResolution, reduceAnimations, sectorColors, separateMaps, trackId])
 
   return <div className="h-full min-h-0 flex flex-col">
     <div ref={mapsRef} className="flex-1 min-h-0 relative">

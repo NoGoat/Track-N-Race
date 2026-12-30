@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore,
+  createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -230,14 +230,14 @@ export function useChartHeaderSlot(): HTMLDivElement | null {
 export function useSplitLegendState<T>(initial: T): [T, Dispatch<SetStateAction<T>>] {
   const local = useState<T>(initial)
   const split = useContext(SplitChartContext)
-  const initialRef = useRef(initial)
+  const [initialLegend] = useState(() => initial)
   const setLegend = split?.setLegend
   const setShared = useCallback((action: SetStateAction<T>) => {
     setLegend?.((prev: unknown) => {
-      const current = (prev === undefined ? initialRef.current : prev) as T
+      const current = (prev === undefined ? initialLegend : prev) as T
       return typeof action === 'function' ? (action as (value: T) => T)(current) : action
     })
-  }, [setLegend])
+  }, [initialLegend, setLegend])
   if (!split) return local
-  return [(split.legend === undefined ? initialRef.current : split.legend) as T, setShared]
+  return [(split.legend === undefined ? initialLegend : split.legend) as T, setShared]
 }

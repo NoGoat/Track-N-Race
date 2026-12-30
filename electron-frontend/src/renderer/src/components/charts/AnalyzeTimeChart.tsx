@@ -1182,7 +1182,6 @@ export default function AnalyzeTimeChart({
           viewportAnimation.set(option, { from: optionFrom, to, fromOpacity, toOpacity: 0 })
           exitingOptions.add(option)
           // Series options belong to the ref-held chart (see the viewport reset above).
-          // eslint-disable-next-line react-hooks/immutability
           option.viewport = { ...optionFrom }
           option.opacity = fromOpacity
           option.visible = item.metricId === 'delta' || option.name.startsWith('current:') || !!comparison

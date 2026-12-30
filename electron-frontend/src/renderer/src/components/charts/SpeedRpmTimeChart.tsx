@@ -650,7 +650,7 @@ export default function SpeedRpmTimeChart({ isDark, telemetry, statuses, compari
     }
     dirtyRef.current = true
     chart.model.requestRedraw()
-  }, [colors, coordinates.allLapsMode, hasComparison, isDark, visibleSeries])
+  }, [colors, coordinates.allLapsMode, hasComparison, isDark, rightLabels, visibleSeries])
 
   const { allLapsMode, axisRevision, distanceMode, formatX, xTickValues } = coordinates
   useEffect(() => {

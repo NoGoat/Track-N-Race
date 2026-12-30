@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import TimeChartView, { type AxisLook, type SeriesDef, type YRangeSpec } from './TimeChartView'
 import { tableFromRows, viewOfRows, sessionTimeAt, type ColumnTable } from '../../lib/columnStore'
 import { LocalChartCoordinatesProvider } from '../../lib/chartCoordinates'
@@ -160,6 +160,21 @@ function rowOf(point: TrendChartPoint): StintRow {
   return row
 }
 
+// Each chart owns an append-only table. Frozen views keep their original
+// bounds, even when a later render extends the same prefix of points.
+function createLineRows() {
+  let held: { table: ColumnTable<StintRow>; points: readonly TrendChartPoint[] } | null = null
+  return (points: readonly TrendChartPoint[]) => {
+    if (held && points.length >= held.points.length && held.points.every((point, i) => point === points[i])) {
+      for (let i = held.points.length; i < points.length; i++) held.table.append(rowOf(points[i]))
+      held.points = points
+    } else {
+      held = { table: tableFromRows<StintRow>('stint', points.map(rowOf), false), points }
+    }
+    return held.table.frozen()
+  }
+}
+
 function rowsOf(points: readonly TrendChartPoint[]) {
   return viewOfRows<StintRow>('stint', points.map(rowOf), false)
 }
@@ -200,24 +215,9 @@ export default function TrendChart({ title, points, series, isDark, discrete, fi
     })
     return slots
   }, [channels, series])
-  // Points that extend the previous ones, earlier points unchanged, append
-  // their rows to the same table; anything else rebuilds it.
-  const lineTable = useRef<{ table: ColumnTable<StintRow>; points: readonly TrendChartPoint[] } | null>(null)
-  const rows = useMemo(() => {
-    if (bars) {
-      lineTable.current = null
-      return barRowsOf(points, barSlots)
-    }
-    const held = lineTable.current
-    if (held && points.length >= held.points.length && held.points.every((point, i) => point === points[i])) {
-      for (let i = held.points.length; i < points.length; i++) held.table.append(rowOf(points[i]))
-      held.points = points
-      return held.table.frozen()
-    }
-    const table = tableFromRows<StintRow>('stint', points.map(rowOf), false)
-    lineTable.current = { table, points }
-    return table.frozen()
-  }, [bars, points, barSlots])
+  const lineRows = useMemo(() => bars ? null : createLineRows(), [bars])
+  const rows = useMemo(() => lineRows ? lineRows(points) : barRowsOf(points, barSlots),
+    [points, barSlots, lineRows])
   const comparisonRows = useMemo(() => comparisonPoints && comparisonPoints.length > 0
     ? bars ? barRowsOf(comparisonPoints, barSlots) : rowsOf(comparisonPoints)
     : undefined, [bars, comparisonPoints, barSlots])
