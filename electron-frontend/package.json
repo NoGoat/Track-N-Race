@@ -30,7 +30,12 @@
     "productName": "Track N Race",
     "files": [
       "**/*",
-      "!dist${/*}"
+      "!dist${/*}",
+      "!src${/*}",
+      "!scripts${/*}",
+      "!{tsconfig*.json,postcss.config.mjs}",
+      "!node_addon/**/*",
+      "node_addon/build/Release/protocol_parser.node"
     ],
     "directories": {
       "output": "dist"
@@ -72,6 +77,8 @@
     "mac": {
       "target": "dmg",
       "icon": "build/icon_transparent.png",
+      "identity": "-",
+      "hardenedRuntime": false,
       "fileAssociations": [
         {
           "ext": "tnrd",
