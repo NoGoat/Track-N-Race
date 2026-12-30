@@ -49,8 +49,6 @@ jobs:
             runner: windows-2022
           - target: linux-x64
             runner: ubuntu-24.04
-          - target: macos-x64
-            runner: macos-15-intel
           - target: macos-arm64
             runner: macos-15
     env:
@@ -140,20 +138,17 @@ jobs:
         run: |
           export QT_PREFIX="$QT_ROOT_DIR" QMAKE="$QT_ROOT_DIR/bin/qmake"
           bash build-release-linux.sh "$VERSION"
-      - name: Package native macOS disk images
+      - name: Package macOS disk images for Apple Silicon
         if: runner.os == 'macOS'
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
-          test "macos-$(node -p 'process.arch')" = "$TARGET"
+          test "$(uname -m)" = arm64
+          test "$(node -p 'process.arch')" = arm64
           bash build-release-macos.sh "$VERSION"
-          lipo electron-frontend/node_addon/build/Release/protocol_parser.node -verify_arch "$(uname -m)"
-          if [[ "$TARGET" == macos-arm64 ]]; then
-            cd "release/$VERSION"
-            for file in *.dmg *.zip; do
-              mv "$file" "${file%.*}-arm64.${file##*.}"
-            done
-          fi
+          lipo electron-frontend/node_addon/build/Release/protocol_parser.node -verify_arch arm64
+          cd "release/$VERSION"
+          for file in *.dmg *.zip; do
+            mv "$file" "${file%.*}-arm64.${file##*.}"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -226,7 +221,6 @@ jobs:
                               "Qt-Windows.exe", "Qt-Windows.zip", "Minimal-Windows.zip"],
               "linux-x64": ["Electron-Linux.AppImage", "Electron-Linux.zip",
                             "Qt-Linux.AppImage", "Qt-Linux.zip", "Minimal-Linux.AppImage"],
-              "macos-x64": ["Electron-MacOS.dmg", "Electron-MacOS.zip", "Minimal-MacOS.dmg"],
               "macos-arm64": ["Electron-MacOS-arm64.dmg", "Electron-MacOS-arm64.zip",
                               "Minimal-MacOS-arm64.dmg"],
               "android": ["app-release-unsigned.apk"],
